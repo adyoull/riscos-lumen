@@ -31,6 +31,7 @@
 #include "../src/core/colour.h"
 #include "../src/core/tiffmeta.h"
 #include "../src/core/exif.h"
+#include "../src/core/sprite.h"
 #include <tiffio.h>
 
 static int checks, fails;
@@ -1541,6 +1542,31 @@ static void test_tiff (const char *work)
            && memcmp (a.rgb, b.rgb, (size_t) a.w * a.h * 3) == 0, "TIFF export: exactly the PNG's pixels");
     free (a.rgb);
     free (b.rgb);
+    {
+      /* As a Sprite: the PNG's pixels too, 32 bits a pixel, typed Sprite,
+         and sRGB even with Adobe RGB chosen (a sprite has no profile). */
+      char dspr[700];
+      sprite_info si;
+      FILE *sf;
+      snprintf (dspr, sizeof dspr, "%s/as_sprite", work);
+      o.format = EXPORT_SPRITE;
+      o.colour = CS_ADOBE;
+      e = export_start (src, 96, 64, 1, &r, dspr, &o, err, sizeof err);
+      CHECK (e && run_export (e) >= 0, "and as a Sprite");
+      export_free (e);
+      sf = fopen (dspr, "rb");
+      CHECK (sf && sprite_read_info (sf, &si, err, sizeof err) == 0 && si.bpp == 32 && si.nsprites == 1 && si.w == 96
+             && si.h == 64 && !si.masked && !strcmp (si.name, "as_sprite") && si.xdpi == 90,
+             "Sprite export: one 32-bit sprite at 90 dpi, named after the file");
+      if (sf)
+        fclose (sf);
+      CHECK (read_back (dpng, &a) == 0 && read_back (dspr, &b) == 0 && a.w == b.w && a.h == b.h
+             && memcmp (a.rgb, b.rgb, (size_t) a.w * a.h * 3) == 0, "Sprite export: exactly the PNG's pixels, sRGB");
+      free (a.rgb);
+      free (b.rgb);
+      o.format = EXPORT_TIFF;
+      o.colour = CS_SRGB;
+    }
     f = fopen (dtif, "rb");
     CHECK (f && tiff_meta_read (f, &m) == 0 && m.bits == 8 && m.compression == 5 && !m.icc, "TIFF export: 8-bit LZW, sRGB without a profile");
     if (f)

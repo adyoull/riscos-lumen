@@ -21,6 +21,7 @@
 #include "colour.h"
 #include "rawjob.h"
 #include "fsys.h"
+#include "sprite.h"
 
 /* --- Box-filter downscaler: rows in at the source size, out at the target. */
 typedef struct
@@ -287,6 +288,8 @@ struct thumbgen
   FILE *tee;
   char tee_tmp[1100], tee_src[1024];
   long long tee_size;
+  /* A sprite: read whole (sprite.c), then given to the scaler a row at a time */
+  rgb_image spr;
 };
 
 /* The copy in the scratch cache: finished (kept if whole) or thrown away. */
@@ -1134,6 +1137,34 @@ void fits_linear_free (fits_linear *fl)
   fl->px = NULL;
 }
 
+static int start_sprite (thumbgen *t)
+{
+  sprite_info si;
+  if (sprite_load (t->f, &t->spr, &si, t->err, sizeof t->err))
+    return -1;
+  if (scaler_init (&t->sc, t->spr.w, t->spr.h, t->max_side))
+    {
+      seterr (t, "Not enough memory for the thumbnail");
+      return -1;
+    }
+  return 0;
+}
+
+static int step_sprite (thumbgen *t, int rows)
+{
+  while (rows-- > 0 && t->y < t->sc.sh)
+    {
+      scaler_row (&t->sc, t->y, t->spr.rgb + (size_t) t->y * t->spr.w * 3);
+      t->y++;
+    }
+  if (t->y >= t->sc.sh)
+    {
+      free (t->spr.rgb);
+      t->spr.rgb = NULL;
+    }
+  return t->y >= t->sc.sh;
+}
+
 static int step_png (thumbgen *t, int rows_in)
 {
   volatile int rows = rows_in;
@@ -1179,7 +1210,7 @@ static int step_png (thumbgen *t, int rows_in)
 thumbgen *thumbgen_start (const char *src, const char *dst, int max_side,
                           int orientation, char *err, size_t errlen)
 {
-  unsigned char head[32];              /* enough for every fingerprint (FITS's is 30 bytes) */
+  unsigned char head[64];              /* enough for every fingerprint (a sprite file's is 56 bytes) */
   size_t got;
   thumbgen *t = calloc (1, sizeof *t);
   if (!t)
@@ -1224,9 +1255,10 @@ thumbgen *thumbgen_start (const char *src, const char *dst, int max_side,
       return NULL;
     }
   if (t->format == IMG_UNKNOWN)
-    seterr (t, "Not a JPEG, PNG, TIFF or FITS file");
+    seterr (t, "Not a JPEG, PNG, TIFF, FITS or Sprite file");
   else if ((t->format == IMG_JPEG ? start_jpeg (t) : t->format == IMG_TIFF ? start_tiff (t, src)
-            : t->format == IMG_FITS ? start_fits (t, src) : start_png (t)) == 0)
+            : t->format == IMG_FITS ? start_fits (t, src) : t->format == IMG_SPRITE ? start_sprite (t)
+            : start_png (t)) == 0)
     return t;
   snprintf (err, errlen, "%s", t->err);
   thumbgen_free (t);
@@ -1254,7 +1286,8 @@ int thumbgen_step (thumbgen *t, int rows)
       return 0;
     }
   r = t->format == IMG_JPEG ? step_jpeg (t, rows) : t->format == IMG_PPM ? step_ppm (t, rows)
-      : t->format == IMG_TIFF ? step_tiff (t, rows) : t->format == IMG_FITS ? step_fits (t, rows) : step_png (t, rows);
+      : t->format == IMG_TIFF ? step_tiff (t, rows) : t->format == IMG_FITS ? step_fits (t, rows)
+      : t->format == IMG_SPRITE ? step_sprite (t, rows) : step_png (t, rows);
   if (r == 0)
     return 0;
   if (r < 0)
@@ -1345,6 +1378,7 @@ void thumbgen_free (thumbgen *t)
   scaler_free (&t->sc);
   free (t->row);
   free (t->row16);
+  free (t->spr.rgb);
   free (t);
 }
 

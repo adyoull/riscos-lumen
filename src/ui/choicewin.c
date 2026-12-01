@@ -36,6 +36,8 @@ enum
   C_SCRATCH_FITS, C_SCRATCH_DISCARD,
   /* 0.0.39: map programs */
   C_MAP_LABEL, C_MAP_SHARE,
+  /* 0.0.46: Sprites */
+  C_SPRITE,
   C_COUNT
 };
 static const int size_choice[4] = { 0, 3840, 2048, 1024 };
@@ -91,7 +93,7 @@ int choicewin_create (void)
   static const char v_num[] = "A0-9;Pptr_write", v_save[] = "R6,3", v_cancel[] = "R5,3", v_tab[] = "R2";
   static const char v_discard[] = "R5,3";
   static char t_lib[] = "Library", t_note[] = "Used from the next start. Empty: the usual place.";
-  static char t_export[] = "Export", t_jpeg[] = "JPEG", t_png[] = "PNG", t_tiff[] = "TIFF", t_quality[] = "Quality", t_size[] = "Size";
+  static char t_export[] = "Export", t_jpeg[] = "JPEG", t_png[] = "PNG", t_tiff[] = "TIFF", t_sprite[] = "Sprite", t_quality[] = "Quality", t_size[] = "Size";
   static char t_full[] = "Full", t_3840[] = "3840", t_2048[] = "2048", t_1024[] = "1024", t_thumb[] = "Thumbnails";
   static char t_small[] = "Small", t_medium[] = "Medium", t_large[] = "Large";
   static char t_verify[] = "Check the photos' files are still there when Lumen opens";
@@ -141,11 +143,12 @@ int choicewin_create (void)
   place (C_MINUTES_LABEL, CT_LIBRARY, 760, -526, 960, -482, T_NOTE, t_minutes, NULL, (int) sizeof t_minutes);
   /* Export: what the Export box starts with. */
   LABEL (C_EXPORT_LABEL, CT_EXPORT, -110, t_export);
-  place (C_JPEG, CT_EXPORT, 240, -154, 390, -110, T_RADIO | (1u << 16), t_jpeg, v_radio, (int) sizeof t_jpeg);
-  place (C_PNG, CT_EXPORT, 400, -154, 540, -110, T_RADIO | (1u << 16), t_png, v_radio, (int) sizeof t_png);
-  place (C_TIFF, CT_EXPORT, 550, -154, 690, -110, T_RADIO | (1u << 16), t_tiff, v_radio, (int) sizeof t_tiff);
-  place (C_QUALITY_LABEL, CT_EXPORT, 710, -154, 860, -110, T_LABEL, t_quality, NULL, (int) sizeof t_quality);
-  place (C_QUALITY, CT_EXPORT, 880, -158, 980, -106, T_WRITE, quality_text, v_num, (int) sizeof quality_text);
+  place (C_JPEG, CT_EXPORT, 240, -154, 370, -110, T_RADIO | (1u << 16), t_jpeg, v_radio, (int) sizeof t_jpeg);
+  place (C_PNG, CT_EXPORT, 380, -154, 500, -110, T_RADIO | (1u << 16), t_png, v_radio, (int) sizeof t_png);
+  place (C_TIFF, CT_EXPORT, 510, -154, 630, -110, T_RADIO | (1u << 16), t_tiff, v_radio, (int) sizeof t_tiff);
+  place (C_SPRITE, CT_EXPORT, 640, -154, 780, -110, T_RADIO | (1u << 16), t_sprite, v_radio, (int) sizeof t_sprite);
+  place (C_QUALITY_LABEL, CT_EXPORT, 800, -154, 920, -110, T_LABEL, t_quality, NULL, (int) sizeof t_quality);
+  place (C_QUALITY, CT_EXPORT, 930, -158, 1030, -106, T_WRITE, quality_text, v_num, (int) sizeof quality_text);
   LABEL (C_SIZE_LABEL, CT_EXPORT, -180, t_size);
   place (C_FULL, CT_EXPORT, 240, -224, 370, -180, T_RADIO | (2u << 16), t_full, v_radio, (int) sizeof t_full);
   place (C_3840, CT_EXPORT, 390, -224, 520, -180, T_RADIO | (2u << 16), t_3840, v_radio, (int) sizeof t_3840);
@@ -217,6 +220,7 @@ static void show (const prefs *p)
   set_on (C_JPEG, p->export_format == EXPORT_JPEG);
   set_on (C_PNG, p->export_format == EXPORT_PNG);
   set_on (C_TIFF, p->export_format == EXPORT_TIFF);
+  set_on (C_SPRITE, p->export_format == EXPORT_SPRITE);
   for (k = 0; k < 4; k++)
     set_on (C_FULL + k, p->export_size == size_choice[k]);
   for (k = 0; k < 3; k++)
@@ -357,7 +361,7 @@ static void save (void)
   while (l && (unsigned char) s[l - 1] <= ' ')
     s[--l] = '\0';
   snprintf (p.library, sizeof p.library, "%s", s);
-  p.export_format = is_on (C_PNG) ? EXPORT_PNG : is_on (C_TIFF) ? EXPORT_TIFF : EXPORT_JPEG;
+  p.export_format = is_on (C_PNG) ? EXPORT_PNG : is_on (C_TIFF) ? EXPORT_TIFF : is_on (C_SPRITE) ? EXPORT_SPRITE : EXPORT_JPEG;
   p.export_quality = q < 1 ? 1 : q > 100 ? 100 : q;
   for (k = 0; k < 4; k++)
     if (is_on (C_FULL + k))

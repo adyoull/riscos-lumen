@@ -17,6 +17,7 @@
 #include "develop.h"
 #include "rawjob.h"
 #include "tiffmeta.h"
+#include "sprite.h"
 #include "fits.h"
 
 #define HEAD_BYTES (128 * 1024)       /* enough for EXIF in nearly every camera's files */
@@ -470,10 +471,10 @@ static int claimed_type (int ft)
    without MimeMap, Data, TIFF, or none), and at any with a photo's
    extension (/jpg, /png, /fits, a raw's, or one a plug-in claims), and
    at those typed FITS. Files of other
-   types (Sprites, Obey files, BASIC...) are left unopened. */
+   types (Obey files, BASIC...) are left unopened; Sprites are looked at. */
 static int likely_image_type (int ft, const char *path)
 {
-  return ft == FT_JPEG || ft == FT_PNG || ft == FT_NONE || ft == FT_DATA || ft == FT_TIFF || ft == FT_FITS
+  return ft == FT_JPEG || ft == FT_PNG || ft == FT_NONE || ft == FT_DATA || ft == FT_TIFF || ft == FT_FITS || ft == FT_SPRITE
          || ft == FT_TEXT || ft == FT_DOS || claimed_type (ft)
          || has_photo_extension (path) || img_has_raw_extension (path) || rawjob_claims_name (path);
 }
@@ -490,7 +491,8 @@ static void import_file (library *l, const char *path, const fsys_entry *e)
   unsigned long long h = 14695981039346656037ULL;
   int fmt, have_tiff = 0, have_fits = 0;
   tiff_meta tiff_info;
-  img_info fits_info;
+  img_info fits_info, sprite_img;
+  int have_sprite = 0;
   if (!likely_image_type (e->filetype, path))
     return;
   {
@@ -568,6 +570,33 @@ static void import_file (library *l, const char *path, const fsys_entry *e)
       rewind (f);
       got = fread (l->head, 1, HEAD_BYTES, f);
     }
+  else if (fmt == IMG_SPRITE)
+    {
+      /* A sprite file: its biggest sprite's size. Small ones (icons) aren't
+         photos, and are passed over without a word. */
+      sprite_info si;
+      char serr[160];
+      if (sprite_read_info (f, &si, serr, sizeof serr))
+        {
+          snprintf (l->err, sizeof l->err, "%s: %s", fsys_leaf (path), serr);
+          l->skipped++;
+          fclose (f);
+          return;
+        }
+      if ((si.w > si.h ? si.w : si.h) < SPRITE_MIN_SIDE)
+        {
+          fclose (f);
+          return;
+        }
+      memset (&sprite_img, 0, sizeof sprite_img);
+      sprite_img.format = IMG_SPRITE;
+      sprite_img.width = si.w;
+      sprite_img.height = si.h;
+      sprite_img.orientation = 1;
+      have_sprite = 1;
+      rewind (f);
+      got = fread (l->head, 1, HEAD_BYTES, f);
+    }
   else if (got == PROBE_BYTES && fseek (f, (long) got, SEEK_SET) == 0)
     got += fread (l->head + got, 1, HEAD_BYTES - PROBE_BYTES, f);
   l->found++;
@@ -583,6 +612,8 @@ static void import_file (library *l, const char *path, const fsys_entry *e)
     }
   else if (have_fits)
     info = fits_info;
+  else if (have_sprite)
+    info = sprite_img;
   else if (have_tiff)
     {
       memset (&info, 0, sizeof info);

@@ -30,6 +30,7 @@
 #include "../src/core/thumbgen.h"
 #include "../src/core/tiffmeta.h"
 #include "../src/core/fits.h"
+#include "../src/core/sprite.h"
 #include "../src/core/astro.h"
 #include "../src/core/stack.h"
 #include "../src/core/plugins.h"
@@ -1873,7 +1874,7 @@ static void test_mistyped (void)
   p (path, "Mistyped/dos.JPG,fe4"); make_jpeg (path, 160, 120, 1, NULL);
   p (path, "Mistyped/jpeg.jpeg,fe4"); make_jpeg (path, 200, 150, 1, NULL);
   p (path, "Mistyped/noname,fff"); make_png (path, 140, 90, 0, 0);  /* no name to go by: its fingerprint */
-  p (path, "Mistyped/sprite,ff9"); make_png (path, 150, 90, 0, 0);  /* typed Sprite: left unopened */
+  p (path, "Mistyped/obey,feb"); make_png (path, 150, 90, 0, 0);  /* typed Obey: left unopened */
   fsys_mimemap_add ("image/pjpeg", 0xA3B, "PJPEG", "pjp");
   p (path, "Mistyped/progressive,a3b"); make_jpeg (path, 220, 150, 1, NULL);  /* MimeMap: a JPEG type */
   p (path, "Mistyped/odd.pjp,123"); make_jpeg (path, 230, 150, 1, NULL);      /* MimeMap: a JPEG extension */
@@ -2323,6 +2324,243 @@ static int fits_decode (const char *path, int max_side, rgb_image *img, char *er
   r = r == 1 ? thumbgen_take (t, img) : -1;
   thumbgen_free (t);
   return r;
+}
+
+/* --- Sprites: made by hand here, byte by byte, as the PRM describes them. */
+static void le_put (unsigned char *p, uint32_t v)
+{
+  p[0] = (unsigned char) v; p[1] = (unsigned char) (v >> 8); p[2] = (unsigned char) (v >> 16); p[3] = (unsigned char) (v >> 24);
+}
+
+/* One sprite (its header, palette, picture and mask) into b; its length. */
+static size_t spr_blob (unsigned char *b, const char *name, uint32_t mode, int wwords, int h, int fb, int lb,
+                        const uint32_t *pal, int npal, const unsigned char *img, size_t ilen,
+                        const unsigned char *mask, size_t mlen)
+{
+  size_t io = 44 + (size_t) npal * 8, mo = mask ? io + ilen : io, len = io + ilen + (mask ? mlen : 0);
+  int k;
+  memset (b, 0, 44);
+  le_put (b, (uint32_t) len);
+  for (k = 0; k < 12 && name[k]; k++)
+    b[4 + k] = (unsigned char) name[k];
+  le_put (b + 16, (uint32_t) (wwords - 1));
+  le_put (b + 20, (uint32_t) (h - 1));
+  le_put (b + 24, (uint32_t) fb);
+  le_put (b + 28, (uint32_t) lb);
+  le_put (b + 32, (uint32_t) io);
+  le_put (b + 36, (uint32_t) mo);
+  le_put (b + 40, mode);
+  for (k = 0; k < npal; k++)
+    {
+      le_put (b + 44 + 8 * k, pal[k]);
+      le_put (b + 48 + 8 * k, pal[k]);
+    }
+  memcpy (b + io, img, ilen);
+  if (mask)
+    memcpy (b + mo, mask, mlen);
+  return len;
+}
+
+static void spr_file (const char *path, int n, unsigned char *const *blobs, const size_t *lens)
+{
+  FILE *f = fopen (path, "wb");
+  unsigned char hd[12];
+  size_t total = 16;
+  int k;
+  for (k = 0; k < n; k++)
+    total += lens[k];
+  le_put (hd, (uint32_t) n);
+  le_put (hd + 4, 16);
+  le_put (hd + 8, (uint32_t) total);
+  fwrite (hd, 1, 12, f);
+  for (k = 0; k < n; k++)
+    fwrite (blobs[k], 1, lens[k], f);
+  fclose (f);
+}
+
+static int spr_read (const char *path, rgb_image *img, sprite_info *si, char *err, size_t en)
+{
+  FILE *f = fopen (path, "rb");
+  int r = f ? sprite_load (f, img, si, err, en) : -1;
+  if (f)
+    fclose (f);
+  return r;
+}
+
+#define NEWMODE(type) (((uint32_t) (type) << 27) | (90u << 14) | (90u << 1) | 1u)
+
+static int px_is (const rgb_image *im, int x, int y, int r, int g, int b)
+{
+  const unsigned char *p = im->rgb + ((size_t) y * im->w + x) * 3;
+  return p[0] == r && p[1] == g && p[2] == b;
+}
+
+static void test_sprite (void)
+{
+  static unsigned char blob[4][70000];
+  unsigned char *bl[4] = { blob[0], blob[1], blob[2], blob[3] };
+  size_t len[4];
+  char path[1024], err[256];
+  rgb_image im = { 0, 0, NULL };
+  sprite_info si;
+  int x, y, ok;
+  p (path, "Sprites"); mkdir (path, 0777);
+  {
+    /* 256 colours with its own palette and a one-bit mask (a new sprite). */
+    uint32_t pal[256];
+    unsigned char img[8 * 4], mask[4 * 4];
+    for (x = 0; x < 256; x++)
+      pal[x] = (uint32_t) x << 8 | (uint32_t) (255 - x) << 16 | 7u << 24;
+    memset (img, 0, sizeof img);
+    for (y = 0; y < 4; y++)
+      for (x = 0; x < 6; x++)
+        img[y * 8 + x] = (unsigned char) (y * 6 + x);
+    memset (mask, 0xFF, sizeof mask);
+    mask[0] &= (unsigned char) ~1;     /* (0, 0) masked out */
+    len[0] = spr_blob (blob[0], "pal8", NEWMODE (4), 2, 4, 0, 15, pal, 256, img, sizeof img, mask, sizeof mask);
+    p (path, "Sprites/pal8,ff9"); spr_file (path, 1, bl, len);
+    CHECK (spr_read (path, &im, &si, err, sizeof err) == 0 && im.w == 6 && im.h == 4 && si.bpp == 8 && si.masked
+           && !strcmp (si.name, "pal8"), "sprite: 256 colours, 6 x 4, its name, masked");
+    CHECK (im.rgb && px_is (&im, 1, 0, 1, 254, 7) && px_is (&im, 5, 3, 23, 232, 7), "sprite: its own palette");
+    CHECK (im.rgb && px_is (&im, 0, 0, 0x3C, 0x3C, 0x3C), "sprite: a masked pixel on Lumen's grey");
+    free (im.rgb); im.rgb = NULL;
+    /* Damaged: cut short in its picture. */
+    {
+      FILE *f = fopen (path, "r+b");
+      ok = f != NULL;
+      if (f)
+        fclose (f);
+      CHECK (ok && truncate (path, 12 + 44 + 256 * 8 + 10) == 0 && spr_read (path, &im, &si, err, sizeof err) == -1
+             && strstr (err, "damaged"), "sprite: a file cut short: an error, not a crash");
+      free (im.rgb); im.rgb = NULL;
+    }
+  }
+  {
+    /* 16 colours in screen mode 12 (pixels twice as tall), no palette: the
+       desktop's colours; five pixels, so the row's last bit is 19; an
+       old-style mask (a pixel's worth). */
+    unsigned char img[4 * 2], mask[4 * 2];
+    memset (img, 0, sizeof img);
+    img[0] = 0xB7;                     /* pixel 0: 7 (black), pixel 1: 11 (red) */
+    img[1] = 0x0F;                     /* pixel 2: 15 (cyan), pixel 3: 0 (white) */
+    img[2] = 0x09;                     /* pixel 4: 9 (yellow) */
+    memcpy (img + 4, img, 4);
+    memset (mask, 0xFF, sizeof mask);
+    mask[2] = 0xF0; mask[6] = 0xF0;    /* pixel 4 masked out */
+    len[0] = spr_blob (blob[0], "mode12", 12, 1, 2, 0, 19, NULL, 0, img, sizeof img, mask, sizeof mask);
+    p (path, "Sprites/mode12,ff9"); spr_file (path, 1, bl, len);
+    CHECK (spr_read (path, &im, &si, err, sizeof err) == 0 && im.w == 5 && im.h == 4 && si.bpp == 4 && si.xdpi == 90
+           && si.ydpi == 45, "sprite: mode 12, five pixels across, rows doubled to make the pixels square");
+    CHECK (im.rgb && px_is (&im, 0, 0, 0, 0, 0) && px_is (&im, 1, 0, 0xDD, 0, 0) && px_is (&im, 2, 3, 0, 0xBB, 0xFF)
+           && px_is (&im, 3, 2, 255, 255, 255) && px_is (&im, 4, 0, 0x3C, 0x3C, 0x3C), "sprite: the desktop's 16 colours, and its mask");
+    free (im.rgb); im.rgb = NULL;
+  }
+  {
+    /* Two colours, no palette: 0 white, 1 black. */
+    unsigned char img[4] = { 0x05, 0, 0, 0 };
+    len[0] = spr_blob (blob[0], "mono", NEWMODE (1), 1, 1, 0, 7, NULL, 0, img, sizeof img, NULL, 0);
+    p (path, "Sprites/mono,ff9"); spr_file (path, 1, bl, len);
+    CHECK (spr_read (path, &im, &si, err, sizeof err) == 0 && im.w == 8 && px_is (&im, 0, 0, 0, 0, 0)
+           && px_is (&im, 1, 0, 255, 255, 255) && px_is (&im, 2, 0, 0, 0, 0) && !si.masked, "sprite: two colours");
+    free (im.rgb); im.rgb = NULL;
+  }
+  {
+    /* 32 thousand colours, both kinds; 16 million with an 8-bit alpha mask. */
+    unsigned char a[4] = { 0x1F, 0x00, 0x00, 0x7C }, b[4] = { 0x00, 0xF8, 0xE0, 0x07 };
+    unsigned char c[8] = { 255, 0, 0, 0, 0, 255, 0, 0 }, alpha[4] = { 255, 0, 0, 0 };
+    len[0] = spr_blob (blob[0], "s1555", NEWMODE (5), 1, 1, 0, 31, NULL, 0, a, 4, NULL, 0);
+    p (path, "Sprites/s1555,ff9"); spr_file (path, 1, bl, len);
+    CHECK (spr_read (path, &im, &si, err, sizeof err) == 0 && im.w == 2 && si.bpp == 16 && px_is (&im, 0, 0, 255, 0, 0)
+           && px_is (&im, 1, 0, 0, 0, 255), "sprite: 1:5:5:5, red in the low bits");
+    free (im.rgb); im.rgb = NULL;
+    len[0] = spr_blob (blob[0], "s565", NEWMODE (10), 1, 1, 0, 31, NULL, 0, b, 4, NULL, 0);
+    p (path, "Sprites/s565,ff9"); spr_file (path, 1, bl, len);
+    CHECK (spr_read (path, &im, &si, err, sizeof err) == 0 && px_is (&im, 0, 0, 0, 0, 255) && px_is (&im, 1, 0, 0, 255, 0),
+           "sprite: 5:6:5");
+    free (im.rgb); im.rgb = NULL;
+    len[0] = spr_blob (blob[0], "alpha", NEWMODE (6) | 0x80000000u, 2, 1, 0, 31, NULL, 0, c, 8, alpha, 4);
+    p (path, "Sprites/alpha,ff9"); spr_file (path, 1, bl, len);
+    CHECK (spr_read (path, &im, &si, err, sizeof err) == 0 && si.bpp == 32 && si.masked && px_is (&im, 0, 0, 255, 0, 0)
+           && px_is (&im, 1, 0, 0x3C, 0x3C, 0x3C), "sprite: 16 million colours with an alpha mask");
+    free (im.rgb); im.rgb = NULL;
+  }
+  {
+    /* Several sprites: the biggest is the picture. */
+    static unsigned char small[4 * 2 * 2], big[4 * 10 * 10];
+    memset (small, 0, sizeof small);
+    memset (big, 0x80, sizeof big);
+    len[0] = spr_blob (blob[0], "small", NEWMODE (6), 2, 2, 0, 31, NULL, 0, small, sizeof small, NULL, 0);
+    len[1] = spr_blob (blob[1], "big", NEWMODE (6), 10, 10, 0, 31, NULL, 0, big, sizeof big, NULL, 0);
+    p (path, "Sprites/two,ff9"); spr_file (path, 2, bl, len);
+    CHECK (spr_read (path, &im, &si, err, sizeof err) == 0 && im.w == 10 && im.h == 10 && si.nsprites == 2
+           && !strcmp (si.name, "big"), "sprite: a file of two, the bigger shown");
+    free (im.rgb); im.rgb = NULL;
+  }
+  {
+    /* Saved and read back: the same pixels; known by its first bytes, and
+       not taken for a JPEG or text. */
+    rgb_image src = { 33, 7, NULL };
+    unsigned char head[64];
+    FILE *f;
+    size_t got = 0;
+    src.rgb = malloc (33 * 7 * 3);
+    for (x = 0; x < 33 * 7 * 3; x++)
+      src.rgb[x] = (unsigned char) (x * 37 + 11);
+    p (path, "Sprites/saved,ff9");
+    CHECK (sprite_save (&src, path, "My Photo", err, sizeof err) == 0, "sprite: saved");
+    CHECK (spr_read (path, &im, &si, err, sizeof err) == 0 && im.w == 33 && im.h == 7 && si.bpp == 32
+           && !strcmp (si.name, "my_photo") && !memcmp (im.rgb, src.rgb, 33 * 7 * 3), "sprite: read back the same, its name lower case");
+    free (im.rgb); im.rgb = NULL;
+    f = fopen (path, "rb");
+    if (f)
+      {
+        got = fread (head, 1, sizeof head, f);
+        fclose (f);
+      }
+    CHECK (sprite_is (head, got) && img_probe_named (head, got, "saved") == IMG_SPRITE, "sprite: known by its first bytes");
+    memset (head, 'a', sizeof head);
+    CHECK (!sprite_is (head, sizeof head), "sprite: text isn't one");
+    free (src.rgb);
+  }
+  {
+    /* Importing: a sprite typed Sprite and an untyped one are photos; an
+       icon (34 x 17) isn't, and an application's !Sprites is never looked at. */
+    library *l;
+    char libdir[1024];
+    cat_item *items;
+    cat_details d;
+    cat_source all = { SRC_ALL, 0, 0, "" };
+    cat_origin o;
+    rgb_image big = { 200, 150, NULL }, mid = { 120, 90, NULL }, icon = { 34, 17, NULL };
+    int n, k, sprites = 0, ready = 0;
+    big.rgb = calloc (200 * 150, 3); mid.rgb = calloc (120 * 90, 3); icon.rgb = calloc (34 * 17, 3);
+    for (k = 0; k < 200 * 150 * 3; k++)
+      big.rgb[k] = (unsigned char) (k % 251);
+    p (path, "SpriteImport"); mkdir (path, 0777);
+    p (path, "SpriteImport/!App"); mkdir (path, 0777);
+    p (path, "SpriteImport/photo,ff9"); sprite_save (&big, path, "photo", err, sizeof err);
+    p (path, "SpriteImport/untyped"); sprite_save (&mid, path, "untyped", err, sizeof err);
+    p (path, "SpriteImport/icon,ff9"); sprite_save (&icon, path, "icon", err, sizeof err);
+    p (path, "SpriteImport/!App/!Sprites,ff9"); sprite_save (&big, path, "!app", err, sizeof err);
+    p (libdir, "SpriteLibrary");
+    CHECK (lib_open (&l, libdir, err, sizeof err) == 0, "sprite import: library");
+    p (path, "SpriteImport");
+    lib_import (l, path);
+    drain (l);
+    cat_list (lib_cat (l), &all, &items, &n);
+    for (k = 0; k < n; k++)
+      if (cat_get_details (lib_cat (l), items[k].id, &d) == 0 && cat_origin_of (lib_cat (l), d.original, &o) == 1)
+        {
+          sprites += o.format == IMG_SPRITE;
+          ready += items[k].thumb_state == THUMB_READY;
+          if (strstr (d.path, "photo"))
+            CHECK (d.width == 200 && d.height == 150, "sprite import: its size");
+        }
+    CHECK (n == 2 && sprites == 2 && ready == 2, "sprite import: the two pictures, with thumbnails; not the icon or the application's");
+    free (items);
+    lib_close (l);
+    free (big.rgb); free (mid.rgb); free (icon.rgb);
+  }
 }
 
 static void test_fits (void)
@@ -4781,6 +5019,7 @@ int main (int argc, char **argv)
   test_tiff_import ();
   test_order_by_file_date ();
   test_fits ();
+  test_sprite ();
   test_align ();
   test_stack ();
   test_prefs ();

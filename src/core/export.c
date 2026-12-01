@@ -23,6 +23,7 @@
 #include "denoise.h"
 #include "thumbgen.h"
 #include "tiffmeta.h"
+#include "sprite.h"
 
 #define BAND 16                        /* rows rendered at a time */
 
@@ -64,6 +65,7 @@ struct exporter
   png_infop pinfo;
   /* TIFF */
   tiff_writer *tw;
+  sprite_writer *sw;
   /* EXIF */
   unsigned char *src_tiff;             /* the original's, copied; NULL if none */
   size_t src_tiff_len;
@@ -323,6 +325,13 @@ static int open_output (exporter *e)
           jpeg_write_marker (&e->jc, JPEG_APP0 + 1, app1, (unsigned) (sizeof XMP_NAMESPACE + e->xmp_len));
         }
     }
+  else if (e->o.format == EXPORT_SPRITE)
+    {
+      /* Named after the file (a sprite's name is 12 characters at most). */
+      e->sw = sprite_write_start (e->f, e->g.ow, e->g.oh, fsys_leaf (e->dst), e->err, sizeof e->err);
+      if (!e->sw)
+        return -1;
+    }
   else if (e->o.format == EXPORT_TIFF)
     {
       e->tw = tiff_write_start (e->f, e->g.ow, e->g.oh, e->err, sizeof e->err);
@@ -392,8 +401,17 @@ static int write_rows (exporter *e, int y0, int y1, const uint32_t *band)
           e->row[3 * x + 1] = (unsigned char) (p[x] >> 8);
           e->row[3 * x + 2] = (unsigned char) (p[x] >> 16);
         }
-      colour_row_from_srgb (e->o.colour, e->row, e->g.ow);
-      if (e->o.format == EXPORT_JPEG)
+      if (e->o.format != EXPORT_SPRITE)   /* a sprite has no profile: always sRGB */
+        colour_row_from_srgb (e->o.colour, e->row, e->g.ow);
+      if (e->o.format == EXPORT_SPRITE)
+        {
+          if (sprite_write_row (e->sw, e->row))
+            {
+              snprintf (e->err, sizeof e->err, "Can't write %s (is the disc full?)", e->dst);
+              return -1;
+            }
+        }
+      else if (e->o.format == EXPORT_JPEG)
         {
           JSAMPROW r = e->row;
           if (setjmp (e->je.jb))
@@ -435,6 +453,13 @@ static int finish_output (exporter *e)
       jpeg_destroy_compress (&e->jc);
       e->jc_live = 0;
     }
+  else if (e->o.format == EXPORT_SPRITE)
+    {
+      sprite_writer *sw = e->sw;
+      e->sw = NULL;
+      if (sprite_write_finish (sw, e->err, sizeof e->err))
+        return -1;
+    }
   else if (e->o.format == EXPORT_TIFF)
     {
       if (tiff_write_finish (e->tw))
@@ -461,7 +486,8 @@ static int finish_output (exporter *e)
       remove (e->dst);
       return -1;
     }
-  fsys_settype (e->dst, e->o.format == EXPORT_JPEG ? FT_JPEG : e->o.format == EXPORT_TIFF ? FT_TIFF : FT_PNG);
+  fsys_settype (e->dst, e->o.format == EXPORT_JPEG ? FT_JPEG : e->o.format == EXPORT_TIFF ? FT_TIFF
+                : e->o.format == EXPORT_SPRITE ? FT_SPRITE : FT_PNG);
   return 0;
 }
 
@@ -632,6 +658,7 @@ void export_free (exporter *e)
   if (e->png)
     png_destroy_write_struct (&e->png, &e->pinfo);
   tiff_write_free (e->tw);
+  sprite_write_free (e->sw);
   if (e->f)
     fclose (e->f);
   if (e->done != 1 && e->created)

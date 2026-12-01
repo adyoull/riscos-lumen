@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "exif.h"
+#include "sprite.h"
 
 typedef struct
 {
@@ -360,6 +361,8 @@ int img_probe_named (const unsigned char *buf, size_t len, const char *name)
     return IMG_TIFF;                                 /* a TIFF picture: scanners, editors */
   if (len >= 30 && memcmp (buf, "SIMPLE  =", 9) == 0 && buf[29] == 'T')
     return IMG_FITS;                                 /* FITS: astronomers' cameras and programs */
+  if (sprite_is (buf, len))
+    return IMG_SPRITE;                               /* a RISC OS sprite file */
   return IMG_UNKNOWN;
 }
 

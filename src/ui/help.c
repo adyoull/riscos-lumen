@@ -37,7 +37,7 @@ static const char *const tabs[3] = {
   "never changed.",
 };
 
-static const char *const exportbox[32] = {
+static const char *const exportbox[40] = {
   "Drag this icon to a directory display to save the export there (or to another program to send it).",
   "The file's name. Type a full pathname and click Save, or drag the icon.",
   NULL,
@@ -71,6 +71,8 @@ static const char *const exportbox[32] = {
   "{project}, {camera}, {rating}, and any text of your own.",
   "An example name pattern. The parts a pattern can use: {name}, {n} (1, 2, 3...), {nnn} (001, 002...), {date}, {year}, {month}, {day}, {time}, {project}, {camera}, {rating}.",
   "Saves TIFF files: no loss of quality, for editing and printing programs (8 bits a channel, LZW compressed).",
+  "Saves RISC OS Sprite files (16 million colours), for Paint and other RISC OS programs. Always sRGB, without the "
+  "camera's details: they have nowhere to go in a sprite.",
 };
 
 static const char *main_part (int part)
@@ -128,12 +130,12 @@ const char *help_text (int window, int icon, int x, int y)
     return "The photo, with its adjustments. Keys: arrows next or previous photo, Z 100%, M before and after, "
            "A auto, C crop, G grid, [ and ] turn, Escape back. Menu has the rest.";
   if (window == exportbox_window ())
-    return icon >= 0 && icon < 32 && exportbox[icon] ? exportbox[icon] : "Exports photos with their adjustments.";
+    return icon >= 0 && icon < 40 && exportbox[icon] ? exportbox[icon] : "Exports photos with their adjustments.";
   if (window == choicewin_window ())
     switch (icon)
       {
       case 1: return "Where the library is kept, from the next start. Empty: the usual place. Drag a directory here to use it.";
-      case 4: case 5: case 31: return "The format the Export box starts with.";
+      case 4: case 5: case 31: case 45: return "The format the Export box starts with.";
       case 7: return "The JPEG quality the Export box starts with, 1-100.";
       case 9: case 10: case 11: case 12: return "The size the Export box starts with.";
       case 14: case 15: case 16: return "The thumbnail size Lumen starts with.";
@@ -150,7 +152,8 @@ const char *help_text (int window, int icon, int x, int y)
       case 33: return "What the Export box starts with. Tab goes to the next tab.";
       case 34: return "Previews, and the scratch directory for raw photos at full size and copies of FITS files. Tab goes to the next tab.";
       case 36: return "A directory on a fast disc (or a RAM disc) where Lumen keeps raw photos at full size, as "
-                      "LumenRaw developed them, so 100%, the loupe and export don't need LumenRaw again. Lumen "
+                      "LumenRaw developed them, so 100%, the loupe and export don't need LumenRaw again, and copies "
+                      "of FITS files, so they're read from there rather than from a network drive. Lumen "
                       "keeps them in a LumenCache directory inside it. Drag a directory here. Empty: none "
                       "(LumenRaw's files go to the scrap directory).";
       case 39: return "How big the scratch cache may grow, in MB. A 12-megapixel photo takes about 36 MB; the photos "

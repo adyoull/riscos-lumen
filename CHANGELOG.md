@@ -1,5 +1,22 @@
 # Lumen changelog
 
+## 0.0.46 (not released yet)
+
+- Sprites (RISC OS's own pictures, filetype &FF9) are read and written
+  (asked for by Chris Terran). Lumen reads sprites of 2, 4, 16 and 256
+  colours (with their palette, or the desktop's colours), 32 thousand
+  (1:5:5:5, 5:6:5, 4:4:4:4) and 16 million colours, in old screen modes
+  and new ones, with a mask (a pixel's worth, one bit, or an 8-bit alpha
+  channel: masked parts on Lumen's grey). A file of several sprites shows
+  its biggest; sprites smaller than 64 pixels (icons) aren't imported,
+  and applications' !Sprites are never looked at. Old modes with
+  oblong pixels (mode 12's) are made square. The Info tab says the
+  sprite's colours, name, resolution and mask.
+- Export (and Choices > Export) has Sprite: a 32-bit sprite at 90 dpi,
+  named after the file, which Paint shows. Always sRGB, without the
+  camera's details.
+- The File types window lists Sprite (not ticked to begin with).
+
 ## 0.0.45 (1 December 2026): faster FITS, FITS in the scratch cache
 
 - FITS pictures are read much faster (Chris Terran found a session of

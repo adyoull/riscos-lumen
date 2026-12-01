@@ -1,4 +1,4 @@
-Lumen 0.0.45 (1 Dec 2026)
+Lumen 0.0.46 (1 Dec 2026, test build 1)
 ============================
 Copyright (c) 2026 Andrew Youll. Released under the MIT licence: see
 !Lumen.Licences.Lumen.
@@ -24,7 +24,10 @@ usable while it works. Your photos are never changed or moved: the
 library only refers to them. Photos are known by their first bytes, so
 JPEG, PNG and TIFF files typed DOS, Text or Data, or with no extension,
 are found too. TIFFs can be 8 or 16 bits a channel, compressed or not;
-Lumen works on them at 8 bits.
+Lumen works on them at 8 bits. Sprites (Paint's pictures, any number of
+colours, with a palette or mask, old screen modes too) are read as well;
+a file of several shows its biggest, and icons (under 64 pixels) aren't
+imported.
 
 FITS pictures (/fits, /fit, /fts) from astronomy cameras and programs
 such as Siril are read too: grey, RGB, or a camera's colour mosaic (when
@@ -385,7 +388,8 @@ Exporting
 Ctrl-E (or Export... in the Selection or Photo menu) opens the Export
 box. Drag its icon to a directory display, or into another program, or
 type a full pathname and click Save. In the box:
-  Format      JPEG (with its quality), PNG or TIFF (8 bits, LZW)
+  Format      JPEG (with its quality), PNG, TIFF (8 bits, LZW) or Sprite
+              (16 million colours, sRGB, for Paint)
   Size        Full, the longer side at 3840, 2048 or 1024 pixels, or
               Fit in a box of so many pixels (for a screen, a web page,
               a slideshow). Photos are never made bigger
@@ -600,13 +604,13 @@ about 1 MB; without it Lens Correction has Manual only. Its guide is in
 
 Other formats
 -------------
-Lumen reads JPEG, PNG, TIFF and camera raw files itself. Other formats come
-as plug-ins, which add them without a new Lumen: the first is LumenHEIF,
-for the HEIF photos (.heic) iPhones and many other phones take, and
-AVIF photos (.avif). Install
-one from PackMan, or drag it into Plug-ins > Add plug-in. Each has its
-own guide, in !Lumen.Plugins.<name>.Guide. Photos in a plug-in's format
-are imported once it is installed: import the folder again.
+Lumen reads JPEG, PNG, TIFF, FITS, Sprite and camera raw files itself.
+Other formats come as plug-ins, which add them without a new Lumen: the
+first is LumenHEIF, for the HEIF photos (.heic) iPhones and many other
+phones take, and AVIF photos (.avif). Install one from PackMan, or drag
+it into Plug-ins > Add plug-in. Each has its own guide, in
+!Lumen.Plugins.<name>.Guide. Photos in a plug-in's format are imported
+once it is installed: import the folder again.
 
 Choices
 -------
@@ -654,7 +658,7 @@ Double-clicking photos: File types
 File types, on the icon bar menu, says which photos a double-click in
 the Filer opens in Lumen: Never, While Lumen is running (to begin
 with), or Always, even when not running (Lumen sets those types' Run
-action). Then the types: JPEG, PNG and TIFF (not ticked to begin with),
+action). Then the types: JPEG, PNG, TIFF and Sprite (not ticked to begin with),
 the types of your plug-ins' photos (ticked), and Data files named like
 a photo (while running). A photo not in the library yet is imported,
 then opened in the Viewer.

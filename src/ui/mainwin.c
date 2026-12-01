@@ -32,6 +32,7 @@
 #include "ui.h"
 #include "exif.h"
 #include "tiffmeta.h"
+#include "sprite.h"
 #include "fits.h"
 #include "colour.h"
 #include "rawjob.h"
@@ -1102,6 +1103,34 @@ static void info_load (int force)
           info_add ("Problem", ferr, 0);
         if (ff)
           fclose (ff);
+      }
+    else if (ifmt == IMG_SPRITE)
+      {
+        /* A sprite file: what the sprite shown is. */
+        FILE *sf = fopen (d.path, "rb");
+        sprite_info si;
+        char serr[160];
+        info_add ("Format", "Sprite (RISC OS)", 0);
+        if (sf && sprite_read_info (sf, &si, serr, sizeof serr) == 0)
+          {
+            snprintf (v, sizeof v, "%s", si.bpp == 32 ? "16 million colours (32 bits a pixel)"
+                      : si.bpp == 16 ? "32 thousand colours (16 bits a pixel)"
+                      : si.bpp == 8 ? "256 colours" : si.bpp == 4 ? "16 colours" : si.bpp == 2 ? "4 colours" : "2 colours");
+            info_add ("Colours", v, 0);
+            info_add ("Sprite", si.name, 0);
+            if (si.nsprites > 1)
+              {
+                snprintf (v, sizeof v, "%d (the biggest shown)", si.nsprites);
+                info_add ("Sprites in the file", v, 0);
+              }
+            snprintf (v, sizeof v, "%d \xD7 %d dpi", si.xdpi, si.ydpi);
+            info_add ("Resolution", v, 0);
+            info_add ("Mask", si.masked ? "Yes (shown on grey)" : "None", 0);
+          }
+        else if (sf)
+          info_add ("Problem", serr, 0);
+        if (sf)
+          fclose (sf);
       }
     else if (ifmt == IMG_RAW)
       {
