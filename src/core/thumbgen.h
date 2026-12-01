@@ -17,6 +17,7 @@
 #define LUMEN_THUMBGEN_H
 #include <stddef.h>
 #include "exif.h"
+#include "fits.h"
 
 typedef struct thumbgen thumbgen;
 
@@ -70,6 +71,23 @@ int thumbgen_take (thumbgen *t, rgb_image *img);
 
 /* An 8-bit RGB image, rows top-down, 3 bytes a pixel, no padding. */
 struct rgb_image { int w, h; unsigned char *rgb; };
+
+/* A FITS picture as read, before its stretch: made smaller, linear
+   0-65535 values, three a pixel, not yet turned (orientation). */
+typedef struct
+{
+  int w, h, orientation;
+  uint16_t *px;
+  fits_stats st;
+} fits_linear;
+/* Once a FITS picture is finished: hands over its linear pixels too, so
+   it can be stretched again without reading the file (free with
+   fits_linear_free). 0, or -1 if it isn't a FITS picture. */
+int thumbgen_take_fits (thumbgen *t, fits_linear *fl);
+/* fl stretched (amount 0-100, black -100 to 100) and turned, as
+   thumbgen_take would have given it read so: img->rgb to free. 0, or -1. */
+int thumbgen_fits_render (const fits_linear *fl, float amount, float black, rgb_image *img);
+void fits_linear_free (fits_linear *fl);
 
 /* Loads a (small) JPEG whole, e.g. a thumbnail for display. 0 on success;
    free img->rgb when done. */

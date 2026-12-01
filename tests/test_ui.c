@@ -3559,6 +3559,35 @@ int main (int argc, char **argv)
     CHECK (stat (stackbox_output (), &sb) == 0 && strstr (stackbox_output (), "Night/Stacked.fits"), "the stack saved beside the lights");
     nulls_until_idle ();
     CHECK (browser_count () == 1 && browser_source ()->kind == SRC_LAST_IMPORT, "the stack in the library, shown as the last import");
+    {
+      /* In the Viewer, its stretch changed: made from the picture read,
+         not by reading the file again (moved away to be sure). */
+      cat_item si;
+      char moved[1100], rt[RECIPE_TEXT_MAX];
+      recipe rr;
+      int pw = 0, ph = 0, pw2 = 0, ph2 = 0;
+      CHECK (browser_item (0, &si), "the stack's item");
+      viewer_show (0);
+      mainwin_set_mode (LAYOUT_VIEWER);
+      nulls_until_idle ();
+      CHECK (mainwin_mode () == LAYOUT_VIEWER && viewer_item () == si.id && viewer_proxy_size (&pw, &ph) && pw > 100 && ph > 50,
+             "the stack in the Viewer");
+      snprintf (moved, sizeof moved, "%s-away", stackbox_output ());
+      CHECK (rename (stackbox_output (), moved) == 0, "(its file moved away)");
+      cat_get_recipe (lib_cat (app_library ()), si.id, rt, sizeof rt);
+      recipe_parse (&rr, rt);
+      rr.v[P_FITS_AMOUNT] = 40;
+      rr.v[P_FITS_BLACK] = 30;
+      recipe_format (&rr, rt, sizeof rt);
+      cat_set_recipe (lib_cat (app_library ()), si.id, rt);
+      viewer_reload (si.id);
+      nulls_until_idle ();
+      CHECK (viewer_recipe ()->v[P_FITS_AMOUNT] == 40 && viewer_proxy_size (&pw2, &ph2) && pw2 == pw && ph2 == ph,
+             "the stretch changed: shown at once, without its file");
+      rename (moved, stackbox_output ());
+      mainwin_set_mode (LAYOUT_BROWSER);
+      nulls_until_idle ();
+    }
     memset (b, 0, sizeof b);
     b[2] = Button_Select; b[3] = STACKW; b[4] = 10;
     app_event (Mouse_Click, b, 0);

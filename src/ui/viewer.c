@@ -202,8 +202,11 @@ static int photo_orientation, photo_long;   /* the original's longer side */
 static int photo_raw;                  /* a camera raw file: its full size is read ahead (it is slow) */
 static cat_id photo_original;          /* its original (for its preview, library.h) */
 static int photo_is_raw;               /* the original is read by a plug-in (a camera raw or HEIF photo) */
-static int photo_is_fits;              /* a FITS picture: the Stretch group, which reads it again */
+static int photo_is_fits;              /* a FITS picture: the Stretch group */
 static float loaded_amount = 100, loaded_black;   /* the stretch it was read with */
+/* A FITS picture as read, before its stretch: the stretch changed is made
+   from this, not by reading the file again. */
+static fits_linear vfits;
 static int photo_kind;                 /* and which (rawjob.h's RAWJOB_*) */
 static int from_kept;                  /* opened from the library's preview, not the file */
 
@@ -2175,15 +2178,28 @@ static int retouch_sync (void)
 }
 
 /* Proxy decoded: linear copies and the half-size copy. */
+static int proxy_from_image (rgb_image *img, int keep);
+
 static int proxy_ready (void)
 {
   rgb_image img;
-  int x, y;
   raw_info_ok = photo_is_raw && thumbgen_raw_details (tg, &raw_info) == 1;
   if (raw_info_ok)
     vlens_id = 0;                      /* read again, with it */
   if (thumbgen_take (tg, &img))
     return -1;
+  fits_linear_free (&vfits);
+  if (photo_is_fits)
+    thumbgen_take_fits (tg, &vfits);   /* (none for a small one at full size: read again) */
+  return proxy_from_image (&img, 1);
+}
+
+/* The picture to work on is img (taken: freed here). keep: a preview of
+   it may be kept in the library. */
+static int proxy_from_image (rgb_image *img_in, int keep)
+{
+  rgb_image img = *img_in;
+  int x, y;
   sw = img.w; sh = img.h;
   hw = sw / 2 > 0 ? sw / 2 : 1; hh = sh / 2 > 0 ? sh / 2 : 1;
   src = malloc ((size_t) sw * sh * 6);
@@ -2196,7 +2212,7 @@ static int proxy_ready (void)
     }
   /* Opened from the file: kept as its preview, if previews are made for
      photos like it, so it opens straight away next time. */
-  if (!from_kept && photo_original > 0 && stretch_default ())
+  if (keep && !from_kept && photo_original > 0 && stretch_default ())
     lib_preview_save_noise (app_library (), photo_original, loaded_noise, &img);
   dev_to_linear (img.rgb, src, (size_t) sw * sh);
   free (img.rgb);
@@ -2280,11 +2296,43 @@ static thumbgen *open_proxy (const cat_details *d, char *e, size_t en)
   return t;
 }
 
+/* A FITS picture's stretch changed: made again from the linear picture
+   held (no reading the file, which from a network drive took most of a
+   minute). 0, or -1 if there's none held. */
+static int restretch (void)
+{
+  rgb_image img;
+  if (!photo_is_fits || !vfits.px
+      || thumbgen_fits_render (&vfits, current.v[P_FITS_AMOUNT], current.v[P_FITS_BLACK], &img))
+    return -1;
+  free_photo ();
+  loaded_amount = current.v[P_FITS_AMOUNT];
+  loaded_black = current.v[P_FITS_BLACK];
+  err[0] = '\0';
+  state = V_LOADING;
+  if (proxy_from_image (&img, 0))
+    {
+      state = V_FAILED;
+      free_photo ();
+    }
+  else
+    {
+      photo_raw = 0;
+      state = V_READY;
+    }
+  update_title ();
+  force_all ();
+  fit_panel ();
+  return 0;
+}
+
 /* The photo developed again from its file (its recipe and undo kept). */
 static void redevelop (void)
 {
   cat_details d;
   char e[200];
+  if (restretch () == 0)
+    return;
   free_photo ();
   state = V_LOADING;
   err[0] = '\0';
@@ -2305,6 +2353,7 @@ void viewer_show (int i)
   if (!browser_item (i, &item))
     return;
   free_photo ();
+  fits_linear_free (&vfits);
   index_in_list = i;
   before = 0;
   dragging = -1;
@@ -2494,6 +2543,7 @@ void viewer_shutdown (void)
   compare_pending = -1;
   viewer_unplace ();
   free_photo ();
+  fits_linear_free (&vfits);
   state = V_CLOSED;
   force_panel ();
 }

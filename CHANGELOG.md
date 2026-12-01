@@ -1,5 +1,23 @@
 # Lumen changelog
 
+## 0.0.45 (not released yet)
+
+- FITS pictures are read much faster (Chris Terran found a session of
+  them slow from a NAS: about 50 seconds a thumbnail). Lumen read a
+  FITS file a row at a time, one read and one seek for each row of each
+  colour: about 6,500 of each for a 3840 x 2160 colour stack, and on a
+  network drive each is a trip to the server. It now reads half a
+  megabyte at a time (about 150 reads for that picture), and samples the
+  sky for the stretch in 16 bands rather than 256 rows apart. On a
+  Raspberry Pi 4's SD card a 50 MB picture's thumbnail took 8.5 seconds
+  and now takes 2.8; a 12 MB one, 2.7 and 0.8.
+- Changing a FITS picture's stretch (Amount, Black point) no longer
+  reads the file again: Lumen keeps the picture as read, before it's
+  stretched, and stretches that again (0.01 seconds instead of the whole
+  file).
+- FITS pictures shown smaller (thumbnails, the Viewer) are made smaller
+  first and stretched after, which is a little smoother in the sky.
+
 ## 0.0.44 (28 November 2026): Sort by, photos in file-date order
 
 - Photos without a date taken (no EXIF date: scans, pictures saved by

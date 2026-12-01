@@ -2442,6 +2442,78 @@ static void test_fits (void)
            "fits stretch: the Moon blown out by the auto-stretch, not with less (Amount 10)");
     CHECK (sky_less < sky_full && sky_dark < sky_full, "fits stretch: less, or the black point higher: a darker sky");
   }
+  /* Reading in blocks: a picture bigger than a block is read in a few
+     reads (it was one read and one seek a row: thousands, most of a
+     minute from a network drive), the same rows whichever way round it's
+     read; and the stretch changed is made from what was read. */
+  {
+    enum { BW = 2000, BH = 600 };
+    int bctx[2] = { BH, 0 }, w2, h2, y, same = 1;
+    unsigned char *ra = malloc ((size_t) BW * 3), *all = malloc ((size_t) BW * 3 * BH);
+    fits_hdr fh;
+    fits_reader *fr;
+    FILE *ff;
+    long reads = -1;
+    p (path2, "Fits/big.fits"); write_fits (path2, 16, BW, BH, 3, NULL, sky_fn, bctx, 0, 0);
+    ff = fopen (path2, "rb");
+    setvbuf (ff, NULL, _IONBF, 0);
+    fr = ff && fits_read_header (ff, &fh, err, sizeof err) == 0 ? fits_reader_open (ff, &fh, 0, err, sizeof err) : NULL;
+    if (fr && ra && all)
+      {
+        fits_reader_size (fr, &w2, &h2);
+        for (y = 0; y < h2; y++)
+          if (fits_reader_row (fr, y, all + (size_t) y * BW * 3))
+            same = 0;
+        reads = fits_reader_reads (fr);
+        for (y = h2 - 1; y >= 0; y--)    /* the other way round */
+          if (fits_reader_row (fr, y, ra) || memcmp (ra, all + (size_t) y * BW * 3, (size_t) BW * 3))
+            same = 0;
+        for (y = 0; y < h2; y += 37)     /* and here and there */
+          if (fits_reader_row (fr, (y * 7) % h2, ra) || memcmp (ra, all + (size_t) ((y * 7) % h2) * BW * 3, (size_t) BW * 3))
+            same = 0;
+        CHECK (all[0] > 200 && all[(size_t) (BH / 2) * BW * 3] < 200, "fits blocks: the star at the top left, sky below");
+      }
+    CHECK (fr && reads > 0 && reads <= 3 * (BH / 100 + 2) + 3 * 16,
+           "fits blocks: a 7 MB picture in a few dozen reads, not a read for each row of each plane");
+    CHECK (fr && same, "fits blocks: the same rows read forwards, backwards or anywhere");
+    fits_reader_free (fr);
+    if (ff)
+      fclose (ff);
+    free (ra);
+    free (all);
+    {
+      /* Stretched again from the linear picture held: as if read so. */
+      thumbgen *tg2;
+      fits_linear fl = { 0, 0, 0, NULL, { 0, { 0 }, { 0 } } };
+      rgb_image direct = { 0, 0, NULL }, again = { 0, 0, NULL }, first = { 0, 0, NULL };
+      int r2;
+      thumbgen_set_fits_stretch (40, 30);
+      tg2 = thumbgen_start (path2, NULL, 300, 6, err, sizeof err);
+      thumbgen_set_fits_stretch (100, 0);
+      while (tg2 && (r2 = thumbgen_step (tg2, 64)) == 0)
+        ;
+      if (tg2)
+        thumbgen_take (tg2, &direct);
+      thumbgen_free (tg2);
+      tg2 = thumbgen_start (path2, NULL, 300, 6, err, sizeof err);
+      while (tg2 && (r2 = thumbgen_step (tg2, 64)) == 0)
+        ;
+      CHECK (tg2 && thumbgen_take (tg2, &first) == 0 && thumbgen_take_fits (tg2, &fl) == 0 && fl.px && fl.w == 300
+             && fl.h == 90, "fits: the linear picture handed over with the stretched one");
+      thumbgen_free (tg2);
+      CHECK (fl.px && thumbgen_fits_render (&fl, 40, 30, &again) == 0 && direct.rgb && again.w == direct.w
+             && again.h == direct.h && direct.w == 90 && !memcmp (again.rgb, direct.rgb, (size_t) direct.w * direct.h * 3),
+             "fits: stretched again from what was read, turned, the same as read with that stretch");
+      CHECK (first.rgb && again.rgb && memcmp (again.rgb, first.rgb, (size_t) first.w * first.h * 3),
+             "fits: the stretch changed changes the picture");
+      fits_linear_free (&fl);
+      free (direct.rgb);
+      free (again.rgb);
+      free (first.rgb);
+      CHECK (fl.px == NULL, "fits: the linear picture freed");
+    }
+    remove (path2);
+  }
   ctx[1] = 0;
   free (a.rgb);
   /* RGB floating point, already bright: shown as it is. */

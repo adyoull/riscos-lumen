@@ -15,7 +15,14 @@
 #define MAX_HEADER_BLOCKS 2000         /* 5.7 MB of header: more is not a picture */
 #define MAX_HDUS 16
 #define STAT_ROWS 256                  /* rows (pairs, for a mosaic) sampled for the stretch */
+#define STAT_BANDS 16                  /* in this many bands of rows next to each other */
 #define STAT_COLS 512
+/* Rows are read from the file this many bytes at a time (a plane's rows
+   next to each other), not a row at a time: on RISC OS every read is a
+   call to the filing system, and over a network a round trip to the
+   server, so a 3840 x 2160 RGB picture took 6,500 reads and as many
+   seeks (most of a minute from a NAS). */
+#define READ_BLOCK (512 * 1024)
 #define BRIGHT_MEDIAN 0.2              /* a median above this: shown as it is */
 #define TARGET_BG 0.25                 /* the auto-stretch puts the sky here */
 #define SHADOWS_MADN (-2.8)            /* and clips this many (normalised) MADs below it */
@@ -418,7 +425,15 @@ struct fits_reader
   int nch;                    /* the channels stretched on their own */
   double med[3], mad[3];      /* their median and MAD, 0-1 */
   double lo, inv;             /* physical value v: (v - lo) * inv is 0-1 */
-  unsigned char *raw;         /* one file row */
+  const unsigned char *raw;   /* one file row (in blk) */
+  size_t rowlen;              /* bytes in a file row */
+  int blk_rows;               /* rows a block holds */
+  unsigned char *blk[3];      /* each plane's block of file rows... */
+  int blk_y0[3], blk_n[3];    /* ...from file row blk_y0, blk_n of them */
+  int blk_last[3];            /* the file row read last, or -1 */
+  long reads;                 /* reads from the file (for the tests) */
+  uint16_t *lut16;            /* 8 and 16-bit data: each value's 0-65535 */
+  int lut16_ok;               /* made for lo and inv as they are */
   uint16_t *cache[3];         /* normalised display rows (a mosaic's, and RGB's planes) */
   int cached[3];              /* the display row in each, or -1 */
   uint16_t *planes;           /* an RGB row's three planes, normalised */
@@ -461,13 +476,40 @@ static double sample (const fits_reader *r, const unsigned char *p)
     }
 }
 
-/* File row fr of plane p into r->raw. */
+/* File rows start to start + n - 1 of plane p into its block. */
+static int load_block (fits_reader *r, int plane, int start, int n)
+{
+  size_t len = r->rowlen;
+  long off;
+  if (n > r->blk_rows)
+    n = r->blk_rows;
+  if (start + n > r->h.h)
+    start = r->h.h - n;
+  if (start < 0)
+    start = 0, n = n < r->h.h ? n : r->h.h;
+  off = r->h.data + (long) (((long long) plane * r->h.h + start) * (long long) len);
+  r->blk_n[plane] = 0;
+  r->reads++;
+  if (fseek (r->f, off, SEEK_SET) != 0 || fread (r->blk[plane], len, (size_t) n, r->f) != (size_t) n)
+    return -1;
+  r->blk_y0[plane] = start;
+  r->blk_n[plane] = n;
+  return 0;
+}
+
+/* File row fr of plane p: r->raw points at it. A block is read when it
+   isn't in the one held, going the way the rows are being read (FITS
+   puts the bottom row first, so a picture is often read from the end). */
 static int read_raw (fits_reader *r, int plane, int fr)
 {
-  size_t len = (size_t) r->h.w * r->bpp;
-  long off = r->h.data + (long) (((long long) plane * r->h.h + fr) * (long long) len);
-  if (fseek (r->f, off, SEEK_SET) != 0 || fread (r->raw, 1, len, r->f) != len)
-    return -1;
+  if (fr < r->blk_y0[plane] || fr >= r->blk_y0[plane] + r->blk_n[plane])
+    {
+      int down = r->blk_last[plane] >= 0 && fr < r->blk_last[plane];
+      if (load_block (r, plane, down ? fr - r->blk_rows + 1 : fr, r->blk_rows))
+        return -1;
+    }
+  r->blk_last[plane] = fr;
+  r->raw = r->blk[plane] + (size_t) (fr - r->blk_y0[plane]) * r->rowlen;
   return 0;
 }
 
@@ -480,13 +522,45 @@ static int file_row (const fits_reader *r, int y)
 static int read_norm (fits_reader *r, int plane, int y, uint16_t *out)
 {
   int x, w = r->h.w;
-  const unsigned char *p = r->raw;
+  const unsigned char *p;
   if (read_raw (r, plane, file_row (r, y)))
     return -1;
-  if (r->h.bitpix == 16 && r->h.bscale == 1 && r->h.bzero == 32768 && r->lo == 0 && r->inv * 65535 > 0.99999
-      && r->inv * 65535 < 1.00001)
-    for (x = 0; x < w; x++, p += 2)
-      out[x] = (uint16_t) (((p[0] << 8) | p[1]) ^ 0x8000);
+  p = r->raw;
+  if (r->lut16 && (r->h.bitpix == 16 || r->h.bitpix == 8))
+    {
+      /* Each of the type's values worked out once. */
+      const uint16_t *lut = r->lut16;
+      if (!r->lut16_ok)
+        {
+          int k, n = r->h.bitpix == 8 ? 256 : 65536;
+          for (k = 0; k < n; k++)
+            {
+              double s = r->h.bitpix == 8 ? k : (int16_t) (uint16_t) k;
+              double v = (r->h.bzero + r->h.bscale * s - r->lo) * r->inv;
+              r->lut16[k] = v != v || v <= 0 ? 0 : v >= 1 ? 65535 : (uint16_t) (v * 65535 + 0.5);
+            }
+          r->lut16_ok = 1;
+        }
+      if (r->h.bitpix == 8)
+        for (x = 0; x < w; x++)
+          out[x] = lut[p[x]];
+      else
+        for (x = 0; x < w; x++, p += 2)
+          out[x] = lut[(p[0] << 8) | p[1]];
+    }
+  else if (r->h.bitpix == -32)
+    {
+      /* Single precision is plenty for 16 bits out. */
+      float a = (float) (r->h.bscale * r->inv * 65535), b = (float) ((r->h.bzero - r->lo) * r->inv * 65535) + 0.5f;
+      for (x = 0; x < w; x++, p += 4)
+        {
+          uint32_t u = (uint32_t) p[0] << 24 | (uint32_t) p[1] << 16 | (uint32_t) p[2] << 8 | p[3];
+          float f;
+          memcpy (&f, &u, 4);
+          f = f * a + b;
+          out[x] = f != f || f < 1 ? 0 : f >= 65535 ? 65535 : (uint16_t) f;
+        }
+    }
   else
     for (x = 0; x < w; x++, p += r->bpp)
       {
@@ -540,6 +614,7 @@ void fits_reader_set_range (fits_reader *r, double lo, double hi)
     return;
   r->lo = lo;
   r->inv = 1 / (hi - lo);
+  r->lut16_ok = 0;
   for (k = 0; k < 3; k++)
     r->cached[k] = -1;
 }
@@ -614,14 +689,27 @@ static int measure (fits_reader *r, char *err, size_t en)
 {
   const fits_hdr *h = &r->h;
   int nch = h->planes == 3 || h->bayer[0] ? 3 : 1;
-  int step_y = h->h > STAT_ROWS * 2 ? h->h / STAT_ROWS : 2, step_x = h->w > STAT_COLS * 2 ? h->w / STAT_COLS : 2;
-  size_t cap = ((size_t) h->h / step_y + 2) * ((size_t) h->w / step_x + 2) * 4 * (h->planes == 3 ? 3 : 1);
-  double *vals = malloc (cap * sizeof *vals);
-  unsigned char *chan = malloc (cap);
-  uint32_t *hist = calloc ((size_t) nch * 65536, sizeof *hist), tot[3] = { 0, 0, 0 };
+  int step_x = h->w > STAT_COLS * 2 ? h->w / STAT_COLS : 2;
+  /* STAT_ROWS rows (pairs of rows for a mosaic) in STAT_BANDS bands
+     spread down the picture, each band one read: as good a sample of the
+     sky as rows spread evenly, in a few reads instead of hundreds. A
+     small picture is read whole. */
+  int unit = h->bayer[0] ? 2 : 1, band = STAT_ROWS / STAT_BANDS * unit, nb = STAT_BANDS, b;
+  size_t cap;
+  double *vals;
+  unsigned char *chan;
+  uint32_t *hist, tot[3] = { 0, 0, 0 };
   size_t n = 0, i;
   double mn = HUGE_VAL, mx = -HUGE_VAL, med[3], mad[3], c0[3], m[3];
-  int y, x, p, c, stretch = 1;
+  int x, p, c, stretch = 1;
+  if (band > (r->blk_rows & ~1))
+    band = r->blk_rows >= 2 ? r->blk_rows & ~1 : 1;
+  if ((long long) band * nb >= h->h)
+    band = r->blk_rows, nb = (h->h + band - 1) / band;
+  cap = ((size_t) band * nb + 2) * ((size_t) h->w / step_x + 2) * 2 * (h->planes == 3 ? 3 : 1);
+  vals = malloc (cap * sizeof *vals);
+  chan = malloc (cap);
+  hist = calloc ((size_t) nch * 65536, sizeof *hist);
   if (!vals || !chan || !hist)
     {
       free (vals); free (chan); free (hist);
@@ -629,14 +717,18 @@ static int measure (fits_reader *r, char *err, size_t en)
       return -1;
     }
   for (p = 0; p < h->planes; p++)
-    for (y = 0; y + 1 < h->h || (y == 0 && h->h == 1); y += step_y)
+    for (b = 0; b < nb; b++)
       {
-        int dy;
-        for (dy = 0; dy < (h->bayer[0] ? 2 : 1); dy++)
+        int start = nb > 1 ? (int) ((long long) (h->h - band) * b / (nb - 1)) : 0, dy;
+        if (start < 0)
+          start = 0;
+        start &= ~1;                   /* a mosaic's rows in their pairs */
+        if (load_block (r, p, start, band))
+          continue;
+        for (dy = 0; dy < r->blk_n[p]; dy++)
           {
-            int yy = (y & ~1) + dy;
-            if (yy >= h->h || read_raw (r, p, file_row (r, yy)))
-              continue;
+            int yy = file_row (r, r->blk_y0[p] + dy);   /* as shown, for the mosaic's colours */
+            r->raw = r->blk[p] + (size_t) dy * r->rowlen;
             for (x = 0; x < h->w && n + 2 <= cap; x += step_x)
               {
                 int dx;
@@ -717,25 +809,51 @@ static int measure (fits_reader *r, char *err, size_t en)
   return 0;
 }
 
-void fits_reader_set_stretch (fits_reader *r, double amount, double black)
+int fits_stretch_lut (const fits_stats *st, double amount, double black, unsigned char lut[3][65536])
 {
   double c0[3], m[3];
   int c, stretch = 1;
-  for (c = 0; c < r->nch; c++)
-    if (fits_stretch_params_ex (r->med[c], r->mad[c], amount, black, &c0[c], &m[c]))
+  for (c = 0; c < st->nch; c++)
+    if (fits_stretch_params_ex (st->med[c], st->mad[c], amount, black, &c0[c], &m[c]))
       stretch = 0;
-  r->stretched = stretch;
   for (c = 0; c < 3; c++)
     {
-      int cc = c < r->nch ? c : 0, k;
+      int cc = c < st->nch ? c : 0, k;
+      if (c >= st->nch && c > 0)
+        {
+          memcpy (lut[c], lut[0], 65536);
+          continue;
+        }
       for (k = 0; k < 65536; k++)
         {
           double v = k / 65535.0;
           if (stretch)
             v = v <= c0[cc] ? 0 : fits_mtf (m[cc], (v - c0[cc]) / (1 - c0[cc]));
-          r->lut[c][k] = (unsigned char) (v * 255 + 0.5);
+          lut[c][k] = (unsigned char) (v * 255 + 0.5);
         }
     }
+  return stretch;
+}
+
+void fits_reader_stats (const fits_reader *r, fits_stats *st)
+{
+  int c;
+  memset (st, 0, sizeof *st);
+  st->nch = r->nch;
+  for (c = 0; c < r->nch && c < 3; c++)
+    st->med[c] = r->med[c], st->mad[c] = r->mad[c];
+}
+
+long fits_reader_reads (const fits_reader *r)
+{
+  return r->reads;
+}
+
+void fits_reader_set_stretch (fits_reader *r, double amount, double black)
+{
+  fits_stats st;
+  fits_reader_stats (r, &st);
+  r->stretched = fits_stretch_lut (&st, amount, black, r->lut);
 }
 
 fits_reader *fits_reader_open (FILE *f, const fits_hdr *h, int half, char *err, size_t en)
@@ -753,7 +871,20 @@ fits_reader *fits_reader_open (FILE *f, const fits_hdr *h, int half, char *err, 
   r->half = half && h->bayer[0];
   r->ow = r->half ? w / 2 : w;
   r->oh = r->half ? h->h / 2 : h->h;
-  r->raw = malloc ((size_t) w * r->bpp);
+  r->rowlen = (size_t) w * r->bpp;
+  r->blk_rows = r->rowlen < READ_BLOCK ? (int) (READ_BLOCK / r->rowlen) : 1;
+  if (r->blk_rows > h->h)
+    r->blk_rows = h->h;
+  if (r->blk_rows < 3 && h->h >= 3)
+    r->blk_rows = 3;                   /* a mosaic's three rows at once at least */
+  for (k = 0; k < 3; k++)
+    {
+      r->blk_last[k] = -1;
+      if (k < h->planes && !(r->blk[k] = malloc (r->rowlen * (size_t) r->blk_rows)))
+        break;
+    }
+  if (h->bitpix == 8 || h->bitpix == 16)
+    r->lut16 = malloc (65536 * sizeof *r->lut16);   /* or slower without */
   for (k = 0; k < 3; k++)
     {
       r->cache[k] = malloc ((size_t) w * sizeof (uint16_t));
@@ -761,7 +892,7 @@ fits_reader *fits_reader_open (FILE *f, const fits_hdr *h, int half, char *err, 
     }
   r->planes = malloc ((size_t) w * 3 * sizeof (uint16_t));
   r->row3 = malloc ((size_t) w * 3 * sizeof (uint16_t));
-  if (!r->raw || !r->cache[0] || !r->cache[1] || !r->cache[2] || !r->planes || !r->row3)
+  if (!r->blk[0] || (h->planes == 3 && (!r->blk[1] || !r->blk[2])) || !r->cache[0] || !r->cache[1] || !r->cache[2] || !r->planes || !r->row3)
     {
       fits_reader_free (r);
       snprintf (err, en, "Not enough memory to read this FITS picture");
@@ -913,6 +1044,11 @@ int fits_reader_row (fits_reader *r, int y, unsigned char *o)
   return 0;
 }
 
+int fits_reader_row16 (fits_reader *r, int y, uint16_t *o)
+{
+  return row16 (r, y, o);
+}
+
 int fits_reader_row_linear (fits_reader *r, int y, float *o)
 {
   int x;
@@ -928,7 +1064,9 @@ void fits_reader_free (fits_reader *r)
   int k;
   if (!r)
     return;
-  free (r->raw);
+  for (k = 0; k < 3; k++)
+    free (r->blk[k]);
+  free (r->lut16);
   for (k = 0; k < 3; k++)
     free (r->cache[k]);
   free (r->planes);

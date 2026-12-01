@@ -77,6 +77,24 @@ void fits_reader_size (const fits_reader *r, int *w, int *h);
 /* Row y (0 the top) into rgb (w * 3 bytes). Quickest taken in order.
    0, or -1 if it couldn't be read. */
 int fits_reader_row (fits_reader *r, int y, unsigned char *rgb);
+/* Row y as 0-65535 linear values of the data's range, three a pixel
+   (grey: the same three), before the stretch: for showing smaller, the
+   picture made smaller first and stretched after (fits_stretch_lut). */
+int fits_reader_row16 (fits_reader *r, int y, uint16_t *rgb);
+/* What the stretch is made from: each channel's median and MAD (0-1). */
+typedef struct
+{
+  int nch;                    /* 1 grey, 3 colour */
+  double med[3], mad[3];
+} fits_stats;
+void fits_reader_stats (const fits_reader *r, fits_stats *st);
+/* The stretch as a table from 0-65535 linear values to 8-bit ones for
+   each colour (fits_stretch_params_ex's amount and black). 1 if it is
+   stretched, 0 if shown as it is (already bright). */
+int fits_stretch_lut (const fits_stats *st, double amount, double black, unsigned char lut[3][65536]);
+/* How many times the file has been read from (rows are read a block at
+   a time). */
+long fits_reader_reads (const fits_reader *r);
 /* Row y as linear values, 0-1 of the data's range, three a pixel
    (grey: the same three; a mosaic demosaicked, or 2 x 2 to a pixel when
    half): for lining up and stacking, which work on the data as it is. */
