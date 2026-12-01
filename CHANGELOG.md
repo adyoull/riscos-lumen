@@ -1,6 +1,6 @@
 # Lumen changelog
 
-## 0.0.45 (not released yet)
+## 0.0.45 (1 December 2026): faster FITS, FITS in the scratch cache
 
 - FITS pictures are read much faster (Chris Terran found a session of
   them slow from a NAS: about 50 seconds a thumbnail). Lumen read a
