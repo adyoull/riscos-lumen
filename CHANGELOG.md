@@ -17,6 +17,14 @@
   file).
 - FITS pictures shown smaller (thumbnails, the Viewer) are made smaller
   first and stretched after, which is a little smoother in the sky.
+- FITS files are kept in the scratch cache (Choices > Previews and
+  scratch), as raw photos are: a copy of the file is written there while
+  Lumen reads it the first time (its thumbnail, as it's imported), and
+  read instead of the file after, for the Viewer, 100%, exporting and new
+  thumbnails. From a NAS only the first read goes over the network
+  (Chris Terran set a scratch directory on his SSD and found nothing put
+  there for FITS). A changed file's copy isn't used; one more than half
+  the cache's size isn't made.
 
 ## 0.0.44 (28 November 2026): Sort by, photos in file-date order
 

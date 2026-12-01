@@ -95,6 +95,15 @@ int fits_stretch_lut (const fits_stats *st, double amount, double black, unsigne
 /* How many times the file has been read from (rows are read a block at
    a time). */
 long fits_reader_reads (const fits_reader *r);
+/* Every block of rows read from now on is also written to out, at the
+   same place as in the file (a copy kept in the scratch cache, made while
+   the picture is read anyway: the header is the caller's to copy). 0, or
+   -1 for no memory. */
+int fits_reader_tee (fits_reader *r, FILE *out);
+/* Reads the rows not yet written to the copy (normally none), and stops
+   writing it: 1 if the copy holds all the data, 0 if not (the disc full,
+   say). The reader stays usable. */
+int fits_reader_tee_finish (fits_reader *r);
 /* Row y as linear values, 0-1 of the data's range, three a pixel
    (grey: the same three; a mosaic demosaicked, or 2 x 2 to a pixel when
    half): for lining up and stacking, which work on the data as it is. */

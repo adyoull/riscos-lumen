@@ -2291,6 +2291,25 @@ static double rgb_fn (int x, int y, int plane, void *ctx)
   return plane == 0 ? 0.8 : plane == 1 ? 0.5 : 0.2;
 }
 
+/* 1 if the two files hold the same bytes. */
+static int files_same (const char *a, const char *b)
+{
+  FILE *fa = fopen (a, "rb"), *fb = fopen (b, "rb");
+  int same = fa && fb, ca, cb;
+  while (same)
+    {
+      ca = getc (fa);
+      cb = getc (fb);
+      if (ca != cb)
+        same = 0;
+      else if (ca == EOF)
+        break;
+    }
+  if (fa) fclose (fa);
+  if (fb) fclose (fb);
+  return same;
+}
+
 static int fits_decode (const char *path, int max_side, rgb_image *img, char *err, size_t en)
 {
   thumbgen *t = thumbgen_start (path, NULL, max_side, 1, err, en);
@@ -2511,6 +2530,69 @@ static void test_fits (void)
       free (again.rgb);
       free (first.rgb);
       CHECK (fl.px == NULL, "fits: the linear picture freed");
+    }
+    /* The scratch cache: a copy of the file kept as it's read, then read
+       instead of the file (from a network drive, much quicker). */
+    {
+      char sdir[1100], kept[1100];
+      rgb_image c1 = { 0, 0, NULL }, c2 = { 0, 0, NULL }, c3 = { 0, 0, NULL };
+      int photos = -1, mcx[2] = { 61, 0 };
+      struct stat st0;
+      struct utimbuf ub;
+      FILE *ff2;
+      p (sdir, "FitsScratch");
+      rawjob_cache_setup (sdir, 64);
+      CHECK (!rawjob_cache_fits_find (path2, kept, sizeof kept), "fits scratch: nothing kept yet");
+      CHECK (fits_decode (path2, 256, &c1, err, sizeof err) == 0, "fits scratch: read for a thumbnail");
+      CHECK (rawjob_cache_fits_find (path2, kept, sizeof kept) && files_same (path2, kept),
+             "fits scratch: a copy kept as it was read, the same as the file");
+      CHECK (rawjob_cache_used (&photos) > 7000000 && photos == 1, "fits scratch: it counts as a photo in the cache");
+      /* The original changed inside but not its size or date: the copy is
+         what's read now. */
+      stat (path2, &st0);
+      ff2 = fopen (path2, "r+b");
+      if (ff2)
+        {
+          static unsigned char zero[40000];
+          fseek (ff2, 2880 * 2, SEEK_SET);
+          fwrite (zero, 1, sizeof zero, ff2);
+          fseek (ff2, 2880 * 2 + (long) BW * BH * 2, SEEK_SET);   /* the next plane too */
+          fwrite (zero, 1, sizeof zero, ff2);
+          fclose (ff2);
+        }
+      ub.actime = st0.st_atime;
+      ub.modtime = st0.st_mtime;
+      utime (path2, &ub);
+      CHECK (fits_decode (path2, 256, &c2, err, sizeof err) == 0 && c1.rgb && c2.rgb && c2.w == c1.w && c2.h == c1.h
+             && !memcmp (c1.rgb, c2.rgb, (size_t) c1.w * c1.h * 3), "fits scratch: read from the copy, not the file");
+      /* Changed (a new date): read from the file again, and kept again. */
+      ub.modtime = st0.st_mtime + 100;
+      utime (path2, &ub);
+      CHECK (!rawjob_cache_fits_find (path2, kept, sizeof kept), "fits scratch: the file changed: its copy isn't used");
+      CHECK (fits_decode (path2, 256, &c3, err, sizeof err) == 0 && c3.rgb && memcmp (c1.rgb, c3.rgb, (size_t) c1.w * c1.h * 3)
+             && rawjob_cache_fits_find (path2, kept, sizeof kept) && files_same (path2, kept),
+             "fits scratch: read from the file, and its new copy kept");
+      CHECK (rawjob_cache_used (&photos) > 14000000 && photos == 2, "fits scratch: the old copy stays until the cache needs the room");
+      /* A colour mosaic of an odd number of rows read at half size: the
+         rows it didn't need are read for the copy too. */
+      p (kept, "Fits/odd.fits"); write_fits (kept, 16, 64, 61, 1, rggb, mosaic_fn, mcx, 0, 0);
+      {
+        char k2[1100];
+        free (c3.rgb); c3.rgb = NULL;
+        CHECK (fits_decode (kept, 20, &c3, err, sizeof err) == 0 && rawjob_cache_fits_find (kept, k2, sizeof k2)
+               && files_same (kept, k2), "fits scratch: a mosaic read at half size, copied whole");
+      }
+      remove (kept);
+      /* Too big for the cache (more than half of it): not kept. */
+      rawjob_cache_setup (sdir, 10);
+      rawjob_cache_discard ();
+      CHECK (rawjob_cache_used (&photos) == 0 && photos == 0, "fits scratch: discarded");
+      free (c3.rgb); c3.rgb = NULL;
+      fits_decode (path2, 256, &c3, err, sizeof err);
+      CHECK (!rawjob_cache_fits_find (path2, kept, sizeof kept) && rawjob_cache_used (&photos) == 0,
+             "fits scratch: a picture more than half the cache isn't kept");
+      rawjob_cache_setup (NULL, 0);
+      free (c1.rgb); free (c2.rgb); free (c3.rgb);
     }
     remove (path2);
   }

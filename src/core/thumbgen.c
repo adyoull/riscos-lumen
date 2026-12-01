@@ -20,6 +20,7 @@
 #include "thumbgen.h"
 #include "colour.h"
 #include "rawjob.h"
+#include "fsys.h"
 
 /* --- Box-filter downscaler: rows in at the source size, out at the target. */
 typedef struct
@@ -282,7 +283,32 @@ struct thumbgen
   uint16_t *row16;
   fits_stats fstats;
   float famount, fblack;
+  /* The copy being made in the scratch cache as it's read (rawjob.h) */
+  FILE *tee;
+  char tee_tmp[1100], tee_src[1024];
+  long long tee_size;
 };
+
+/* The copy in the scratch cache: finished (kept if whole) or thrown away. */
+static void fits_tee_end (thumbgen *t, int read_all)
+{
+  int whole;
+  if (!t->tee)
+    return;
+  whole = read_all && fits_reader_tee_finish (t->fits);
+  /* As long as the file (its padding, and anything after the picture, is
+     never read: zeros). */
+  if (whole && t->tee_size > 0)
+    {
+      long end = fseek (t->tee, 0, SEEK_END) == 0 ? ftell (t->tee) : -1;
+      if (end < 0 || (end < t->tee_size && (fseek (t->tee, (long) t->tee_size - 1, SEEK_SET) != 0 || fputc (0, t->tee) == EOF)))
+        whole = 0;
+    }
+  if (fclose (t->tee) != 0)
+    whole = 0;
+  t->tee = NULL;
+  rawjob_cache_fits_end (t->tee_src, t->tee_tmp, whole);
+}
 
 /* Decoding JPEGs at any eighth of their size (not only 1/2, 1/4, 1/8). */
 static int eighths = -1;
@@ -968,10 +994,15 @@ static int start_fits (thumbgen *t, const char *src)
 {
   fits_hdr h;
   int w, hh, longer, ok;
+  char cached[1100];
+  const char *from = src;
   /* The reader reads big blocks of rows itself (fits.c), often from the
-     end back (FITS puts the bottom first): unbuffered, a block is one read. */
+     end back (FITS puts the bottom first): unbuffered, a block is one read.
+     A copy kept in the scratch cache is read instead of the file. */
+  if (rawjob_cache_fits_find (src, cached, sizeof cached))
+    from = cached;
   fclose (t->f);
-  t->f = fopen (src, "rb");
+  t->f = fopen (from, "rb");
   if (!t->f)
     {
       snprintf (t->err, sizeof t->err, "Can't open %s", src);
@@ -984,6 +1015,25 @@ static int start_fits (thumbgen *t, const char *src)
   t->fits = fits_reader_open (t->f, &h, t->max_side > 0 && t->max_side <= longer / 2, t->err, sizeof t->err);
   if (!t->fits)
     return -1;
+  if (from == src && (t->tee = rawjob_cache_fits_begin (src, t->tee_tmp, sizeof t->tee_tmp)) != NULL)
+    {
+      /* Not kept yet: copied into the cache as it's read. The header (and
+         anything else before the picture) first. */
+      unsigned char buf[16384];
+      long done = 0;
+      fsys_entry fe;
+      snprintf (t->tee_src, sizeof t->tee_src, "%s", src);
+      t->tee_size = fsys_stat (src, &fe) == 0 ? fe.size : -1;
+      while (done < h.data)
+        {
+          size_t want = h.data - done < (long) sizeof buf ? (size_t) (h.data - done) : sizeof buf;
+          if (fseek (t->f, done, SEEK_SET) != 0 || fread (buf, 1, want, t->f) != want || fwrite (buf, 1, want, t->tee) != want)
+            break;
+          done += (long) want;
+        }
+      if (done < h.data || t->tee_size < h.data || fits_reader_tee (t->fits, t->tee))
+        fits_tee_end (t, 0);
+    }
   fits_reader_stats (t->fits, &t->fstats);
   t->famount = fits_amount;
   t->fblack = fits_black;
@@ -1210,6 +1260,8 @@ int thumbgen_step (thumbgen *t, int rows)
   if (r < 0)
     return t->done = -1;
   scaler_finish (&t->sc);
+  if (t->format == IMG_FITS)
+    fits_tee_end (t, 1);
   if (t->format == IMG_FITS && t->sc.out16
       && fits_stretch_into (&t->fstats, t->famount, t->fblack, t->sc.out16, (size_t) t->sc.tw * t->sc.th, t->sc.out))
     {
@@ -1285,6 +1337,7 @@ void thumbgen_free (thumbgen *t)
   if (t->tif)
     TIFFClose (t->tif);
   free (t->tif_line);
+  fits_tee_end (t, 0);                 /* not finished: not kept */
   fits_reader_free (t->fits);
   if (t->f)
     fclose (t->f);

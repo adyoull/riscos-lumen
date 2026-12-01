@@ -21,6 +21,7 @@
 #ifndef LUMEN_RAWJOB_H
 #define LUMEN_RAWJOB_H
 #include <stddef.h>
+#include <stdio.h>
 #include "exif.h"
 #include "plugins.h"
 
@@ -131,6 +132,17 @@ int rawjob_cache_on (void);
 long long rawjob_cache_used (int *photos);
 /* Empties it. */
 void rawjob_cache_discard (void);
+/* FITS pictures (read by Lumen itself, no plug-in): a copy of the file
+   is kept in the cache, so it's read from the scratch disc rather than
+   from where it is (a network drive, say). 1 and its pathname in out if
+   there's one for src as it is now (path, size, date). */
+int rawjob_cache_fits_find (const char *src, char *out, size_t n);
+/* A new file for src's copy (its pathname in tmp), to be written while
+   the picture is read; NULL if there's no cache or src is more than half
+   of it. Close it, then rawjob_cache_fits_end: whole 1 keeps it (if it's
+   src's size), 0 throws it away. */
+FILE *rawjob_cache_fits_begin (const char *src, char *tmp, size_t n);
+void rawjob_cache_fits_end (const char *src, const char *tmp, int whole);
 
 /* The plug-in at work (or next): its title ("LumenRaw", "LumenHEIF"). */
 const char *rawjob_busy_title (void);                /* any job waiting or running */

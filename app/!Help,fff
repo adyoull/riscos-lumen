@@ -1,4 +1,4 @@
-Lumen 0.0.45 (1 Dec 2026, test build 1)
+Lumen 0.0.45 (1 Dec 2026, test build 2)
 ============================
 Copyright (c) 2026 Andrew Youll. Released under the MIT licence: see
 !Lumen.Licences.Lumen.
@@ -633,7 +633,9 @@ and Shift-Tab to go round them):
               directory inside it); Up to: how big it may grow in MB (a
               12 MP photo takes about 36 MB; the least recently used go
               first); Discard empties it. Empty: none. A RAM disc works
-              but takes memory Lumen and LumenRaw need.
+              but takes memory Lumen and LumenRaw need. FITS pictures
+              are copied there as they are first read, and read from
+              the copy after (quicker than a network drive).
 They are kept in <Choices$Write>.Lumen.Choices.
 
 Help

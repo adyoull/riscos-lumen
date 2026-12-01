@@ -466,11 +466,19 @@ static void cache_paths (unsigned key, char *image, size_t ni, char *details, si
   fsys_join (details, nd, cache_dir, leaf);
 }
 
-/* A cache file: C, eight hex digits, p or i. */
+/* A cache file: C, eight hex digits, then p or i (a plug-in's picture
+   and its details) or f (a copy of a FITS file). */
 static int cache_file (const char *leaf)
 {
   size_t l = strlen (leaf);
-  return l == 10 && leaf[0] == 'C' && (leaf[9] == 'p' || leaf[9] == 'i');
+  return l == 10 && leaf[0] == 'C' && (leaf[9] == 'p' || leaf[9] == 'i' || leaf[9] == 'f');
+}
+
+/* A FITS copy being made: N and eight hex digits (left by a crash or a
+   power cut if it's there when nothing is being read). */
+static int cache_temp (const char *leaf)
+{
+  return strlen (leaf) == 9 && leaf[0] == 'N';
 }
 
 long long rawjob_cache_used (int *photos)
@@ -487,7 +495,7 @@ long long rawjob_cache_used (int *photos)
     if (!e.is_dir && cache_file (e.name))
       {
         used += e.size;
-        n += e.name[9] == 'p';
+        n += e.name[9] == 'p' || e.name[9] == 'f';
       }
   fsys_closedir (d);
   if (photos)
@@ -510,7 +518,8 @@ static void cache_trim (unsigned keep)
         if (!e.is_dir && cache_file (e.name))
           {
             used += e.size;
-            if (e.name[9] == 'p' && strtoul (e.name + 1, NULL, 16) != keep && (!victim[0] || e.mtime < oldest))
+            if ((e.name[9] == 'p' || e.name[9] == 'f') && strtoul (e.name + 1, NULL, 16) != keep
+                && (!victim[0] || e.mtime < oldest))
               {
                 oldest = e.mtime;
                 snprintf (victim, sizeof victim, "%s", e.name);
@@ -522,9 +531,12 @@ static void cache_trim (unsigned keep)
       {
         char a[1100], b[1100];
         cache_paths ((unsigned) strtoul (victim + 1, NULL, 16), a, sizeof a, b, sizeof b);
+        if (victim[9] == 'f')
+          fsys_join (a, sizeof a, cache_dir, victim);
         if (remove (a) != 0)
           return;                      /* can't: don't go round for ever */
-        remove (b);
+        if (victim[9] != 'f')
+          remove (b);
       }
     }
 }
@@ -536,13 +548,96 @@ void rawjob_cache_discard (void)
   if (!cache_dir[0] || !(d = fsys_opendir (cache_dir)))
     return;
   while (fsys_readdir (d, &e) == 1)
-    if (!e.is_dir && cache_file (e.name))
+    if (!e.is_dir && (cache_file (e.name) || cache_temp (e.name)))
       {
         char path[1100];
         fsys_join (path, sizeof path, cache_dir, e.name);
         remove (path);
       }
   fsys_closedir (d);
+}
+
+/* --- FITS pictures: a copy of the file itself, kept on the scratch disc
+   (Lumen reads FITS itself, but from a network drive reading one was
+   most of a minute). Keyed by the file's path, size and date. */
+static unsigned fits_key (const char *src, long long *size)
+{
+  fsys_entry e;
+  const char *c;
+  unsigned x = 2166136261u ^ 0x46495453u;   /* "FITS" */
+  *size = -1;
+  for (c = src; *c; c++)
+    x = (x ^ (unsigned char) *c) * 16777619u;
+  if (fsys_stat (src, &e) == 0)
+    {
+      *size = e.size;
+      x = (x ^ (unsigned) e.size) * 16777619u;
+      x = (x ^ (unsigned) e.mtime) * 16777619u;
+      x = (x ^ (unsigned) (e.mtime >> 32)) * 16777619u;
+    }
+  return x;
+}
+
+static void fits_path (unsigned key, char *out, size_t n)
+{
+  char leaf[16];
+  snprintf (leaf, sizeof leaf, "C%08xf", key);
+  fsys_join (out, n, cache_dir, leaf);
+}
+
+int rawjob_cache_fits_find (const char *src, char *out, size_t n)
+{
+  fsys_entry e;
+  long long size;
+  unsigned key;
+  if (!cache_limit)
+    return 0;
+  key = fits_key (src, &size);
+  fits_path (key, out, n);
+  if (size <= 0 || fsys_stat (out, &e) != 0 || e.size != size)
+    return 0;
+  fsys_touch (out);                    /* used: last to go */
+  return 1;
+}
+
+FILE *rawjob_cache_fits_begin (const char *src, char *tmp, size_t n)
+{
+  static unsigned made;
+  long long size;
+  unsigned key;
+  char leaf[16];
+  FILE *f;
+  if (!cache_limit)
+    return NULL;
+  key = fits_key (src, &size);
+  if (size <= 0 || size > cache_limit / 2)
+    return NULL;                       /* too big for it */
+  snprintf (leaf, sizeof leaf, "N%08x", key ^ (++made * 2654435761u));
+  fsys_join (tmp, n, cache_dir, leaf);
+  remove (tmp);
+  f = fopen (tmp, "wb");
+  if (f)
+    setvbuf (f, NULL, _IONBF, 0);      /* written a block of rows at a time */
+  return f;
+}
+
+void rawjob_cache_fits_end (const char *src, const char *tmp, int whole)
+{
+  char path[1100];
+  long long size;
+  unsigned key = fits_key (src, &size);
+  fsys_entry e;
+  fits_path (key, path, sizeof path);
+  if (whole && fsys_stat (tmp, &e) == 0 && e.size == size)
+    {
+      remove (path);
+      if (rename (tmp, path) == 0)
+        {
+          cache_trim (key);
+          return;
+        }
+    }
+  remove (tmp);
 }
 
 static int read_details (rawjob *j);

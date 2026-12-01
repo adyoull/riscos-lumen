@@ -148,7 +148,7 @@ const char *help_text (int window, int icon, int x, int y)
       case 30: return "Deletes the previews kept with the library (they are made again).";
       case 32: return "Where the library is, thumbnails, checking files, and watched folders. Tab goes to the next tab.";
       case 33: return "What the Export box starts with. Tab goes to the next tab.";
-      case 34: return "Previews, and the scratch directory for raw photos at full size. Tab goes to the next tab.";
+      case 34: return "Previews, and the scratch directory for raw photos at full size and copies of FITS files. Tab goes to the next tab.";
       case 36: return "A directory on a fast disc (or a RAM disc) where Lumen keeps raw photos at full size, as "
                       "LumenRaw developed them, so 100%, the loupe and export don't need LumenRaw again. Lumen "
                       "keeps them in a LumenCache directory inside it. Drag a directory here. Empty: none "

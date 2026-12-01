@@ -432,6 +432,9 @@ struct fits_reader
   int blk_y0[3], blk_n[3];    /* ...from file row blk_y0, blk_n of them */
   int blk_last[3];            /* the file row read last, or -1 */
   long reads;                 /* reads from the file (for the tests) */
+  FILE *tee;                  /* every block read written here too (a copy in the scratch cache), or NULL */
+  unsigned char *teed;        /* planes x h: 1 for each file row written there */
+  int tee_bad;
   uint16_t *lut16;            /* 8 and 16-bit data: each value's 0-65535 */
   int lut16_ok;               /* made for lo and inv as they are */
   uint16_t *cache[3];         /* normalised display rows (a mosaic's, and RGB's planes) */
@@ -494,7 +497,41 @@ static int load_block (fits_reader *r, int plane, int start, int n)
     return -1;
   r->blk_y0[plane] = start;
   r->blk_n[plane] = n;
+  if (r->tee && !r->tee_bad)
+    {
+      if (fseek (r->tee, off, SEEK_SET) != 0 || fwrite (r->blk[plane], len, (size_t) n, r->tee) != (size_t) n)
+        r->tee_bad = 1;                /* (a full disc: no copy kept) */
+      else
+        memset (r->teed + (size_t) plane * r->h.h + start, 1, (size_t) n);
+    }
   return 0;
+}
+
+int fits_reader_tee (fits_reader *r, FILE *out)
+{
+  r->teed = calloc ((size_t) r->h.planes * r->h.h, 1);
+  if (!r->teed)
+    return -1;
+  r->tee = out;
+  r->tee_bad = 0;
+  return 0;
+}
+
+int fits_reader_tee_finish (fits_reader *r)
+{
+  int p, y;
+  if (!r->tee || !r->teed)
+    return 0;
+  /* Rows the picture didn't need (a mosaic's last row of an odd number,
+     read at half size): read now, so the copy is whole. */
+  for (p = 0; p < r->h.planes && !r->tee_bad; p++)
+    for (y = 0; y < r->h.h && !r->tee_bad; y++)
+      if (!r->teed[(size_t) p * r->h.h + y] && load_block (r, p, y, r->blk_rows))
+        r->tee_bad = 1;
+  for (p = 0; p < 3; p++)
+    r->blk_n[p] = 0, r->blk_last[p] = -1;   /* (the rows held are as before; read them again if asked) */
+  r->tee = NULL;
+  return !r->tee_bad;
 }
 
 /* File row fr of plane p: r->raw points at it. A block is read when it
@@ -1066,6 +1103,7 @@ void fits_reader_free (fits_reader *r)
     return;
   for (k = 0; k < 3; k++)
     free (r->blk[k]);
+  free (r->teed);
   free (r->lut16);
   for (k = 0; k < 3; k++)
     free (r->cache[k]);

@@ -102,7 +102,7 @@ int choicewin_create (void)
   static char t_previews[] = "Previews", t_pv_raw[] = "Raw files", t_pv_all[] = "All photos", t_pv_off[] = "None";
   static char t_discard[] = "Discard", t_discard2[] = "Discard";
   static char t_tab_lib[] = "Library", t_tab_export[] = "Export", t_tab_cache[] = "Previews and scratch";
-  static char t_scratch[] = "Scratch", t_scratch_note[] = "Raw photos are kept here at full size. Empty: none.";
+  static char t_scratch[] = "Scratch", t_scratch_note[] = "Raw photos and FITS files are kept here. Empty: none.";
   static char t_scratch_size[] = "Up to", t_mb[] = "MB";
   static char t_maps[] = "Maps", t_map_share[] = "Let map programs (RiscOSM) search my photos by place";
   int b[22 + 8 * C_COUNT];
