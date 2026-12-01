@@ -22,6 +22,7 @@
 #include <kernel.h>
 #include <swis.h>
 #include "export.h"
+#include "cms.h"
 #include "ui.h"
 
 enum
@@ -36,15 +37,17 @@ enum
   C_SCRATCH_FITS, C_SCRATCH_DISCARD,
   /* 0.0.39: map programs */
   C_MAP_LABEL, C_MAP_SHARE,
-  /* 0.0.46: Sprites */
+  /* 0.0.46: Sprites; the Colour tab */
   C_SPRITE,
+  C_TAB_COLOUR, C_MON_LABEL, C_MON, C_MON_NOTE, C_PROOF_LABEL, C_PROOF, C_PROOF_NOTE,
+  C_INTENT_LABEL, C_PERCEPTUAL, C_RELATIVE, C_GAMUT,
   C_COUNT
 };
 static const int size_choice[4] = { 0, 3840, 2048, 1024 };
 
 /* The tabs: what each shows (the rest of the window's icons are moved
    out of sight, below its work area). */
-enum { CT_LIBRARY, CT_EXPORT, CT_CACHE, TABS };
+enum { CT_LIBRARY, CT_EXPORT, CT_CACHE, CT_COLOUR, TABS };
 #define CT_ALWAYS (-1)
 
 #define W 1120
@@ -62,6 +65,7 @@ enum { CT_LIBRARY, CT_EXPORT, CT_CACHE, TABS };
 static int win = -1, tab = CT_LIBRARY;
 static char lib_text[512], quality_text[4], minutes_text[6];
 static char scratch_text[512], mb_text[7], fits_text[100];
+static char mon_text[512], proof_text[512], mon_note[140], proof_note[140];
 static int home[C_COUNT][4], tab_of[C_COUNT];
 
 int choicewin_window (void) { return win; }
@@ -107,6 +111,9 @@ int choicewin_create (void)
   static char t_scratch[] = "Scratch", t_scratch_note[] = "Raw photos and FITS files are kept here. Empty: none.";
   static char t_scratch_size[] = "Up to", t_mb[] = "MB";
   static char t_maps[] = "Maps", t_map_share[] = "Let map programs (RiscOSM) search my photos by place";
+  static char t_tab_colour[] = "Colour", t_monitor[] = "Monitor", t_printer[] = "Printer", t_intent[] = "Intent";
+  static char t_perceptual[] = "Perceptual", t_relative[] = "Relative colorimetric";
+  static char t_gamut[] = "Gamut warning: colours the printer can't reach in magenta";
   int b[22 + 8 * C_COUNT];
   icons = &b[22];
   memset (b, 0, sizeof b);
@@ -126,6 +133,7 @@ int choicewin_create (void)
   place (C_TAB_LIB, CT_ALWAYS, 24, PAGE_TOP, 224, -18, T_TAB, t_tab_lib, v_tab, (int) sizeof t_tab_lib);
   place (C_TAB_EXPORT, CT_ALWAYS, 224, PAGE_TOP, 424, -18, T_TAB, t_tab_export, v_tab, (int) sizeof t_tab_export);
   place (C_TAB_CACHE, CT_ALWAYS, 424, PAGE_TOP, 754, -18, T_TAB, t_tab_cache, v_tab, (int) sizeof t_tab_cache);
+  place (C_TAB_COLOUR, CT_ALWAYS, 754, PAGE_TOP, 934, -18, T_TAB, t_tab_colour, v_tab, (int) sizeof t_tab_colour);
   /* Library: where it is, thumbnails, checking, folders. */
   LABEL (C_LIB_LABEL, CT_LIBRARY, -110, t_lib);
   place (C_LIB, CT_LIBRARY, 240, -162, W - 24, -110, T_WRITE, lib_text, v_write, (int) sizeof lib_text);
@@ -170,6 +178,17 @@ int choicewin_create (void)
   place (C_SCRATCH_MB_LABEL, CT_CACHE, 390, -368, 460, -324, T_NOTE, t_mb, NULL, (int) sizeof t_mb);
   place (C_SCRATCH_DISCARD, CT_CACHE, W - 200, -372, W - 24, -320, T_BUTTON, t_discard2, v_discard, (int) sizeof t_discard2);
   place (C_SCRATCH_FITS, CT_CACHE, 240, -426, W - 24, -382, T_NOTE, fits_text, NULL, (int) sizeof fits_text);
+  /* Colour: the monitor's profile, and the printer's for soft-proofing. */
+  LABEL (C_MON_LABEL, CT_COLOUR, -110, t_monitor);
+  place (C_MON, CT_COLOUR, 240, -162, W - 24, -110, T_WRITE, mon_text, v_write, (int) sizeof mon_text);
+  place (C_MON_NOTE, CT_COLOUR, 240, -214, W - 24, -170, T_NOTE, mon_note, NULL, (int) sizeof mon_note);
+  LABEL (C_PROOF_LABEL, CT_COLOUR, -240, t_printer);
+  place (C_PROOF, CT_COLOUR, 240, -292, W - 24, -240, T_WRITE, proof_text, v_write, (int) sizeof proof_text);
+  place (C_PROOF_NOTE, CT_COLOUR, 240, -344, W - 24, -300, T_NOTE, proof_note, NULL, (int) sizeof proof_note);
+  LABEL (C_INTENT_LABEL, CT_COLOUR, -370, t_intent);
+  place (C_PERCEPTUAL, CT_COLOUR, 240, -414, 480, -370, T_RADIO | (5u << 16), t_perceptual, v_radio, (int) sizeof t_perceptual);
+  place (C_RELATIVE, CT_COLOUR, 500, -414, 900, -370, T_RADIO | (5u << 16), t_relative, v_radio, (int) sizeof t_relative);
+  place (C_GAMUT, CT_COLOUR, 240, -474, W - 24, -430, T_RADIO, t_gamut, v_option, (int) sizeof t_gamut);
   place (C_CANCEL, CT_ALWAYS, W - 384, -H + 24, W - 220, -H + 80, T_BUTTON, t_cancel, v_cancel, (int) sizeof t_cancel);
   place (C_SAVE, CT_ALWAYS, W - 200, -H + 20, W - 24, -H + 84, T_BUTTON, t_savebtn, v_save, (int) sizeof t_savebtn);
   if (_swix (Wimp_CreateWindow, _IN (1) | _OUT (0), b, &win))
@@ -211,6 +230,27 @@ static void show_fits (void)
   set_on (C_SCRATCH_FITS, 0);
 }
 
+/* What a profile is, under its field. */
+static void describe (const char *path, char *note, size_t n, int printer)
+{
+  char desc[100], space[16];
+  if (!path[0])
+    snprintf (note, n, "%s", printer ? "Empty: none (no soft-proofing). Drag your printer's or paper's profile here."
+                                     : "Empty: sRGB, as RISC OS shows. Drag your monitor's profile here.");
+  else if (cms_profile_describe (path, desc, sizeof desc, space, sizeof space) == 0)
+    snprintf (note, n, "%s (%s)", desc[0] ? desc : "A profile without a name", space);
+  else
+    snprintf (note, n, "%s", desc);
+}
+
+static void show_profiles (void)
+{
+  describe (mon_text, mon_note, sizeof mon_note, 0);
+  describe (proof_text, proof_note, sizeof proof_note, 1);
+  set_on (C_MON_NOTE, 0);
+  set_on (C_PROOF_NOTE, 0);
+}
+
 /* The window shows the Choices as saved. */
 static void show (const prefs *p)
 {
@@ -237,6 +277,14 @@ static void show (const prefs *p)
   snprintf (scratch_text, sizeof scratch_text, "%s", p->scratch_dir);
   snprintf (mb_text, sizeof mb_text, "%d", p->scratch_mb);
   show_fits ();
+  snprintf (mon_text, sizeof mon_text, "%s", p->display_profile);
+  snprintf (proof_text, sizeof proof_text, "%s", p->proof_profile);
+  set_on (C_PERCEPTUAL, p->proof_intent == CMS_PERCEPTUAL);
+  set_on (C_RELATIVE, p->proof_intent == CMS_RELATIVE);
+  set_on (C_GAMUT, p->gamut_warning);
+  set_on (C_MON, 0);
+  set_on (C_PROOF, 0);
+  show_profiles ();
   set_on (C_LIB, 0);                   /* redraws the text fields */
   set_on (C_QUALITY, 0);
   set_on (C_SCRATCH, 0);
@@ -252,7 +300,7 @@ static void show (const prefs *p)
 #define COL_PAGE 0xDDDDDD00u
 static void draw_tabs (int ox, int oy)
 {
-  static const char *const names[TABS] = { "Library", "Export", "Previews and scratch" };
+  static const char *const names[TABS] = { "Library", "Export", "Previews and scratch", "Colour" };
   int k;
   for (k = 0; k < TABS; k++)
     {
@@ -297,8 +345,8 @@ void choicewin_redraw (int *b)
 /* The caret in the tab's first field. */
 static void caret_for_tab (void)
 {
-  int i = tab == CT_LIBRARY ? C_LIB : tab == CT_EXPORT ? C_QUALITY : C_SCRATCH;
-  const char *t = i == C_LIB ? lib_text : i == C_QUALITY ? quality_text : scratch_text;
+  int i = tab == CT_LIBRARY ? C_LIB : tab == CT_EXPORT ? C_QUALITY : tab == CT_COLOUR ? C_MON : C_SCRATCH;
+  const char *t = i == C_LIB ? lib_text : i == C_QUALITY ? quality_text : i == C_MON ? mon_text : scratch_text;
   _swix (Wimp_SetCaretPosition, _INR (0, 5), win, i, 0, 0, -1, (int) strlen (t));
 }
 
@@ -316,6 +364,8 @@ void choicewin_show_tab (int t)
       }
   if (tab == CT_CACHE)
     show_fits ();
+  if (tab == CT_COLOUR)
+    show_profiles ();
   _swix (Wimp_ForceRedraw, _INR (0, 4), win, 0, -H, W, 0);
   caret_for_tab ();
 }
@@ -389,6 +439,23 @@ static void save (void)
     snprintf (p.scratch_dir, sizeof p.scratch_dir, "%s", d);
     p.scratch_mb = !mb_text[0] ? 2048 : mb < 16 ? 16 : mb > 65536 ? 65536 : mb;
   }
+  {
+    char *a[2] = { mon_text, proof_text };
+    char *to[2] = { p.display_profile, p.proof_profile };
+    int k2;
+    for (k2 = 0; k2 < 2; k2++)
+      {
+        char *d = a[k2];
+        while (*d == ' ')
+          d++;
+        l = strlen (d);
+        while (l && (unsigned char) d[l - 1] <= ' ')
+          d[--l] = '\0';
+        snprintf (to[k2], sizeof p.display_profile, "%s", d);
+      }
+    p.proof_intent = is_on (C_RELATIVE) ? CMS_RELATIVE : CMS_PERCEPTUAL;
+    p.gamut_warning = is_on (C_GAMUT);
+  }
   if (app_set_prefs (&p) == 0)
     close_win ();
 }
@@ -456,6 +523,23 @@ void choicewin_drop (const char *path)
       set_on (C_LIB, 0);
     }
   caret_for_tab ();
+}
+
+/* A file dropped on the window: on the Colour tab, a profile for the
+   field it was dropped on (the monitor's unless it's the printer's). 1 if
+   it was taken. */
+int choicewin_drop_file (const char *path, int icon)
+{
+  if (tab != CT_COLOUR)
+    return 0;
+  if (icon == C_PROOF || icon == C_PROOF_LABEL || icon == C_PROOF_NOTE)
+    snprintf (proof_text, sizeof proof_text, "%s", path);
+  else
+    snprintf (mon_text, sizeof mon_text, "%s", path);
+  set_on (C_MON, 0);
+  set_on (C_PROOF, 0);
+  show_profiles ();
+  return 1;
 }
 
 /* For the tests. */

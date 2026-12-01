@@ -9,6 +9,7 @@
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
+#include "cms.h"
 #include "colour.h"
 #include "develop.h"
 #include "exif.h"
@@ -43,6 +44,8 @@ static int classify (const char *name)
     return CS_ADOBE;
   if (contains (name, "display p3"))
     return CS_P3;
+  if (contains (name, "prophoto") || contains (name, "romm"))
+    return CS_PROPHOTO;
   if (contains (name, "srgb") || contains (name, "iec61966-2.1") || contains (name, "iec 61966-2-1"))
     return CS_SRGB;
   return CS_OTHER;
@@ -154,6 +157,7 @@ const char *colour_name (int cs)
     {
     case CS_ADOBE: return "Adobe RGB (1998)";
     case CS_P3: return "Display P3";
+    case CS_PROPHOTO: return "ProPhoto RGB";
     case CS_SRGB: return "sRGB";
     }
   return "Other";
@@ -192,11 +196,21 @@ static const conv *get_conv (int cs)
   return c;
 }
 
+int colour_has_profile (int cs)
+{
+  return cs == CS_ADOBE || cs == CS_P3 || cs == CS_PROPHOTO;
+}
+
 void colour_row_to_srgb (int cs, unsigned char *rgb, int w)
 {
   const conv *c;
   const uint8_t *l2s;
   int x;
+  if (cs == CS_PROPHOTO)
+    {
+      cms_prophoto_to_srgb (rgb, (size_t) w);
+      return;
+    }
   if (cs != CS_ADOBE && cs != CS_P3)
     return;
   c = get_conv (cs);
@@ -257,6 +271,11 @@ void colour_row_from_srgb (int cs, unsigned char *rgb, int w)
 {
   const conv_out *c;
   int x;
+  if (cs == CS_PROPHOTO)
+    {
+      cms_srgb_to_prophoto (rgb, (size_t) w);
+      return;
+    }
   if (cs != CS_ADOBE && cs != CS_P3)
     return;
   c = get_out (cs);
@@ -290,16 +309,20 @@ static void s15 (unsigned char *p, double v)
 
 size_t colour_icc_profile (int cs, unsigned char *out, size_t cap)
 {
-  static const double prim[3][9] = {
+  static const double prim[5][9] = {
     { 0.4360747, 0.2225045, 0.0139322, 0.3850649, 0.7168786, 0.0971045, 0.1430804, 0.0606169, 0.7141733 },
     { 0.6097559, 0.3111242, 0.0194811, 0.2052401, 0.6256560, 0.0608902, 0.1492240, 0.0632197, 0.7448387 },
     { 0.5151022, 0.2411819, -0.0010491, 0.2919651, 0.6922360, 0.0418818, 0.1571533, 0.0665822, 0.7843782 },
+    { 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    /* ProPhoto RGB: ROMM's primaries, already D50 */
+    { 0.7976749, 0.2880402, 0.0000000, 0.1351917, 0.7118741, 0.0000000, 0.0313534, 0.0000857, 0.8252100 },
   };
-  const char *desc = cs == CS_ADOBE ? "Adobe RGB (1998)" : cs == CS_P3 ? "Display P3" : "sRGB IEC61966-2.1";
+  const char *desc = cs == CS_ADOBE ? "Adobe RGB (1998)" : cs == CS_P3 ? "Display P3"
+                     : cs == CS_PROPHOTO ? "ProPhoto RGB" : "sRGB IEC61966-2.1";
   const char *cprt = "No copyright, use freely";
-  int ntags = 9, i, k, parametric = cs == CS_ADOBE;
+  int ntags = 9, i, k, parametric = cs == CS_ADOBE || cs == CS_PROPHOTO;
   size_t p, desc_at, desc_len, cprt_at, cprt_len, xyz_at[4], trc_at, trc_len, total;
-  if (cs != CS_ADOBE && cs != CS_P3 && cs != CS_SRGB)
+  if (cs != CS_ADOBE && cs != CS_P3 && cs != CS_SRGB && cs != CS_PROPHOTO)
     return 0;
   /* Layout: header, tag table, then the data, each piece 4-byte aligned. */
   p = 128 + 4 + 12 * (size_t) ntags;
@@ -377,7 +400,14 @@ size_t colour_icc_profile (int cs, unsigned char *out, size_t cap)
   if (parametric)
     {
       be32w (out + trc_at + 8, 1);
-      out[trc_at + 12] = 2; out[trc_at + 13] = 0x33;   /* u8Fixed8 2.19921875 = 563/256 */
+      if (cs == CS_PROPHOTO)
+        {
+          out[trc_at + 12] = 1; out[trc_at + 13] = 0xCD;   /* u8Fixed8 1.80078 (461/256): ROMM's 1.8 */
+        }
+      else
+        {
+          out[trc_at + 12] = 2; out[trc_at + 13] = 0x33;   /* u8Fixed8 2.19921875 = 563/256 */
+        }
     }
   else
     {

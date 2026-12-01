@@ -22,6 +22,7 @@
 #include "styles.h"
 #include "exif.h"
 #include "colour.h"
+#include "cms.h"
 #include "export.h"
 #include "presets.h"
 #include "ui.h"
@@ -2594,7 +2595,7 @@ int main (int argc, char **argv)
     CHECK (strstr (item_text (submenu (menu_open, 15), 2), "Compare") != NULL, "Photo > View > Compare");
     CHECK (strstr (item_text (submenu (menu_open, 17), 0), "Duplicate version") != NULL, "Photo > Versions > Duplicate version");
     CHECK (strstr (item_text (submenu (menu_open, 16), 3), "Reset all") != NULL, "Photo > Adjust > Reset all adjustments");
-    CHECK (strstr (item_text (submenu (menu_open, 15), 3), "Back to the Browser") != NULL, "Back to the Browser");
+    CHECK (strstr (item_text (submenu (menu_open, 15), 5), "Back to the Browser") != NULL, "Back to the Browser");
     {
       /* Loupe from the menu: the toolbar's Loupe button lights up. */
       int r[4];
@@ -2611,7 +2612,7 @@ int main (int argc, char **argv)
       CHECK (!viewer_loupe () && force_redraws >= 1, "put away by a key: the button redrawn again");
       app_event (Mouse_Click, b, 0);
     }
-    choose (15, 3, -1);
+    choose (15, 5, -1);
     CHECK (vclosed == 2 && mainwin_mode () == LAYOUT_BROWSER, "Back to the Browser: the viewer goes");
     {
       /* Undo and Redo shaded in the Browser: the toolbar draws them grey and a click does nothing. */
@@ -3390,14 +3391,53 @@ int main (int argc, char **argv)
       CHECK (prefs_load (cf, &p) == 0 && !strcmp (p.scratch_dir, sd) && p.scratch_mb == 500, "Choices: the scratch in the file");
     }
     choicewin_key (KEY_TAB_KEY);
+    CHECK (choicewin_tab () == 3, "Choices: Tab to the Colour tab");
+    choicewin_key (KEY_TAB_KEY);
     CHECK (choicewin_tab () == 0, "Choices: Tab goes round the tabs");
     choicewin_key (KEY_SHIFT_TAB);
-    CHECK (choicewin_tab () == 2, "Choices: Shift-Tab back");
+    CHECK (choicewin_tab () == 3, "Choices: Shift-Tab back");
+    choicewin_key (KEY_SHIFT_TAB);
     choicewin_set_scratch_text ("", "2048");
     memset (b, 0, sizeof b);
     b[2] = Button_Select; b[3] = CHOICEW; b[4] = 19;
     app_event (Mouse_Click, b, 0);
     CHECK (!app_prefs ()->scratch_dir[0] && !rawjob_cache_on (), "Choices: scratch emptied: no cache");
+    {
+      /* The Colour tab: profiles dropped on its fields, saved and used. */
+      char prof[800];
+      static unsigned char icc[COLOUR_ICC_MAX];
+      size_t n = colour_icc_profile (CS_ADOBE, icc, sizeof icc);
+      FILE *pf;
+      prefs pp;
+      snprintf (prof, sizeof prof, "%s/printer,fff", work);
+      pf = fopen (prof, "wb");
+      if (pf)
+        {
+          fwrite (icc, 1, n, pf);
+          fclose (pf);
+        }
+      choicewin_show_tab (0);
+      CHECK (!choicewin_drop_file (prof, 51), "a file dropped on the Library tab: not taken");
+      choicewin_show_tab (3);
+      CHECK (choicewin_tab () == 3 && choicewin_drop_file (prof, 51), "Colour tab: a profile dropped on the printer's field");
+      memset (b, 0, sizeof b);
+      b[2] = Button_Select; b[3] = CHOICEW; b[4] = 19;
+      app_event (Mouse_Click, b, 0);
+      CHECK (!strcmp (app_prefs ()->proof_profile, prof) && !app_prefs ()->display_profile[0] && cms_has_proof ()
+             && !cms_display_active (), "Colour: the printer's profile saved and ready, not proofing yet");
+      viewer_toggle_proof ();
+      CHECK (cms_proofing () && cms_display_active (), "Y: soft-proofing on");
+      viewer_toggle_proof ();
+      CHECK (!cms_proofing (), "Y again: off");
+      choicewin_drop_file (prof, 48);
+      app_event (Mouse_Click, b, 0);
+      CHECK (!strcmp (app_prefs ()->display_profile, prof) && cms_display_active (), "Colour: the monitor's profile saved and used");
+      pp = *app_prefs ();
+      pp.display_profile[0] = '\0';
+      pp.proof_profile[0] = '\0';
+      app_set_prefs (&pp);
+      CHECK (!cms_display_active () && !cms_has_proof (), "Colour: both taken away again");
+    }
     choicewin_show_tab (0);
   }
   /* Libraries: export the whole library, a project; import; check. */

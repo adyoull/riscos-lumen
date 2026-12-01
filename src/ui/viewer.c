@@ -40,6 +40,7 @@
 #include "sharpen.h"
 #include "denoise.h"
 #include "retouch.h"
+#include "cms.h"
 #include "thumbgen.h"
 #include "ui.h"
 #include "fsys.h"
@@ -1466,6 +1467,7 @@ static void render_half (void)
   develop_rows (dev, geo_half, ghw, 0, ghh, half_spr.pixels, &hist);
   sharpen_pixels (half_spr.pixels, ghw, ghh, longer_side (hw, hh));
   shade (half_spr.pixels, ghw, ghh, 0, ghh);
+  cms_display32 (half_spr.pixels, (size_t) ghw * ghh);   /* the monitor's profile, soft-proofing */
   show_half = 1;
   draw_forget ((unsigned *) half_spr.area + 4);
   prepare_shown ();
@@ -1499,6 +1501,7 @@ static void render_full_until (unsigned deadline)
   if (full_y >= gh)
     {
       sharpen_pixels (full_spr.pixels, gw, gh, longer_side (sw, sh));
+      cms_display32 (full_spr.pixels, (size_t) gw * gh);
       draw_forget ((unsigned *) full_spr.area + 4);   /* new pixels: smooth them again */
       full_y = -1;
       geo_pending = 0;
@@ -1615,6 +1618,7 @@ static void zoom_render_until (unsigned deadline)
     {
       zy = -1;
       sharpen_pixels (zspr.pixels, zspr.w, zspr.h, longer_side (zfull.w, zfull.h));
+      cms_display32 (zspr.pixels, (size_t) zspr.w * zspr.h);
     }
   force_image ();
 }
@@ -1858,6 +1862,7 @@ static void loupe_render (void)
       develop_region (dev, lplan.ow, lplan.oh, x0, y0);
       develop_rows (dev, loupe_lin, w, 0, h, loupe_px, NULL);
       sharpen_pixels (loupe_px, w, h, photo_long);
+      cms_display32 (loupe_px, (size_t) w * h);
     }
   /* Each photo pixel becomes loupe_mag x loupe_mag screen pixels. */
   for (y = 0; y < d; y++)
@@ -2771,6 +2776,37 @@ static void changed_everything (void)
   force_panel ();
 }
 
+/* Soft-proofing: the photo as the printer's profile (Choices > Colour)
+   will print it, and the gamut warning with it. */
+void viewer_toggle_proof (void)
+{
+  if (!cms_has_proof ())
+    {
+      app_inform ("To soft-proof, choose your printer's or paper's profile in Choices, on the Colour tab.");
+      return;
+    }
+  cms_set_proofing (!cms_proofing (), app_prefs ()->gamut_warning);
+  update_title ();
+  viewer_display_changed ();
+}
+
+void viewer_toggle_gamut (void)
+{
+  prefs p = *app_prefs ();
+  p.gamut_warning = !p.gamut_warning;
+  app_set_prefs (&p);                  /* kept, and given to the colour module */
+}
+
+/* The monitor's profile or soft-proofing changed: the picture shown again. */
+void viewer_display_changed (void)
+{
+  if (state == V_READY && src)
+    {
+      free_zoom ();
+      refresh (1);
+    }
+}
+
 void viewer_undo (void)
 {
   if (undo_i == 0)
@@ -3674,6 +3710,10 @@ int viewer_key (int key)
     case 'g':
     case 'G':
       viewer_set_grid (grid_mode + 1);
+      return 1;
+    case 'y':
+    case 'Y':
+      viewer_toggle_proof ();
       return 1;
     case 'z':
     case 'Z':

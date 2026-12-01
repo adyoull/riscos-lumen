@@ -32,6 +32,7 @@
 #include "ui.h"
 #include "exif.h"
 #include "tiffmeta.h"
+#include "cms.h"
 #include "sprite.h"
 #include "fits.h"
 #include "colour.h"
@@ -532,7 +533,7 @@ void mainwin_update_title (void)
     {
       char v[160];
       viewer_title (v, sizeof v);
-      snprintf (t, sizeof t, "%s - %s%s", APP_NAME, v, status);
+      snprintf (t, sizeof t, "%s - %s%s%s", APP_NAME, v, cms_proofing () ? " (soft proof)" : "", status);
     }
   else
     {
@@ -999,7 +1000,7 @@ static void info_load (int force)
         /* The colour space: Adobe RGB and Display P3 are converted (colour.h). */
         char prof[64], cv[120];
         int cs = colour_from_jpeg (buf, got, prof, sizeof prof);
-        if (cs == CS_ADOBE || cs == CS_P3)
+        if (colour_has_profile (cs))
           snprintf (cv, sizeof cv, "%s, converted to sRGB", prof[0] ? prof : colour_name (cs));
         else if (cs == CS_OTHER)
           snprintf (cv, sizeof cv, "%s, shown as sRGB", prof[0] ? prof : "Unknown");
@@ -1033,7 +1034,7 @@ static void info_load (int force)
         if (tm.icc)
           {
             int cs = colour_from_icc (tm.icc, tm.icc_len, prof, sizeof prof);
-            if (cs == CS_ADOBE || cs == CS_P3)
+            if (colour_has_profile (cs))
               snprintf (cv, sizeof cv, "%s, converted to sRGB", prof[0] ? prof : colour_name (cs));
             else if (cs == CS_OTHER)
               snprintf (cv, sizeof cv, "%s, shown as sRGB", prof[0] ? prof : "Unknown");

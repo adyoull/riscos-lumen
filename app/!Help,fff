@@ -1,4 +1,4 @@
-Lumen 0.0.46 (1 Dec 2026, test build 1)
+Lumen 0.0.46 (1 Dec 2026, test build 2)
 ============================
 Copyright (c) 2026 Andrew Youll. Released under the MIT licence: see
 !Lumen.Licences.Lumen.
@@ -373,6 +373,7 @@ Keys in the Viewer and Split View
                 right one; O or Escape: stop)
   G             next grid
   M             before and after (the original, and back)
+  Y             soft proof: as the printer in Choices (Colour) will print it
   Ctrl-Z        undo          Ctrl-Y   redo
   Ctrl-C        copy the adjustments   Ctrl-V   paste them here
   Ctrl-E        export this photo
@@ -394,8 +395,9 @@ type a full pathname and click Save. In the box:
               Fit in a box of so many pixels (for a screen, a web page,
               a slideshow). Photos are never made bigger
   Colour      sRGB (for screens and the web), Adobe RGB (1998) or Display
-              P3 (wider colour, for printers and newer screens); the file
-              carries its ICC profile
+              P3 (wider colour, for printers and newer screens), or ProPhoto
+              RGB (the widest, when a program asks for it; coarse at 8
+              bits); the file carries its ICC profile
   Sharpening  for output: None, Low, Standard or High, at the size
               written (on top of the photo's own Sharpen)
   Names       for several photos: a pattern of {name} (the photo's),
@@ -640,6 +642,11 @@ and Shift-Tab to go round them):
               but takes memory Lumen and LumenRaw need. FITS pictures
               are copied there as they are first read, and read from
               the copy after (quicker than a network drive).
+  Colour      Monitor: your monitor's ICC profile (drag it on), so photos
+              and thumbnails show rightly on a wide-gamut screen. Printer:
+              your printer's or paper's profile, for soft-proofing; Intent:
+              Perceptual or Relative colorimetric; Gamut warning: colours
+              the printer can't reach shown in magenta.
 They are kept in <Choices$Write>.Lumen.Choices.
 
 Help

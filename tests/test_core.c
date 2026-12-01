@@ -31,6 +31,8 @@
 #include "../src/core/tiffmeta.h"
 #include "../src/core/fits.h"
 #include "../src/core/sprite.h"
+#include "../src/core/cms.h"
+#include "lcms2.h"
 #include "../src/core/astro.h"
 #include "../src/core/stack.h"
 #include "../src/core/plugins.h"
@@ -2563,6 +2565,153 @@ static void test_sprite (void)
   }
 }
 
+/* --- Colour management (cms.h): profiles made here with Little CMS. */
+static int save_profile (cmsHPROFILE h, const char *path)
+{
+  cmsUInt32Number n = 0;
+  unsigned char *buf;
+  FILE *f;
+  int ok = 0;
+  if (!cmsSaveProfileToMem (h, NULL, &n) || !(buf = malloc (n)))
+    return -1;
+  if (cmsSaveProfileToMem (h, buf, &n) && (f = fopen (path, "wb")))
+    {
+      ok = fwrite (buf, 1, n, f) == n;
+      fclose (f);
+    }
+  free (buf);
+  return ok ? 0 : -1;
+}
+
+static void test_cms (void)
+{
+  char mon[1024], narrow[1024], grey[1024], text[1024], err[256], desc[100], space[16];
+  unsigned char px[3 * 3], ad[3 * 3];
+  uint32_t w32[2];
+  FILE *f;
+  p (mon, "Profiles"); mkdir (mon, 0777);
+  /* A monitor that is Adobe RGB (a wide-gamut screen): Lumen's own profile for it. */
+  {
+    static unsigned char icc[COLOUR_ICC_MAX];
+    size_t n = colour_icc_profile (CS_ADOBE, icc, sizeof icc);
+    p (mon, "Profiles/wide,fff");
+    f = fopen (mon, "wb");
+    if (f)
+      {
+        fwrite (icc, 1, n, f);
+        fclose (f);
+      }
+  }
+  {
+    /* A printer whose colours are far narrower than sRGB's. */
+    cmsCIExyY d65 = { 0.3127, 0.3290, 1.0 };
+    cmsCIExyYTRIPLE prim = { { 0.45, 0.33, 1.0 }, { 0.32, 0.45, 1.0 }, { 0.22, 0.22, 1.0 } };
+    cmsToneCurve *g = cmsBuildGamma (NULL, 2.2), *c[3];
+    cmsHPROFILE h, gp;
+    c[0] = c[1] = c[2] = g;
+    h = cmsCreateRGBProfile (&d65, &prim, c);
+    cmsSetProfileVersion (h, 2.1);
+    {
+      cmsMLU *m = cmsMLUalloc (NULL, 1);
+      cmsMLUsetASCII (m, "en", "GB", "Narrow Test Printer");
+      cmsWriteTag (h, cmsSigProfileDescriptionTag, m);
+      cmsMLUfree (m);
+    }
+    p (narrow, "Profiles/narrow,fff");
+    CHECK (save_profile (h, narrow) == 0, "cms: a narrow printer's profile made");
+    cmsCloseProfile (h);
+    gp = cmsCreateGrayProfile (cmsD50_xyY (), g);
+    p (grey, "Profiles/grey,fff");
+    save_profile (gp, grey);
+    cmsCloseProfile (gp);
+    cmsFreeToneCurve (g);
+  }
+  p (text, "Profiles/notes,fff");
+  f = fopen (text, "wb");
+  if (f)
+    {
+      fputs ("not a profile at all, just some words in a file that is long enough to look like one maybe", f);
+      fputs ("................................................................................................", f);
+      fclose (f);
+    }
+  /* Nothing chosen: pixels as they are. */
+  CHECK (!cms_display_active (), "cms: nothing chosen, nothing done");
+  memcpy (px, "\xFF\x00\x00\x80\x80\x80\x00\xC0\x40", 9);
+  cms_display24 (px, 3);
+  CHECK (!memcmp (px, "\xFF\x00\x00\x80\x80\x80\x00\xC0\x40", 9), "cms: pixels untouched without a profile");
+  /* A wide monitor: sRGB's red is less saturated in its terms, as Adobe RGB export makes it. */
+  CHECK (cms_set_display (mon, err, sizeof err) == 0 && cms_display_active (), "cms: the monitor's profile taken");
+  memcpy (px, "\xFF\x00\x00\x80\x80\x80\x00\xC0\x40", 9);
+  memcpy (ad, px, 9);
+  cms_display24 (px, 3);
+  colour_row_from_srgb (CS_ADOBE, ad, 3);
+  CHECK (near3 (px, ad[0], ad[1], ad[2], 3) && near3 (px + 3, ad[3], ad[4], ad[5], 3) && near3 (px + 6, ad[6], ad[7], ad[8], 3)
+         && px[0] < 230, "cms: sRGB for an Adobe RGB monitor, as Lumen's own conversion makes it");
+  w32[0] = 0xAA0000FFu; w32[1] = 0x00808080u;          /* red; the top byte left alone */
+  cms_display32 (w32, 2);
+  CHECK ((w32[0] >> 24) == 0xAA && abs ((int) (w32[0] & 255) - px[0]) <= 1 && abs ((int) (w32[1] & 255) - px[3]) <= 1,
+         "cms: Lumen's 32-bit pixels the same, their top byte as it was");
+  memcpy (px, "\x10\x20\x30", 3);
+  cms_monitor24 (px, 1);
+  CHECK (!(px[0] == 0x10 && px[1] == 0x20 && px[2] == 0x30), "cms: thumbnails for the monitor too");
+  /* Not a monitor's: refused, and the one before kept. */
+  CHECK (cms_set_display (text, err, sizeof err) == -1 && strstr (err, "isn't an ICC profile") && cms_display_active (),
+         "cms: not a profile: said, and the monitor's kept");
+  CHECK (cms_set_display (grey, err, sizeof err) == -1 && strstr (err, "monitor"), "cms: a grey profile isn't a monitor's");
+  CHECK (cms_profile_describe (narrow, desc, sizeof desc, space, sizeof space) == 0 && !strcmp (desc, "Narrow Test Printer")
+         && !strcmp (space, "RGB"), "cms: a profile's name and space, for Choices");
+  CHECK (cms_set_display (NULL, err, sizeof err) == 0 && !cms_display_active (), "cms: the monitor's profile taken away");
+  /* Soft-proofing through the narrow printer: saturated red can't print. */
+  CHECK (cms_set_proof (narrow, CMS_PERCEPTUAL, err, sizeof err) == 0 && cms_has_proof () && !cms_proofing (),
+         "cms: a printer's profile taken; not proofing until asked");
+  cms_set_proofing (1, 1);
+  CHECK (cms_proofing () && cms_gamut_warning () && cms_display_active (), "cms: proofing, with the gamut warning");
+  memcpy (px, "\xFF\x00\x00\x80\x80\x80", 6);
+  cms_display24 (px, 2);
+  CHECK (px[0] == 255 && px[1] == 0 && px[2] == 255, "cms: red the printer can't reach: magenta");
+  CHECK (abs (px[3] - px[4]) <= 6 && abs (px[4] - px[5]) <= 6 && px[3] > 90 && px[3] < 170, "cms: grey, which it can, stays grey");
+  cms_set_proofing (1, 0);
+  memcpy (px, "\xFF\x00\x00", 3);
+  cms_display24 (px, 1);
+  CHECK (!(px[0] == 255 && px[2] == 255) && px[0] > px[1] + 30 && px[1] > 20, "cms: without the warning, a duller red, as it'd print");
+  cms_set_proofing (0, 1);
+  CHECK (!cms_display_active (), "cms: proofing off");
+  CHECK (cms_set_proof (grey, CMS_RELATIVE, err, sizeof err) == 0, "cms: a grey printer's profile is one");
+  cms_set_proof (NULL, 0, err, sizeof err);
+  CHECK (!cms_has_proof (), "cms: no printer's profile");
+  /* ProPhoto RGB: there and back. */
+  memcpy (px, "\xC8\x40\x20\x80\x80\x80\x10\xA0\x30", 9);
+  memcpy (ad, px, 9);
+  colour_row_from_srgb (CS_PROPHOTO, px, 3);
+  CHECK (memcmp (px, ad, 9) && abs (px[3] - px[4]) <= 1, "ProPhoto: converted (greys stay grey)");
+  colour_row_to_srgb (CS_PROPHOTO, px, 3);
+  CHECK (near3 (px, 0xC8, 0x40, 0x20, 4) && near3 (px + 6, 0x10, 0xA0, 0x30, 6), "ProPhoto: and back, near enough at 8 bits");
+  {
+    static unsigned char icc[COLOUR_ICC_MAX];
+    char name[64];
+    size_t n = colour_icc_profile (CS_PROPHOTO, icc, sizeof icc);
+    CHECK (n > 200 && colour_from_icc (icc, n, name, sizeof name) == CS_PROPHOTO && !strcmp (name, "ProPhoto RGB"),
+           "ProPhoto: its profile, known again by its name");
+  }
+  /* Choices keep the profiles. */
+  {
+    prefs pr, back;
+    char cf[1024];
+    prefs_default (&pr);
+    snprintf (pr.display_profile, sizeof pr.display_profile, "%s", mon);
+    snprintf (pr.proof_profile, sizeof pr.proof_profile, "%s", narrow);
+    pr.proof_intent = CMS_RELATIVE;
+    pr.gamut_warning = 0;
+    pr.export_colour = CS_PROPHOTO;
+    p (cf, "Profiles/Choices");
+    CHECK (prefs_save (cf, &pr) == 0 && prefs_load (cf, &back) == 0 && !strcmp (back.display_profile, mon)
+           && !strcmp (back.proof_profile, narrow) && back.proof_intent == CMS_RELATIVE && back.gamut_warning == 0
+           && back.export_colour == CS_PROPHOTO, "Choices: the profiles, intent, gamut warning and ProPhoto export kept");
+    prefs_default (&back);
+    CHECK (back.gamut_warning == 1 && !back.display_profile[0], "Choices: the gamut warning on to begin with, no profiles");
+  }
+}
+
 static void test_fits (void)
 {
   char path[1024], path2[1024], err[256], dir[1024], libdir[1024];
@@ -5020,6 +5169,7 @@ int main (int argc, char **argv)
   test_order_by_file_date ();
   test_fits ();
   test_sprite ();
+  test_cms ();
   test_align ();
   test_stack ();
   test_prefs ();

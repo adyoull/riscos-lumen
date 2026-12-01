@@ -73,6 +73,8 @@ static const char *const exportbox[40] = {
   "Saves TIFF files: no loss of quality, for editing and printing programs (8 bits a channel, LZW compressed).",
   "Saves RISC OS Sprite files (16 million colours), for Paint and other RISC OS programs. Always sRGB, without the "
   "camera's details: they have nowhere to go in a sprite.",
+  "ProPhoto RGB: the widest space, for editing programs and print services that ask for it (a profile goes in "
+  "the file). Lumen's colours come through sRGB, so it adds none of its own.",
 };
 
 static const char *main_part (int part)
@@ -160,6 +162,18 @@ const char *help_text (int window, int icon, int x, int y)
                       "used least recently go first when it's full.";
       case 41: return "How many photos the scratch cache holds, and what it holds now.";
       case 42: return "Deletes the photos kept in the scratch directory (they are developed again when wanted).";
+      case 46: return "The monitor's profile, and the printer's for soft-proofing. Tab goes to the next tab.";
+      case 47: case 48: return "Your monitor's ICC profile (from its maker, or a calibrator), so photos look right on it. "
+                               "Drag the profile here. Empty: sRGB, as RISC OS shows.";
+      case 49: return "What the monitor's profile is.";
+      case 50: case 51: return "Your printer's (or a print service's paper) ICC profile, for soft-proofing: the Viewer's "
+                               "View > Soft proof (Y) shows photos as they will print. Drag the profile here.";
+      case 52: return "What the printer's profile is.";
+      case 54: return "Perceptual: colours the printer can't reach are brought in with the rest, keeping how they look "
+                      "together. Best for most photos.";
+      case 55: return "Relative colorimetric: colours the printer can reach stay exactly as they are; the others are "
+                      "clipped to the nearest it can. Best when few colours are out of reach.";
+      case 56: return "Ticked: while soft-proofing, the colours the printer can't reach are shown in magenta.";
       case 44: return "Ticked: map programs such as RiscOSM can search the library's photos by place (those with a "
                       "Location), and show them as pins on their maps. Show on map works either way.";
       default: return "Lumen's Choices. Click a tab at the top to see its choices.";

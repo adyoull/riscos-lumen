@@ -16,6 +16,17 @@
   named after the file, which Paint shows. Always sRGB, without the
   camera's details.
 - The File types window lists Sprite (not ticked to begin with).
+- Colour management, with Little CMS 2.20 (MIT), built in:
+  - Choices has a Colour tab: your monitor's ICC profile, so photos, 100%,
+    the loupe and the Browser's thumbnails show their colours rightly on
+    a wide-gamut screen; and your printer's or paper's profile (RGB or
+    CMYK), its intent (Perceptual or Relative colorimetric) and the gamut
+    warning. Drag a profile onto its field; Lumen says what it is.
+  - Soft-proofing: Y in the Viewer (or View > Soft proof) shows the photo
+    as that printer will print it; with the gamut warning, the colours it
+    can't reach in magenta. The title says "(soft proof)".
+  - Export (and Choices) has ProPhoto RGB beside Adobe RGB and Display
+    P3, with its profile; ProPhoto photos are read rightly too.
 
 ## 0.0.45 (1 December 2026): faster FITS, FITS in the scratch cache
 

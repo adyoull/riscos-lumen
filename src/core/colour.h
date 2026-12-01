@@ -18,7 +18,10 @@
 #define LUMEN_COLOUR_H
 #include <stddef.h>
 
-enum { CS_SRGB, CS_ADOBE, CS_P3, CS_OTHER };
+/* CS_PROPHOTO: ProPhoto RGB (ROMM), converted through cms.h. */
+enum { CS_SRGB, CS_ADOBE, CS_P3, CS_OTHER, CS_PROPHOTO };
+/* 1 for the spaces Lumen converts and writes a profile for (not sRGB). */
+int colour_has_profile (int cs);
 
 /* From an ICC profile: its space, and its description in name (if not
    NULL; Latin-1, "" if it has none). */

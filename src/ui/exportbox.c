@@ -48,7 +48,7 @@ enum
   I_FIT, I_BOX_W, I_BOX_X, I_BOX_H, I_BOX_PX,
   I_COLOUR_LABEL, I_SRGB, I_ADOBE, I_P3,
   I_SHARP_LABEL, I_SH_NONE, I_SH_LOW, I_SH_STD, I_SH_HIGH,
-  I_NAMES_LABEL, I_NAMES, I_NAMES_HINT, I_TIFF, I_SPRITE, I_COUNT
+  I_NAMES_LABEL, I_NAMES, I_NAMES_HINT, I_TIFF, I_SPRITE, I_PROPHOTO, I_COUNT
 };
 static const int size_choice[4] = { 0, 3840, 2048, 1024 };
 
@@ -139,6 +139,7 @@ int exportbox_create (void)
   icon_at (ic + 8 * I_SRGB, 196, -432, 330, -388, T_RADIO | (3u << 16) | (1u << 21), "sRGB", v_radio, 5);
   icon_at (ic + 8 * I_ADOBE, 330, -432, 570, -388, T_RADIO | (3u << 16), "Adobe RGB", v_radio, 10);
   icon_at (ic + 8 * I_P3, 584, -432, 830, -388, T_RADIO | (3u << 16), "Display P3", v_radio, 11);
+  icon_at (ic + 8 * I_PROPHOTO, 840, -432, 990, -388, T_RADIO | (3u << 16), "ProPhoto", v_radio, 9);
   /* Sharpening for the output */
   icon_at (ic + 8 * I_SHARP_LABEL, 24, -492, 176, -448, T_LABEL, "Sharpen", NULL, 8);
   icon_at (ic + 8 * I_SH_NONE, 196, -492, 330, -448, T_RADIO | (4u << 16) | (1u << 21), "None", v_radio, 5);
@@ -581,6 +582,7 @@ void exportbox_click (int *b)
     case I_SRGB: opts.colour = CS_SRGB; break;
     case I_ADOBE: opts.colour = CS_ADOBE; break;
     case I_P3: opts.colour = CS_P3; break;
+    case I_PROPHOTO: opts.colour = CS_PROPHOTO; break;
     case I_SH_NONE: case I_SH_LOW: case I_SH_STD: case I_SH_HIGH: opts.out_sharpen = i - I_SH_NONE; break;
     case I_CANCEL: close_box (); break;
     case I_SAVE: save_clicked (); break;
@@ -673,7 +675,7 @@ void exportbox_save_ack (int *m)
 /* The box's radio buttons show opts (Wimp_SetIconState: bit 21, selected). */
 static void show_options (void)
 {
-  static const int radios[] = { I_JPEG, I_PNG, I_TIFF, I_SPRITE, I_FULL, I_3840, I_2048, I_1024, I_FIT, I_SRGB, I_ADOBE, I_P3,
+  static const int radios[] = { I_JPEG, I_PNG, I_TIFF, I_SPRITE, I_FULL, I_3840, I_2048, I_1024, I_FIT, I_SRGB, I_ADOBE, I_P3, I_PROPHOTO,
                                 I_SH_NONE, I_SH_LOW, I_SH_STD, I_SH_HIGH };
   int k;
   for (k = 0; k < (int) (sizeof radios / sizeof radios[0]); k++)
@@ -685,8 +687,8 @@ static void show_options (void)
         on = fit_on;
       else if (i >= I_FULL && i <= I_1024)
         on = !fit_on && opts.max_side == size_choice[i - I_FULL];
-      else if (i >= I_SRGB && i <= I_P3)
-        on = opts.colour == (i == I_SRGB ? CS_SRGB : i == I_ADOBE ? CS_ADOBE : CS_P3);
+      else if ((i >= I_SRGB && i <= I_P3) || i == I_PROPHOTO)
+        on = opts.colour == (i == I_SRGB ? CS_SRGB : i == I_ADOBE ? CS_ADOBE : i == I_P3 ? CS_P3 : CS_PROPHOTO);
       else
         on = opts.out_sharpen == i - I_SH_NONE;
       st[0] = win; st[1] = i;
@@ -704,7 +706,7 @@ void exportbox_use_prefs (const prefs *p)
   fit_on = p->export_size == -1;
   opts.max_side = fit_on ? 0 : p->export_size;
   opts.quality = p->export_quality;
-  opts.colour = p->export_colour == CS_ADOBE || p->export_colour == CS_P3 ? p->export_colour : CS_SRGB;
+  opts.colour = colour_has_profile (p->export_colour) ? p->export_colour : CS_SRGB;
   opts.out_sharpen = p->export_sharpen >= 0 && p->export_sharpen <= 3 ? p->export_sharpen : 0;
   snprintf (quality, sizeof quality, "%d", p->export_quality);
   snprintf (box_w_text, sizeof box_w_text, "%d", p->export_box_w > 0 ? p->export_box_w : 1920);

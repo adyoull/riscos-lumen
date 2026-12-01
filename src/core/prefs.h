@@ -14,7 +14,7 @@ typedef struct
   int export_quality;                  /* 1-100 */
   int export_size;                     /* longer side, 0 = full size, -1 = fit in the box below */
   int export_box_w, export_box_h;      /* the box */
-  int export_colour;                   /* CS_SRGB, CS_ADOBE, CS_P3 */
+  int export_colour;                   /* CS_SRGB, CS_ADOBE, CS_P3, CS_PROPHOTO */
   int export_sharpen;                  /* EXPORT_SHARP_* */
   char export_names[128];              /* name pattern for several photos */
   int thumb_size;                      /* 0 small, 1 medium, 2 large */
@@ -33,6 +33,12 @@ typedef struct
   char scratch_dir[512];
   int scratch_mb;                      /* the cache's size at most, in MB (16-65536) */
   int map_share;                       /* map programs (RiscOSM) may search the library's photos by place */
+  /* Colour (cms.h): the monitor's profile and the printer's for
+     soft-proofing ("" none), and how the printer's are brought in. */
+  char display_profile[512];
+  char proof_profile[512];
+  int proof_intent;                    /* CMS_PERCEPTUAL, CMS_RELATIVE */
+  int gamut_warning;                   /* soft-proofing marks colours the printer can't reach */
 } prefs;
 
 enum { OPEN_NEVER, OPEN_RUNNING, OPEN_ALWAYS };

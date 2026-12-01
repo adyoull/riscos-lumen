@@ -260,7 +260,7 @@ exporter *export_start (const char *src, int src_w, int src_h, int orientation,
 static size_t make_exif (exporter *e, unsigned char *exif)
 {
   return exif_for_export (e->src_tiff, e->src_tiff_len, e->have_known ? &e->known : NULL, e->g.ow, e->g.oh,
-                          e->o.software, e->o.colour == CS_ADOBE || e->o.colour == CS_P3 ? 0xFFFF : 1, exif,
+                          e->o.software, colour_has_profile (e->o.colour) ? 0xFFFF : 1, exif,
                           EXIFOUT_MAX);
 }
 
@@ -308,7 +308,7 @@ static int open_output (exporter *e)
       jpeg_start_compress (&e->jc, TRUE);
       if (exif_len)
         jpeg_write_marker (&e->jc, JPEG_APP0 + 1, exif, (unsigned) (exif_len + 6));
-      if (e->o.colour == CS_ADOBE || e->o.colour == CS_P3)
+      if (colour_has_profile (e->o.colour))
         {
           /* The profile, in APP2 ICC_PROFILE segments (libjpeg-turbo writes them). */
           static unsigned char icc[COLOUR_ICC_MAX];
@@ -339,7 +339,7 @@ static int open_output (exporter *e)
         return -1;
       {
         static unsigned char icc[COLOUR_ICC_MAX];
-        size_t n = e->o.colour == CS_ADOBE || e->o.colour == CS_P3 ? colour_icc_profile (e->o.colour, icc, sizeof icc) : 0;
+        size_t n = colour_has_profile (e->o.colour) ? colour_icc_profile (e->o.colour, icc, sizeof icc) : 0;
         tiff_write_extras (e->tw, n ? icc : NULL, n, (const unsigned char *) e->xmp, e->xmp ? e->xmp_len : 0,
                            exif_len ? exif + 6 : NULL, exif_len);
       }
@@ -358,12 +358,12 @@ static int open_output (exporter *e)
       png_init_io (e->png, e->f);
       png_set_IHDR (e->png, e->pinfo, (png_uint_32) e->g.ow, (png_uint_32) e->g.oh, 8, PNG_COLOR_TYPE_RGB,
                     PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
-      if (e->o.colour == CS_ADOBE || e->o.colour == CS_P3)
+      if (colour_has_profile (e->o.colour))
         {
           static unsigned char icc[COLOUR_ICC_MAX];
           size_t n = colour_icc_profile (e->o.colour, icc, sizeof icc);
           if (n)
-            png_set_iCCP (e->png, e->pinfo, e->o.colour == CS_ADOBE ? "Adobe RGB (1998)" : "Display P3",
+            png_set_iCCP (e->png, e->pinfo, colour_name (e->o.colour),
                           PNG_COMPRESSION_TYPE_BASE, icc, (png_uint_32) n);
         }
       else

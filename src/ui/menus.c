@@ -12,6 +12,7 @@
 #include <string.h>
 #include <kernel.h>
 #include <swis.h>
+#include "cms.h"
 #include "ui.h"
 #include "styles.h"
 
@@ -536,13 +537,13 @@ static menu *build_window_menu (void)
    (the action's own submenu: loupe, crop shape, grid, presets, labels),
    which is what the rest of this file goes by. */
 enum { VM_BEFORE, VM_ZOOM, VM_LOUPE, VM_UNDO, VM_REDO, VM_RESET, VM_AUTO, VM_PICK, VM_CROP, VM_SHAPE, VM_GRID,
-       VM_PRESETS, VM_COPY, VM_PASTE, VM_LABEL, VM_TAGS, VM_COMPARE, VM_DUP, VM_NEW_ORIG, VM_EXPORT, VM_PRINT, VM_MAP, VM_BACK, VM_REMOVE, VM_ROTL, VM_ROTR, VM_FLIPH, VM_FLIPV, VM_COUNT };
+       VM_PRESETS, VM_COPY, VM_PASTE, VM_LABEL, VM_TAGS, VM_COMPARE, VM_DUP, VM_NEW_ORIG, VM_EXPORT, VM_PRINT, VM_MAP, VM_BACK, VM_REMOVE, VM_ROTL, VM_ROTR, VM_FLIPH, VM_FLIPV, VM_PROOF, VM_GAMUT, VM_COUNT };
 enum { PM_UNDO, PM_REDO, PM_AUTO, PM_CROP, PM_ROTATE, PM_PRESETS, PM_BEFORE, PM_LOUPE, PM_COPY, PM_PASTE, PM_LABEL, PM_TAGS,
        PM_EXPORT, PM_PRINT, PM_MAP, PM_VIEW, PM_ADJUST, PM_VERSIONS, PM_REMOVE, PM_COUNT };
 /* A group itself (the pointer on View, say): -100 - PM_*. */
 #define VM_GROUP(pm) (-100 - (pm))
 
-static const signed char vm_view[] = { VM_ZOOM, VM_LOUPE, VM_COMPARE, VM_BACK, -1 };
+static const signed char vm_view[] = { VM_ZOOM, VM_LOUPE, VM_COMPARE, VM_PROOF, VM_GAMUT, VM_BACK, -1 };
 static const signed char vm_adjust[] = { VM_PICK, VM_SHAPE, VM_GRID, VM_RESET, -1 };
 static const signed char vm_versions[] = { VM_DUP, VM_NEW_ORIG, -1 };
 static const signed char vm_rotate[] = { VM_ROTL, VM_ROTR, VM_FLIPH, VM_FLIPV, -1 };
@@ -699,14 +700,17 @@ static menu *build_viewer_menu (void)
       static const char *const mags[3] = { "100%", "200%", "400%" };
       set_item (loupe_m, k, k == 2, mags[k], viewer_loupe () == (1 << k) ? MF_TICK : 0, -1, 0);
     }
-  view = new_menu ("View", 4);
+  view = new_menu ("View", 6);
   if (view)
     {
       set_item (view, 0, 0, "Zoom to 100% " SH "Z", viewer_zoomed () ? MF_TICK : 0, -1, crop);
       set_item (view, 1, 0, "Loupe " SH "L", (viewer_loupe () ? MF_TICK : 0) | MF_DOTTED, (int) loupe_m, crop);
       set_item (view, 2, 0, viewer_comparing () ? "Stop comparing " SH "O" : "Compare with the next " SH "O",
                 MF_DOTTED, -1, 0);
-      set_item (view, 3, 1, "Back to the Browser Esc", 0, -1, 0);
+      set_item (view, 3, 0, "Soft proof " SH "Y", cms_proofing () ? MF_TICK : 0, -1, 0);
+      set_item (view, 4, 0, "Gamut warning", (app_prefs ()->gamut_warning ? MF_TICK : 0) | MF_DOTTED, -1,
+                !cms_has_proof ());
+      set_item (view, 5, 1, "Back to the Browser Esc", 0, -1, 0);
     }
   adj = new_menu ("Adjust", 4);
   if (adj)
@@ -1658,6 +1662,8 @@ int menus_selection (const int *choice)
           }
         break;
       case VM_COMPARE: if (viewer_comparing ()) viewer_key ('O'); else viewer_compare (); break;
+      case VM_PROOF: viewer_toggle_proof (); break;
+      case VM_GAMUT: viewer_toggle_gamut (); break;
       case VM_DUP: viewer_new_version (1); break;
       case VM_NEW_ORIG: viewer_new_version (0); break;
       case VM_EXPORT: export_after_menu = 2; break;
@@ -2023,6 +2029,9 @@ const char *menus_help (int window, int icon)
         case VM_LOUPE: return "A round magnifier that follows the pointer: 100%, 200% or 400%.";
         case VM_COMPARE: return "Shows this photo beside the next, to choose between them.";
         case VM_BACK: return "Closes the Viewer and goes back to the thumbnails.";
+        case VM_PROOF: return "Soft proof: shows the photo as your printer and paper will print it, from the profile chosen "
+                              "in Choices (Colour tab). Key: Y";
+        case VM_GAMUT: return "While soft-proofing, shows in magenta the colours the printer can't reach.";
         case VM_UNDO: return "Undoes the last adjustment.";
         case VM_REDO: return "Does again what was undone.";
         case VM_AUTO: return "Sets exposure, contrast and white balance to suit the photo.";

@@ -15,6 +15,7 @@
 #include <kernel.h>
 #include <swis.h>
 #include "libxfer.h"
+#include "cms.h"
 #include "ui.h"
 #include "rawjob.h"
 #include "fsys.h"
@@ -267,6 +268,47 @@ void app_set_order (int order, int reverse)
   browser_reload ();
 }
 
+/* The colour Choices given to the colour module (cms.h): the monitor's
+   profile and the printer's, when they change; the gamut warning. A
+   profile that can't be used is said once and left out. */
+static char colour_display[512], colour_proof[512];
+static int colour_intent = -1;
+static void colour_use (void)
+{
+  char err[200], msg[300];
+  int changed = 0;
+  if (strcmp (colour_display, the_prefs.display_profile))
+    {
+      snprintf (colour_display, sizeof colour_display, "%s", the_prefs.display_profile);
+      if (cms_set_display (colour_display, err, sizeof err))
+        {
+          snprintf (msg, sizeof msg, "The monitor's profile can't be used: %s", err);
+          app_report (msg);
+          cms_set_display (NULL, err, sizeof err);
+        }
+      changed = 1;
+    }
+  if (strcmp (colour_proof, the_prefs.proof_profile) || colour_intent != the_prefs.proof_intent)
+    {
+      snprintf (colour_proof, sizeof colour_proof, "%s", the_prefs.proof_profile);
+      colour_intent = the_prefs.proof_intent;
+      if (cms_set_proof (colour_proof, colour_intent, err, sizeof err))
+        {
+          snprintf (msg, sizeof msg, "The printer's profile can't be used: %s", err);
+          app_report (msg);
+          cms_set_proof (NULL, 0, err, sizeof err);
+        }
+    }
+  cms_set_proofing (cms_proofing (), the_prefs.gamut_warning);
+  if (changed)
+    {
+      thumbcache_drop_all ();          /* made again for the monitor */
+      browser_after_change ();
+    }
+  mainwin_update_title ();
+  viewer_display_changed ();
+}
+
 int app_set_prefs (const prefs *p)
 {
   if (prefs_save (prefs_path, p))
@@ -282,6 +324,7 @@ int app_set_prefs (const prefs *p)
   mainwin_status_changed ();
   exportbox_use_prefs (p);
   geomap_library_changed ();           /* sharing with map programs on or off */
+  colour_use ();
   return 0;
 }
 
@@ -764,6 +807,7 @@ int app_init (const char *library_path, const char *start_file)
   lib_set_lazy_thumbs (lib, 1);        /* thumbnails for what is on screen first */
   lib_set_new_folders (lib, the_prefs.watch_new, the_prefs.albums_new);
   lib_set_previews (lib, the_prefs.previews);
+  colour_use ();
   app_plugins_rescan ();               /* also retries raw files imported before the plug-in was installed */
   mainwin_open (NULL);
   geomap_start ();                     /* map programs hear of the library's photos */
@@ -1015,10 +1059,17 @@ static void data_load (int *b)
     }
   if (b[5] == choicewin_window ())
     {
-      /* A directory for the library, or the scratch directory (a file
-         dropped there is no use: left alone). */
+      /* A directory for the library, or the scratch directory; a file
+         only as a profile on the Colour tab (else left alone). */
       if (type != FT_DIR && type != FT_APP)
-        return;
+        {
+          if (!choicewin_drop_file (path, b[6]))
+            return;
+          b[3] = b[2];
+          b[4] = Message_DataLoadAck;
+          _swix (Wimp_SendMessage, _INR (0, 2), User_Message, b, b[1]);
+          return;
+        }
       b[3] = b[2];
       b[4] = Message_DataLoadAck;
       _swix (Wimp_SendMessage, _INR (0, 2), User_Message, b, b[1]);

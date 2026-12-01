@@ -1567,6 +1567,29 @@ static void test_tiff (const char *work)
       o.format = EXPORT_TIFF;
       o.colour = CS_SRGB;
     }
+    {
+      /* As ProPhoto RGB: other numbers in the file, its profile with them,
+         and read back (converted to sRGB) close to the sRGB export. */
+      char dpp[700];
+      int k, worst = 0;
+      snprintf (dpp, sizeof dpp, "%s/as_prophoto.png", work);
+      o.format = EXPORT_PNG;
+      o.colour = CS_PROPHOTO;
+      e = export_start (src, 96, 64, 1, &r, dpp, &o, err, sizeof err);
+      CHECK (e && run_export (e) >= 0, "and as a ProPhoto RGB PNG");
+      export_free (e);
+      CHECK (read_back (dpng, &a) == 0 && read_back (dpp, &b) == 0 && a.w == b.w && a.h == b.h, "ProPhoto PNG: read back");
+      for (k = 0; a.rgb && b.rgb && k < a.w * a.h * 3; k++)
+        if (abs (a.rgb[k] - b.rgb[k]) > worst)
+          worst = abs (a.rgb[k] - b.rgb[k]);
+      /* ProPhoto's levels are far apart at 8 bits (its range is so wide):
+         a saturated colour can come back a few levels off. */
+      CHECK (a.rgb && b.rgb && worst <= 10, "ProPhoto PNG: its profile read, shown as the sRGB export within 8-bit rounding");
+      free (a.rgb);
+      free (b.rgb);
+      o.format = EXPORT_TIFF;
+      o.colour = CS_SRGB;
+    }
     f = fopen (dtif, "rb");
     CHECK (f && tiff_meta_read (f, &m) == 0 && m.bits == 8 && m.compression == 5 && !m.icc, "TIFF export: 8-bit LZW, sRGB without a profile");
     if (f)

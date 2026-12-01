@@ -189,6 +189,7 @@ void thumbcache_init (size_t max_bytes);
 const thumb_sprite *thumbcache_get (cat_id version, int thumb_ready);
 /* Forget a version (its thumbnail changed). */
 void thumbcache_drop (cat_id version);
+void thumbcache_drop_all (void);       /* all of them (the monitor's profile changed) */
 /* Loads queued thumbnails until now() >= deadline. For each one loaded
    calls loaded(version). Returns the number loaded. */
 int thumbcache_work (unsigned (*now) (void), unsigned deadline, void (*loaded) (cat_id));
@@ -299,6 +300,9 @@ int viewer_hsl_swatch (int k, int r[4]);              /* tests: a Colour band's 
 int viewer_row_top (int p);                           /* tests: a slider's row (0: not shown) */
 cat_id viewer_item (void);             /* the photo shown, 0 if closed */
 void viewer_reload (cat_id version);   /* its recipe changed from outside */
+void viewer_display_changed (void);    /* the monitor's profile or soft-proofing changed */
+void viewer_toggle_proof (void);       /* soft-proofing on or off (Y) */
+void viewer_toggle_gamut (void);       /* the gamut warning with it */
 void viewer_apply_look (const char *look);
 void viewer_look (char *out, size_t n);
 void viewer_auto (void);
@@ -442,6 +446,7 @@ void choicewin_open (void);
 void choicewin_click (int *block);
 int choicewin_key (int key);
 void choicewin_drop (const char *path);
+int choicewin_drop_file (const char *path, int icon);   /* a profile, on the Colour tab: 1 if taken */
 const char *choicewin_library_text (void);   /* tests */
 void choicewin_set_library_text (const char *s);
 void choicewin_set_scratch_text (const char *dir, const char *mb);

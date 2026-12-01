@@ -28,6 +28,7 @@ void prefs_default (prefs *p)
   p->open_data = -1;
   p->scratch_mb = 2048;
   p->map_share = 1;
+  p->gamut_warning = 1;
 }
 
 static int clamp (int v, int lo, int hi)
@@ -58,6 +59,10 @@ int prefs_load (const char *path, prefs *p)
         snprintf (p->open_types, sizeof p->open_types, "%s", v);
       else if (!strcmp (line, "scratch"))
         snprintf (p->scratch_dir, sizeof p->scratch_dir, "%s", v);
+      else if (!strcmp (line, "display_profile"))
+        snprintf (p->display_profile, sizeof p->display_profile, "%s", v);
+      else if (!strcmp (line, "proof_profile"))
+        snprintf (p->proof_profile, sizeof p->proof_profile, "%s", v);
       else if (!strcmp (line, "export_names"))
         snprintf (p->export_names, sizeof p->export_names, "%s", v);
       else
@@ -76,7 +81,7 @@ int prefs_load (const char *path, prefs *p)
           else if (!strcmp (line, "export_box_h"))
             p->export_box_h = clamp ((int) n, 16, 65535);
           else if (!strcmp (line, "export_colour"))
-            p->export_colour = clamp ((int) n, 0, 2);
+            p->export_colour = n == 4 ? 4 : clamp ((int) n, 0, 2);   /* 4: ProPhoto RGB */
           else if (!strcmp (line, "export_sharpen"))
             p->export_sharpen = clamp ((int) n, 0, 3);
           else if (!strcmp (line, "thumb_size"))
@@ -95,6 +100,10 @@ int prefs_load (const char *path, prefs *p)
             p->watch_minutes = clamp ((int) n, 0, 1440);
           else if (!strcmp (line, "map_share"))
             p->map_share = n != 0;
+          else if (!strcmp (line, "proof_intent"))
+            p->proof_intent = n == 1;
+          else if (!strcmp (line, "gamut_warning"))
+            p->gamut_warning = n != 0;
           else if (!strcmp (line, "scratch_mb"))
             p->scratch_mb = clamp ((int) n, 16, 65536);
           else if (!strcmp (line, "previews"))
@@ -140,6 +149,11 @@ int prefs_save (const char *path, const prefs *p)
     fprintf (f, "scratch %s\n", p->scratch_dir);
   fprintf (f, "scratch_mb %d\n", p->scratch_mb);
   fprintf (f, "map_share %d\n", p->map_share);
+  if (p->display_profile[0])
+    fprintf (f, "display_profile %s\n", p->display_profile);
+  if (p->proof_profile[0])
+    fprintf (f, "proof_profile %s\n", p->proof_profile);
+  fprintf (f, "proof_intent %d\ngamut_warning %d\n", p->proof_intent, p->gamut_warning);
   fprintf (f, "sort_order %d\nsort_reverse %d\n", p->sort_order, p->sort_reverse);
   fprintf (f, "export_box_w %d\nexport_box_h %d\nexport_colour %d\nexport_sharpen %d\n", p->export_box_w,
            p->export_box_h, p->export_colour, p->export_sharpen);

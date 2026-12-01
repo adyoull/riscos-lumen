@@ -107,6 +107,7 @@ tests/      test_core and test_develop (Linux and ARM/QEMU), test_ui and test_fs
             (Fake RISC OS), bench.c (LumenBench), shots/ (make shots)
 app/        !Run, !Boot, !Help, icons (make-icons.py draws them)
 third_party/sqlite/   SQLite 3.49.2 amalgamation
+third_party/lcms2/    Little CMS 2.20 (MIT): monitor profiles, soft-proofing, ProPhoto RGB
 ```
 
 Library on disc: `<Lumen$Library>` (default `<Choices$Write>.Lumen.Library`)
@@ -182,6 +183,6 @@ FFmpeg's libavcodec and libavutil under the LGPL 2.1 or later, dav1d
 under its BSD licence, and their sources and the patches ship as `LumenHEIF-1.3-sources.zip`. The
 LumenWebP plug-in's own code is MIT; libwebp is under its BSD licence. The
 libraries built into Lumen keep their own licences, collected in
-`app/Licences` (installed as `!Lumen.Licences`): SQLite (public domain),
+`app/Licences` (installed as `!Lumen.Licences`): SQLite (public domain), Little CMS (MIT),
 libjpeg-turbo, libpng, libtiff, zlib and UnixLib (BSD-style, with LGPL parts:
 Lumen's source is published so it can be relinked).

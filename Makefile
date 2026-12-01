@@ -20,7 +20,7 @@ VERSION := 0.0.46
 DATE := 1 Dec 2026
 OUT := out
 
-CORE := src/core/exif.c src/core/exifout.c src/core/colour.c src/core/rawjob.c src/core/plugins.c src/core/prefs.c src/core/thumbgen.c src/core/fits.c src/core/sprite.c src/core/astro.c src/core/stack.c src/core/tiffmeta.c src/core/recipe.c src/core/develop.c src/core/geometry.c src/core/resample.c src/core/sharpen.c src/core/denoise.c src/core/retouch.c src/core/lens.c src/core/geodata.c src/core/export.c src/core/autoadj.c src/core/styles.c src/core/presets.c src/core/naming.c src/core/xmp.c src/core/catalog.c src/core/library.c src/core/libxfer.c src/core/libcheck.c src/core/simd.c src/core/sqlite_vfs.c
+CORE := src/core/exif.c src/core/exifout.c src/core/colour.c src/core/rawjob.c src/core/plugins.c src/core/prefs.c src/core/thumbgen.c src/core/fits.c src/core/sprite.c src/core/cms.c src/core/astro.c src/core/stack.c src/core/tiffmeta.c src/core/recipe.c src/core/develop.c src/core/geometry.c src/core/resample.c src/core/sharpen.c src/core/denoise.c src/core/retouch.c src/core/lens.c src/core/geodata.c src/core/export.c src/core/autoadj.c src/core/styles.c src/core/presets.c src/core/naming.c src/core/xmp.c src/core/catalog.c src/core/library.c src/core/libxfer.c src/core/libcheck.c src/core/simd.c src/core/sqlite_vfs.c
 CORE_H := $(wildcard src/core/*.h)
 UI := src/ui/main.c src/ui/app.c src/ui/mainwin.c src/ui/browser.c src/ui/viewer.c src/ui/looks.c src/ui/exportbox.c src/ui/plugwin.c src/ui/choicewin.c src/ui/activity.c src/ui/printbox.c src/ui/tagbox.c src/ui/smartbox.c src/ui/libbox.c src/ui/help.c src/ui/menus.c src/ui/thumbcache.c src/ui/draw.c src/ui/filetypes.c src/ui/geomap.c src/ui/stackbox.c
 UI_H := $(wildcard src/ui/*.h)
@@ -28,7 +28,7 @@ SQLITE := third_party/sqlite/sqlite3.c
 SQLITE_FLAGS := -DSQLITE_OS_OTHER=1 -DSQLITE_THREADSAFE=0 -DSQLITE_OMIT_LOAD_EXTENSION \
   -DSQLITE_OMIT_WAL -DSQLITE_DEFAULT_MEMSTATUS=0 -DSQLITE_DQS=0 -DSQLITE_TEMP_STORE=3 \
   -DSQLITE_OMIT_DEPRECATED -DSQLITE_OMIT_SHARED_CACHE -DSQLITE_MAX_MMAP_SIZE=0 \
-  -DSQLITE_DEFAULT_LOCKING_MODE=1 -Ithird_party/sqlite
+  -DSQLITE_DEFAULT_LOCKING_MODE=1 -Ithird_party/sqlite -Ithird_party/lcms2/include
 WARN := -Wall -Wextra -Wno-format-truncation
 DEFS := -DLUMEN_VERSION='"$(VERSION)"' -DLUMEN_DATE='"$(DATE)"'
 
@@ -49,17 +49,37 @@ $(OUT)/host32/sqlite3.o: $(SQLITE)
 	@mkdir -p $(@D)
 	$(FAKE_CC) -m32 -O1 -g -funsigned-char $(SQLITE_FLAGS) -c -o $@ $<
 
+# --- Little CMS (third_party/lcms2, lcms2 2.20, MIT), an archive per target ---
+LCMS := $(wildcard third_party/lcms2/src/*.c)
+LCMS_FLAGS := -DCMS_NO_PTHREADS=1 -Ithird_party/lcms2/include -Ithird_party/lcms2/src
+$(OUT)/riscos/lcms2.a: $(LCMS) | riscos-toolchain-present
+	@mkdir -p $(OUT)/riscos/lcms
+	@for f in $(LCMS); do $(RO_CC) $(RISCOS_CFLAGS) $(LCMS_FLAGS) -c -o $(OUT)/riscos/lcms/$$(basename $$f .c).o $$f || exit 1; done
+	rm -f $@ && $(RO_AR) rcs $@ $(OUT)/riscos/lcms/*.o
+$(OUT)/host/lcms2.a: $(LCMS)
+	@mkdir -p $(OUT)/host/lcms
+	@for f in $(LCMS); do gcc -O2 -g $(LCMS_FLAGS) -c -o $(OUT)/host/lcms/$$(basename $$f .c).o $$f || exit 1; done
+	rm -f $@ && ar rcs $@ $(OUT)/host/lcms/*.o
+$(OUT)/arm/lcms2.a: $(LCMS)
+	@mkdir -p $(OUT)/arm/lcms
+	@for f in $(LCMS); do $(LINUXARM_CC) $(LINUXARM_CFLAGS) $(LCMS_FLAGS) -c -o $(OUT)/arm/lcms/$$(basename $$f .c).o $$f || exit 1; done
+	rm -f $@ && arm-linux-gnueabihf-ar rcs $@ $(OUT)/arm/lcms/*.o
+$(OUT)/host32/lcms2.a: $(LCMS)
+	@mkdir -p $(OUT)/host32/lcms
+	@for f in $(LCMS); do $(FAKE_CC) -m32 -O1 -g $(LCMS_FLAGS) -c -o $(OUT)/host32/lcms/$$(basename $$f .c).o $$f || exit 1; done
+	rm -f $@ && ar rcs $@ $(OUT)/host32/lcms/*.o
+
 # --- RISC OS build ------------------------------------------------------------
 RO_LIBS := -L$(DEPS)/riscos/lib -ltiff -ljpeg -lpng16 $(DEVKIT_LDFLAGS) -lz -lm
-$(OUT)/lumen: $(CORE) src/core/fsys_riscos.c $(UI) $(CORE_H) $(UI_H) $(OUT)/riscos/sqlite3.o Makefile
+$(OUT)/lumen: $(CORE) src/core/fsys_riscos.c $(UI) $(CORE_H) $(UI_H) $(OUT)/riscos/sqlite3.o $(OUT)/riscos/lcms2.a Makefile
 	@mkdir -p $(OUT)
-	$(RO_CC) $(RISCOS_CFLAGS) $(WARN) $(DEFS) -Isrc/core -Isrc/ui -Ithird_party/sqlite -I$(DEPS)/riscos/include \
-	  $(RISCOS_LDFLAGS) -o $@ $(CORE) src/core/fsys_riscos.c $(UI) $(OUT)/riscos/sqlite3.o $(RO_LIBS)
+	$(RO_CC) $(RISCOS_CFLAGS) $(WARN) $(DEFS) -Isrc/core -Isrc/ui -Ithird_party/sqlite -Ithird_party/lcms2/include -I$(DEPS)/riscos/include \
+	  $(RISCOS_LDFLAGS) -o $@ $(CORE) src/core/fsys_riscos.c $(UI) $(OUT)/riscos/sqlite3.o $(OUT)/riscos/lcms2.a $(RO_LIBS)
 
-$(OUT)/bench: tests/bench.c $(CORE) $(CORE_H) $(OUT)/riscos/sqlite3.o Makefile
-	$(RO_CC) $(RISCOS_CFLAGS) $(WARN) $(DEFS) -Isrc/core -Ithird_party/sqlite -I$(DEPS)/riscos/include \
-	  $(RISCOS_LDFLAGS) -o $@ tests/bench.c src/core/develop.c src/core/retouch.c src/core/geometry.c src/core/resample.c src/core/sharpen.c src/core/simd.c src/core/recipe.c src/core/thumbgen.c src/core/fits.c src/core/sprite.c src/core/astro.c src/core/stack.c src/core/tiffmeta.c src/core/exif.c src/core/exifout.c src/core/colour.c src/core/rawjob.c src/core/plugins.c src/core/fsys_riscos.c \
-	  src/core/export.c src/core/denoise.c src/core/xmp.c src/core/catalog.c src/core/sqlite_vfs.c $(OUT)/riscos/sqlite3.o \
+$(OUT)/bench: tests/bench.c $(CORE) $(CORE_H) $(OUT)/riscos/sqlite3.o $(OUT)/riscos/lcms2.a Makefile
+	$(RO_CC) $(RISCOS_CFLAGS) $(WARN) $(DEFS) -Isrc/core -Ithird_party/sqlite -Ithird_party/lcms2/include -I$(DEPS)/riscos/include \
+	  $(RISCOS_LDFLAGS) -o $@ tests/bench.c src/core/develop.c src/core/retouch.c src/core/geometry.c src/core/resample.c src/core/sharpen.c src/core/simd.c src/core/recipe.c src/core/thumbgen.c src/core/fits.c src/core/sprite.c src/core/cms.c src/core/astro.c src/core/stack.c src/core/tiffmeta.c src/core/exif.c src/core/exifout.c src/core/colour.c src/core/rawjob.c src/core/plugins.c src/core/fsys_riscos.c \
+	  src/core/export.c src/core/denoise.c src/core/xmp.c src/core/catalog.c src/core/sqlite_vfs.c $(OUT)/riscos/sqlite3.o $(OUT)/riscos/lcms2.a \
 	  -L$(DEPS)/riscos/lib -ltiff -ljpeg -lpng16 $(DEVKIT_LDFLAGS) -lz -lm
 
 checks: $(OUT)/lumen $(OUT)/bench
@@ -68,7 +88,7 @@ checks: $(OUT)/lumen $(OUT)/bench
 	@# Word-aligned data (UnixLib 5.0.3.10-11's .data could land on any byte: an abort before main on a Pi)
 	@if [ -f $(RCD_DIR)/checks/check-data-align.py ]; then PATH=$(RCD_DIR)/toolchain/env/bin:$$PATH \
 	  python3 $(RCD_DIR)/checks/check-data-align.py $(OUT)/lumen $(OUT)/bench; fi
-	$(CHECK_UNALIGNED) -Isrc/core -Isrc/ui -Ithird_party/sqlite -I$(DEPS)/riscos/include $(CORE) src/core/fsys_riscos.c $(UI)
+	$(CHECK_UNALIGNED) -Isrc/core -Isrc/ui -Ithird_party/sqlite -Ithird_party/lcms2/include -I$(DEPS)/riscos/include $(CORE) src/core/fsys_riscos.c $(UI)
 
 LABEL_PNGS := $(wildcard app/labels/lumlab*.png)
 $(OUT)/!Sprites,ff9: app/lumen.png app/sm-lumen.png $(LABEL_PNGS)
@@ -102,40 +122,40 @@ $(OUT)/Lumen.zip: $(OUT)/lumen $(OUT)/!Sprites,ff9 $(OUT)/FileIcons,ff9 $(APPFIL
 
 # --- Tests ----------------------------------------------------------------------
 HOST_DEPS := -I$(DEPS)/host/include $(DEPS)/host/lib/libtiff.a $(DEPS)/host/lib/libjpeg.a $(DEPS)/host/lib/libpng16.a -lz -lm
-$(OUT)/test_core_host: tests/test_core.c $(CORE) src/core/fsys_posix.c $(CORE_H) $(OUT)/host/sqlite3.o
-	gcc -O1 -g $(WARN) -fsanitize=address,undefined -Ithird_party/sqlite -I$(DEPS)/host/include -o $@ \
-	  tests/test_core.c $(CORE) src/core/fsys_posix.c $(OUT)/host/sqlite3.o \
+$(OUT)/test_core_host: tests/test_core.c $(CORE) src/core/fsys_posix.c $(CORE_H) $(OUT)/host/sqlite3.o $(OUT)/host/lcms2.a
+	gcc -O1 -g $(WARN) -fsanitize=address,undefined -Ithird_party/sqlite -Ithird_party/lcms2/include -I$(DEPS)/host/include -o $@ \
+	  tests/test_core.c $(CORE) src/core/fsys_posix.c $(OUT)/host/sqlite3.o $(OUT)/host/lcms2.a \
 	  $(DEPS)/host/lib/libtiff.a $(DEPS)/host/lib/libjpeg.a $(DEPS)/host/lib/libpng16.a -lz -lm
 test-host: $(OUT)/test_core_host $(OUT)/lumenraw-host $(OUT)/lumenheif-host
 	rm -rf $(OUT)/work-host && LUMENRAW=$(OUT)/lumenraw-host LUMENHEIF=$(OUT)/lumenheif-host RAW_SAMPLES=$(RAW_SAMPLES) $(OUT)/test_core_host $(OUT)/work-host
 
-$(OUT)/test_develop_host: tests/test_develop.c $(CORE) src/core/fsys_posix.c $(CORE_H) $(OUT)/host/sqlite3.o
-	gcc -O2 -g $(WARN) -fsanitize=address,undefined -Ithird_party/sqlite -I$(DEPS)/host/include -o $@ \
-	  tests/test_develop.c $(CORE) src/core/fsys_posix.c $(OUT)/host/sqlite3.o \
+$(OUT)/test_develop_host: tests/test_develop.c $(CORE) src/core/fsys_posix.c $(CORE_H) $(OUT)/host/sqlite3.o $(OUT)/host/lcms2.a
+	gcc -O2 -g $(WARN) -fsanitize=address,undefined -Ithird_party/sqlite -Ithird_party/lcms2/include -I$(DEPS)/host/include -o $@ \
+	  tests/test_develop.c $(CORE) src/core/fsys_posix.c $(OUT)/host/sqlite3.o $(OUT)/host/lcms2.a \
 	  $(DEPS)/host/lib/libtiff.a $(DEPS)/host/lib/libjpeg.a $(DEPS)/host/lib/libpng16.a -lz -lm
 test-develop: $(OUT)/test_develop_host
 	rm -rf $(OUT)/work-dev && $(OUT)/test_develop_host $(OUT)/work-dev
 
 ARM_LIBS := $(DEPS)/linuxarm/lib/libtiff.a $(DEPS)/linuxarm/lib/libjpeg.a $(DEPS)/linuxarm/lib/libpng16.a $(DEPS)/linuxarm/lib/libz.a -lm
-$(OUT)/test_core_arm: tests/test_core.c $(CORE) src/core/fsys_posix.c $(CORE_H) $(OUT)/arm/sqlite3.o
-	$(LINUXARM_CC) $(LINUXARM_CFLAGS) $(WARN) -Ithird_party/sqlite -I$(DEPS)/linuxarm/include -o $@ \
-	  tests/test_core.c $(CORE) src/core/fsys_posix.c $(OUT)/arm/sqlite3.o $(ARM_LIBS)
+$(OUT)/test_core_arm: tests/test_core.c $(CORE) src/core/fsys_posix.c $(CORE_H) $(OUT)/arm/sqlite3.o $(OUT)/arm/lcms2.a
+	$(LINUXARM_CC) $(LINUXARM_CFLAGS) $(WARN) -Ithird_party/sqlite -Ithird_party/lcms2/include -I$(DEPS)/linuxarm/include -o $@ \
+	  tests/test_core.c $(CORE) src/core/fsys_posix.c $(OUT)/arm/sqlite3.o $(OUT)/arm/lcms2.a $(ARM_LIBS)
 test-arm: $(OUT)/test_core_arm
 	@# Both of libjpeg-turbo's paths: its NEON routines, and the plain C fallback.
 	rm -rf $(OUT)/work-arm && PATH="$(RISCOS_TOOLCHAIN)/bin:$$PATH" JSIMD_FORCENEON=1 LUMEN_NEON=1 $(ALIGNTRAP) $(OUT)/test_core_arm $(OUT)/work-arm
 	rm -rf $(OUT)/work-arm && PATH="$(RISCOS_TOOLCHAIN)/bin:$$PATH" JSIMD_FORCENONE=1 LUMEN_NEON=0 $(ALIGNTRAP) $(OUT)/test_core_arm $(OUT)/work-arm
 
-$(OUT)/test_develop_arm: tests/test_develop.c $(CORE) src/core/fsys_posix.c $(CORE_H) $(OUT)/arm/sqlite3.o
-	$(LINUXARM_CC) $(LINUXARM_CFLAGS) $(WARN) -Ithird_party/sqlite -I$(DEPS)/linuxarm/include -o $@ \
-	  tests/test_develop.c $(CORE) src/core/fsys_posix.c $(OUT)/arm/sqlite3.o $(ARM_LIBS)
+$(OUT)/test_develop_arm: tests/test_develop.c $(CORE) src/core/fsys_posix.c $(CORE_H) $(OUT)/arm/sqlite3.o $(OUT)/arm/lcms2.a
+	$(LINUXARM_CC) $(LINUXARM_CFLAGS) $(WARN) -Ithird_party/sqlite -Ithird_party/lcms2/include -I$(DEPS)/linuxarm/include -o $@ \
+	  tests/test_develop.c $(CORE) src/core/fsys_posix.c $(OUT)/arm/sqlite3.o $(OUT)/arm/lcms2.a $(ARM_LIBS)
 test-develop-arm: $(OUT)/test_develop_arm
 	rm -rf $(OUT)/work-dev-arm && PATH="$(RISCOS_TOOLCHAIN)/bin:$$PATH" JSIMD_FORCENEON=1 LUMEN_NEON=1 $(ALIGNTRAP) $(OUT)/test_develop_arm $(OUT)/work-dev-arm
 	rm -rf $(OUT)/work-dev-arm && PATH="$(RISCOS_TOOLCHAIN)/bin:$$PATH" JSIMD_FORCENONE=1 LUMEN_NEON=0 $(ALIGNTRAP) $(OUT)/test_develop_arm $(OUT)/work-dev-arm
 
 H32 := $(DEPS)/host32
-$(OUT)/test_ui: tests/test_ui.c $(CORE) src/core/fsys_posix.c $(filter-out src/ui/main.c,$(UI)) $(CORE_H) $(UI_H) $(OUT)/host32/sqlite3.o $(FAKE_SRC)
-	$(FAKE_CC) $(FAKE_CFLAGS) -Wno-format-truncation $(DEFS) -Ithird_party/sqlite -I$(H32)/include -Isrc/core -Isrc/ui -o $@ \
-	  tests/test_ui.c $(CORE) src/core/fsys_posix.c $(filter-out src/ui/main.c,$(UI)) $(OUT)/host32/sqlite3.o $(FAKE_SRC) \
+$(OUT)/test_ui: tests/test_ui.c $(CORE) src/core/fsys_posix.c $(filter-out src/ui/main.c,$(UI)) $(CORE_H) $(UI_H) $(OUT)/host32/sqlite3.o $(OUT)/host32/lcms2.a $(FAKE_SRC)
+	$(FAKE_CC) $(FAKE_CFLAGS) -Wno-format-truncation $(DEFS) -Ithird_party/sqlite -Ithird_party/lcms2/include -I$(H32)/include -Isrc/core -Isrc/ui -o $@ \
+	  tests/test_ui.c $(CORE) src/core/fsys_posix.c $(filter-out src/ui/main.c,$(UI)) $(OUT)/host32/sqlite3.o $(OUT)/host32/lcms2.a $(FAKE_SRC) \
 	  $(H32)/lib/libtiff.a $(H32)/lib/libjpeg.a $(H32)/lib/libpng16.a $(H32)/lib/libz.a -lm
 test-ui: $(OUT)/test_ui $(OUT)/test_core_host
 	rm -rf $(OUT)/work-ui && $(OUT)/test_ui $(OUT)/work-ui
@@ -341,9 +361,9 @@ test-webp: $(OUT)/lumenwebp-host $(OUT)/lumenwebp-arm
 # --- Screenshots: Lumen's own drawing, recorded against the Fake RISC OS ----------
 # out/shots/lumen-*.png. The window frame, menus' frames and icon bar are an
 # approximation of RISC OS 5's; everything inside is what Lumen drew.
-$(OUT)/shot: tests/shots/shot.c tests/shots/widths.h $(CORE) src/core/fsys_posix.c $(filter-out src/ui/main.c,$(UI)) $(CORE_H) $(UI_H) $(OUT)/host32/sqlite3.o $(FAKE_SRC)
-	$(FAKE_CC) $(FAKE_CFLAGS) -Wno-format-truncation $(DEFS) -Ithird_party/sqlite -I$(H32)/include -Isrc/core -Isrc/ui -Itests/shots -o $@ \
-	  tests/shots/shot.c $(CORE) src/core/fsys_posix.c $(filter-out src/ui/main.c,$(UI)) $(OUT)/host32/sqlite3.o $(FAKE_SRC) \
+$(OUT)/shot: tests/shots/shot.c tests/shots/widths.h $(CORE) src/core/fsys_posix.c $(filter-out src/ui/main.c,$(UI)) $(CORE_H) $(UI_H) $(OUT)/host32/sqlite3.o $(OUT)/host32/lcms2.a $(FAKE_SRC)
+	$(FAKE_CC) $(FAKE_CFLAGS) -Wno-format-truncation $(DEFS) -Ithird_party/sqlite -Ithird_party/lcms2/include -I$(H32)/include -Isrc/core -Isrc/ui -Itests/shots -o $@ \
+	  tests/shots/shot.c $(CORE) src/core/fsys_posix.c $(filter-out src/ui/main.c,$(UI)) $(OUT)/host32/sqlite3.o $(OUT)/host32/lcms2.a $(FAKE_SRC) \
 	  $(H32)/lib/libtiff.a $(H32)/lib/libjpeg.a $(H32)/lib/libpng16.a $(H32)/lib/libz.a -lm
 shots: $(OUT)/shot
 	rm -rf $(OUT)/shots $(OUT)/photos

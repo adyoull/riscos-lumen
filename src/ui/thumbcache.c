@@ -15,6 +15,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "thumbgen.h"
+#include "cms.h"
 #include "ui.h"
 
 #define MAX_QUEUE 512
@@ -145,6 +146,14 @@ void thumbcache_drop (cat_id id)
   free (e);
 }
 
+void thumbcache_drop_all (void)
+{
+  int b;
+  for (b = 0; b < BUCKETS; b++)
+    while (table[b])
+      thumbcache_drop (table[b]->id);
+}
+
 int thumbcache_pending (void)
 {
   return nqueue;
@@ -170,6 +179,7 @@ int thumbcache_work (unsigned (*now) (void), unsigned deadline, void (*loaded) (
       lib_thumb_path (app_library (), id, path, sizeof path);
       if (img_load_jpeg (path, &img, err, sizeof err))
         continue;                      /* the browser draws a placeholder */
+      cms_monitor24 (img.rgb, (size_t) img.w * img.h);   /* for the monitor's profile, if there is one */
       e = calloc (1, sizeof *e);
       if (!e || thumbcache_make_sprite (img.rgb, img.w, img.h, &e->s))
         {
