@@ -270,6 +270,51 @@ static void field_at (const field *f, double x, double y, double out[3])
       out[c] /= wsum;
 }
 
+/* Red eye: inside the circle (its feather fading out), a pixel whose red
+   stands well above its green and blue has its red brought down to them,
+   and is darkened a little, as a pupil is: what the flash lit inside the
+   eye, gone; the iris, the skin and the catchlight are left alone (they
+   aren't red enough, or are bright in all three). */
+static void apply_redeye (const pic *p, const recipe_spot *s)
+{
+  int longer = p->w > p->h ? p->w : p->h, x, y, x0, x1, y0, y1;
+  double R = s->r * longer, cx = s->x * p->w, cy = s->y * p->h, feather = s->f < 0.02f ? 0.02 : s->f;
+  double inner = R * (1 - feather), mv = p->maxv;
+  if (R < 0.75)
+    return;
+  x0 = clampi ((int) floor (cx - R), 0, p->w - 1); x1 = clampi ((int) ceil (cx + R), 0, p->w - 1);
+  y0 = clampi ((int) floor (cy - R), 0, p->h - 1); y1 = clampi ((int) ceil (cy + R), 0, p->h - 1);
+  for (y = y0; y <= y1; y++)
+    for (x = x0; x <= x1; x++)
+      {
+        double d = sqrt ((x + 0.5 - cx) * (x + 0.5 - cx) + (y + 0.5 - cy) * (y + 0.5 - cy)), w, rr, gg, bb, other, red, k;
+        if (d >= R)
+          continue;
+        w = d <= inner ? 1 : smooth ((R - d) / (R - inner));
+        rr = p->get (p->img, p->w, x, y, 0) / mv;
+        gg = p->get (p->img, p->w, x, y, 1) / mv;
+        bb = p->get (p->img, p->w, x, y, 2) / mv;
+        other = (gg + bb) / 2;
+        if (rr <= other || rr < 0.01)
+          continue;
+        /* How red, as seen (16-bit pixels are linear: near enough encoded
+           by a square root): skin is reddish, but nothing like a flash-lit
+           pupil. */
+        if (mv != 255)
+          red = (sqrt (rr) - sqrt (other)) / sqrt (rr);
+        else
+          red = (rr - other) / rr;               /* 0 grey, 1 pure red */
+        k = w * (red <= 0.45 ? 0 : red >= 0.65 ? 1 : smooth ((red - 0.45) / 0.2));
+        if (k <= 0)
+          continue;
+        rr = rr + (other - rr) * k;
+        rr *= 1 - 0.25 * k; gg *= 1 - 0.25 * k; bb *= 1 - 0.25 * k;   /* a pupil is dark */
+        p->put (p->img, p->w, x, y, 0, rr * mv);
+        p->put (p->img, p->w, x, y, 1, gg * mv);
+        p->put (p->img, p->w, x, y, 2, bb * mv);
+      }
+}
+
 static void apply_spot (const pic *p, const recipe *r, const recipe_spot *s)
 {
   static double pts[RECIPE_STROKE_MAX * 2];
@@ -281,6 +326,11 @@ static void apply_spot (const pic *p, const recipe *r, const recipe_spot *s)
   int *where;
   float *patch;
   field f;
+  if (s->clone == SPOT_REDEYE)
+    {
+      apply_redeye (p, s);
+      return;
+    }
   if (R < 0.75 || (fabs (ox) < 0.5 && fabs (oy) < 0.5))
     return;
   inner = R * (1 - feather);
@@ -844,8 +894,9 @@ static void cover_row (const cover *C, int y, float *out)
 }
 
 /* The surroundings' lightness for clarity: the grid's cells' lightness,
-   blurred (three box passes) by about 1.5% of the longer side. */
-static float *clarity_map (const pic *p, const mgrid *G)
+   blurred (three box passes) by about frac of the longer side (1.5% for
+   clarity, 0.3% for texture). */
+static float *clarity_map (const pic *p, const mgrid *G, double frac)
 {
   int i, j, pass, longer = p->w > p->h ? p->w : p->h, rad;
   float *a = malloc (sizeof *a * (size_t) G->gw * G->gh), *t = malloc (sizeof *t * (size_t) (G->gw > G->gh ? G->gw : G->gh));
@@ -871,7 +922,7 @@ static float *clarity_map (const pic *p, const mgrid *G)
             }
         a[(size_t) j * G->gw + i] = (float) (n ? s / n : 0);
       }
-  rad = (int) lround (0.015 * longer / G->g / 1.7);
+  rad = (int) lround (frac * longer / G->g / 1.7);
   if (rad < 1)
     rad = 1;
   for (pass = 0; pass < 6; pass++)
@@ -1107,7 +1158,7 @@ static void apply_mask (const pic *p, const recipe *r, int mi)
       C.gw = (p->w + C.g - 1) / C.g;
       C.gh = (p->h + C.g - 1) / C.g;
       C.v = NULL;
-      if (!(cmap = clarity_map (p, &C)) || gs_init (&cs, C.g, C.gw, C.gh, x0, bw))
+      if (!(cmap = clarity_map (p, &C, 0.015)) || gs_init (&cs, C.g, C.gw, C.gh, x0, bw))
         goto out;
     }
   /* Sharpness looks at the next pixels as they were: three rows of their
@@ -1195,6 +1246,390 @@ out:
   cover_free (&V);
 }
 
+/* --- Presence (texture, clarity, dehaze) and defringe: on the whole
+   picture, after the spots and before the layers, in linear light. */
+
+/* A grid of cells g x g over the picture, for the maps below. */
+static void grid_of (mgrid *G, const pic *p, double cell)
+{
+  G->g = cell < 1 ? 1 : (int) cell;
+  G->gw = (p->w + G->g - 1) / G->g;
+  G->gh = (p->h + G->g - 1) / G->g;
+  G->v = NULL;
+}
+
+/* Texture and clarity: each pixel's lightness as seen pushed away from
+   its surroundings' (finer for texture, about 0.3% of the longer side;
+   wider for clarity, 1.5%), so detail of that size stands out (or, less
+   than 0, is smoothed); clarity most in the midtones, as the layers'. */
+static void apply_presence (const pic *p, const recipe *r)
+{
+  float kt = r->v[P_TEXTURE] / 100.0f * 0.9f, kc = r->v[P_CLARITY] / 100.0f * 0.8f;
+  int longer = p->w > p->h ? p->w : p->h, x, y;
+  mgrid Gc, Gt;
+  gsampler sc, st;
+  float *mc = NULL, *mt = NULL, *rc = NULL, *rt = NULL;
+  if (kt == 0 && kc == 0)
+    return;
+  memset (&sc, 0, sizeof sc);
+  memset (&st, 0, sizeof st);
+  if (kc != 0)
+    {
+      grid_of (&Gc, p, (longer + 511) / 512);
+      if (!(mc = clarity_map (p, &Gc, 0.015)) || gs_init (&sc, Gc.g, Gc.gw, Gc.gh, 0, p->w)
+          || !(rc = malloc (sizeof *rc * (size_t) p->w)))
+        goto out;
+    }
+  if (kt != 0)
+    {
+      grid_of (&Gt, p, 0.003 * longer / 2);
+      if (!(mt = clarity_map (p, &Gt, 0.003)) || gs_init (&st, Gt.g, Gt.gw, Gt.gh, 0, p->w)
+          || !(rt = malloc (sizeof *rt * (size_t) p->w)))
+        goto out;
+    }
+  for (y = 0; y < p->h; y++)
+    {
+      if (mc)
+        gs_rowf (&sc, mc, y, rc);
+      if (mt)
+        gs_rowf (&st, mt, y, rt);
+      for (x = 0; x < p->w; x++)
+        {
+          size_t at = ((size_t) y * p->w + x) * 3;
+          float c0 = lin_px (p, at), c1 = lin_px (p, at + 1), c2 = lin_px (p, at + 2);
+          float L = 0.2126f * c0 + 0.7152f * c1 + 0.0722f * c2, pl = L > 0 ? sqrtf (L) : 0, q = pl > 1 ? 1 : pl, np = pl;
+          if (mc)
+            np += kc * (pl - rc[x]) * 4 * q * (1 - q);
+          if (mt)
+            np += kt * (pl - rt[x]) * (0.5f + 2 * q * (1 - q));
+          np = np < 0 ? 0 : np;
+          if (L > 1e-7f)
+            {
+              float f = np * np / L;
+              put_px (p, at, c0 * f);
+              put_px (p, at + 1, c1 * f);
+              put_px (p, at + 2, c2 * f);
+            }
+        }
+    }
+out:
+  free (mc); free (mt); free (rc); free (rt);
+  gs_free (&sc);
+  gs_free (&st);
+}
+
+/* A box blur of a w x h grid of floats, radius rad, along rows then columns. */
+static void box_grid (float *a, int w, int h, int rad, float *t)
+{
+  int pass;
+  for (pass = 0; pass < 2; pass++)
+    {
+      int horiz = pass == 0, len = horiz ? w : h, lines = horiz ? h : w, l, q;
+      for (l = 0; l < lines; l++)
+        {
+          double s = 0;
+          int cnt = 0;
+#define AT(q_) a[horiz ? (size_t) l * w + (q_) : (size_t) (q_) * w + l]
+          for (q = 0; q < rad && q < len; q++)
+            {
+              s += AT (q);
+              cnt++;
+            }
+          for (q = 0; q < len; q++)
+            {
+              if (q + rad < len) { s += AT (q + rad); cnt++; }
+              if (q - rad - 1 >= 0) { s -= AT (q - rad - 1); cnt--; }
+              t[q] = (float) (s / cnt);
+            }
+          for (q = 0; q < len; q++)
+            AT (q) = t[q];
+#undef AT
+        }
+    }
+}
+
+/* Dehaze, by the dark channel (He, Sun and Tang, 2009): haze lifts the
+   darkest of a place's three channels towards the haze's own colour, so
+   on a grid of up to 256 cells across, each cell's darkest channel (as a
+   share of the haze's colour, the brightest of the haziest places), the
+   least of it round the cell, says how much haze there is; how much of
+   the scene comes through, t, is 1 less that. A guided filter, its
+   guide the cells' lightness, makes t follow the scene's edges, and
+   worked out again at each pixel from the pixel's own lightness (the
+   "fast guided filter"), so no halo is left round a tree against the
+   sky. Each pixel is then the scene with the haze taken away:
+   (I - A) / t + A. Less than 0 adds haze instead. */
+static void apply_dehaze (const pic *p, const recipe *r)
+{
+  double amt = r->v[P_DEHAZE] / 100.0;
+  int longer = p->w > p->h ? p->w : p->h, i, j, x, y, n, c, gw, gh, top, k;
+  mgrid G;
+  float *cell = NULL, *dk = NULL, *mI = NULL, *mP = NULL, *mIP = NULL, *mII = NULL, *t = NULL, *ra = NULL, *rb = NULL;
+  float A[3] = { 0, 0, 0 };
+  gsampler sa;
+  if (amt == 0)
+    return;
+  memset (&sa, 0, sizeof sa);
+  grid_of (&G, p, (longer + 255) / 256);
+  gw = G.gw;
+  gh = G.gh;
+  n = gw * gh;
+  cell = malloc (sizeof *cell * (size_t) n * 3);
+  dk = malloc (sizeof *dk * (size_t) n);
+  mI = malloc (sizeof *mI * (size_t) n);
+  mP = malloc (sizeof *mP * (size_t) n);
+  mIP = malloc (sizeof *mIP * (size_t) n);
+  mII = malloc (sizeof *mII * (size_t) n);
+  t = malloc (sizeof *t * (size_t) (gw > gh ? gw : gh) * 2);
+  ra = malloc (sizeof *ra * (size_t) p->w);
+  rb = malloc (sizeof *rb * (size_t) p->w);
+  if (!cell || !dk || !mI || !mP || !mIP || !mII || !t || !ra || !rb)
+    goto out;
+  /* Each cell's colour (a few of its pixels). */
+  for (j = 0; j < gh; j++)
+    for (i = 0; i < gw; i++)
+      {
+        int x0 = i * G.g, y0 = j * G.g, step = G.g > 2 ? G.g / 2 : 1, m = 0;
+        double s[3] = { 0, 0, 0 };
+        for (y = y0; y < y0 + G.g && y < p->h; y += step)
+          for (x = x0; x < x0 + G.g && x < p->w; x += step, m++)
+            for (c = 0; c < 3; c++)
+              s[c] += lin_px (p, ((size_t) y * p->w + x) * 3 + c);
+        for (c = 0; c < 3; c++)
+          cell[3 * ((size_t) j * gw + i) + c] = (float) (m ? s[c] / m : 0);
+      }
+  /* The dark channel, the least round each cell (2 cells each way). */
+  for (k = 0; k < n; k++)
+    {
+      const float *v = cell + 3 * (size_t) k;
+      dk[k] = v[0] < v[1] ? (v[0] < v[2] ? v[0] : v[2]) : (v[1] < v[2] ? v[1] : v[2]);
+    }
+  for (j = 0; j < gh; j++)
+    for (i = 0; i < gw; i++)
+      {
+        float m = 1e9f;
+        int a, b;
+        for (b = j - 2; b <= j + 2; b++)
+          for (a = i - 2; a <= i + 2; a++)
+            if (a >= 0 && b >= 0 && a < gw && b < gh && dk[(size_t) b * gw + a] < m)
+              m = dk[(size_t) b * gw + a];
+        mP[(size_t) j * gw + i] = m;
+      }
+  /* The haze's colour: the brightest of the haziest 0.5% of cells. */
+  top = n / 200 > 1 ? n / 200 : 1;
+  {
+    float lim;
+    float *sorted = malloc (sizeof *sorted * (size_t) n);
+    if (!sorted)
+      goto out;
+    memcpy (sorted, mP, sizeof *sorted * (size_t) n);
+    /* the top-th largest, by selection (n is small) */
+    for (k = 0; k < top; k++)
+      {
+        int best = k;
+        for (i = k + 1; i < n; i++)
+          if (sorted[i] > sorted[best])
+            best = i;
+        lim = sorted[best]; sorted[best] = sorted[k]; sorted[k] = lim;
+      }
+    lim = sorted[top - 1];
+    free (sorted);
+    for (k = 0, i = 0; k < n; k++)
+      if (mP[k] >= lim)
+        {
+          float l = 0.2126f * cell[3 * k] + 0.7152f * cell[3 * k + 1] + 0.0722f * cell[3 * k + 2];
+          float al = 0.2126f * A[0] + 0.7152f * A[1] + 0.0722f * A[2];
+          if (!i || l > al)
+            for (c = 0; c < 3; c++)
+              A[c] = cell[3 * k + c];
+          i++;
+        }
+  }
+  for (c = 0; c < 3; c++)
+    A[c] = A[c] < 0.05f ? 0.05f : A[c];
+  if (amt < 0)
+    {
+      /* Haze added: the scene part of the way to the haze's colour. */
+      float kh = (float) (-amt * 0.6);
+      for (y = 0; y < p->h; y++)
+        for (x = 0; x < p->w; x++)
+          {
+            size_t at = ((size_t) y * p->w + x) * 3;
+            for (c = 0; c < 3; c++)
+              put_px (p, at + c, lin_px (p, at + c) * (1 - kh) + A[c] * kh);
+          }
+      goto out;
+    }
+  /* How much comes through: 1 less the haze (as a share of A), its least round the cell. */
+  for (k = 0; k < n; k++)
+    {
+      const float *v = cell + 3 * (size_t) k;
+      float d0 = v[0] / A[0], d1 = v[1] / A[1], d2 = v[2] / A[2];
+      dk[k] = d0 < d1 ? (d0 < d2 ? d0 : d2) : (d1 < d2 ? d1 : d2);
+    }
+  for (j = 0; j < gh; j++)
+    for (i = 0; i < gw; i++)
+      {
+        float m = 1e9f;
+        int a, b;
+        for (b = j - 2; b <= j + 2; b++)
+          for (a = i - 2; a <= i + 2; a++)
+            if (a >= 0 && b >= 0 && a < gw && b < gh && dk[(size_t) b * gw + a] < m)
+              m = dk[(size_t) b * gw + a];
+        mP[(size_t) j * gw + i] = 1 - (float) (0.95 * amt) * (m > 1 ? 1 : m);
+      }
+  /* The guided filter's a and b (guide: the cells' lightness; radius 4 cells). */
+  for (k = 0; k < n; k++)
+    {
+      const float *v = cell + 3 * (size_t) k;
+      float l = 0.2126f * v[0] + 0.7152f * v[1] + 0.0722f * v[2];
+      mI[k] = l;
+      mIP[k] = l * mP[k];
+      mII[k] = l * l;
+    }
+  box_grid (mI, gw, gh, 4, t);
+  box_grid (mIP, gw, gh, 4, t);
+  box_grid (mII, gw, gh, 4, t);
+  box_grid (mP, gw, gh, 4, t);
+  for (k = 0; k < n; k++)
+    {
+      float var = mII[k] - mI[k] * mI[k], cov = mIP[k] - mI[k] * mP[k];
+      float a = cov / (var + 1e-3f);
+      mIP[k] = a;                           /* a */
+      mII[k] = mP[k] - a * mI[k];           /* b */
+    }
+  box_grid (mIP, gw, gh, 4, t);
+  box_grid (mII, gw, gh, 4, t);
+  if (gs_init (&sa, G.g, gw, gh, 0, p->w))
+    goto out;
+  for (y = 0; y < p->h; y++)
+    {
+      gs_rowf (&sa, mIP, y, ra);
+      gs_rowf (&sa, mII, y, rb);
+      for (x = 0; x < p->w; x++)
+        {
+          size_t at = ((size_t) y * p->w + x) * 3;
+          float v[3], l, tt;
+          for (c = 0; c < 3; c++)
+            v[c] = lin_px (p, at + c);
+          l = 0.2126f * v[0] + 0.7152f * v[1] + 0.0722f * v[2];
+          tt = ra[x] * l + rb[x];
+          tt = tt < 0.1f ? 0.1f : tt > 1 ? 1 : tt;
+          for (c = 0; c < 3; c++)
+            put_px (p, at + c, (v[c] - A[c]) / tt + A[c]);
+        }
+    }
+out:
+  free (cell); free (dk); free (mI); free (mP); free (mIP); free (mII); free (t); free (ra); free (rb);
+  gs_free (&sa);
+}
+
+/* Defringe: the purple (and green) fringes lenses leave along hard edges,
+   such as branches against a bright sky. A pixel of those colours where
+   the lightness round it (a few pixels: 0.12% of the longer side) jumps
+   from dark to light has its colour taken out, as much as Amount, its
+   lightness kept. Rows are worked down with the next rows' lightness
+   held ahead. */
+static void apply_defringe (const pic *p, const recipe *r)
+{
+  float amt = r->v[P_DEFRINGE] / 100.0f;
+  int longer = p->w > p->h ? p->w : p->h, R, x, y, k, nr;
+  float *ring = NULL, *hmax = NULL, *hmin = NULL;
+  if (amt <= 0)
+    return;
+  R = (int) lround (0.0015 * longer);
+  R = R < 3 ? 3 : R;                   /* a fringe is a few pixels wide: look past it */
+  nr = 2 * R + 1;
+  ring = malloc (sizeof *ring * (size_t) p->w * nr);
+  hmax = malloc (sizeof *hmax * (size_t) p->w * nr);
+  hmin = malloc (sizeof *hmin * (size_t) p->w * nr);
+  if (!ring || !hmax || !hmin)
+    goto out;
+#define LROW(yy) (((yy) % nr + nr) % nr)
+  /* A row's lightness as seen, and its most and least across 2R + 1. */
+  for (y = -R; y < p->h; y++)
+    {
+      int ry = y + R;                     /* the row read now */
+      if (ry < p->h)
+        {
+          float *L = ring + (size_t) LROW (ry) * p->w, *mx = hmax + (size_t) LROW (ry) * p->w,
+                *mn = hmin + (size_t) LROW (ry) * p->w;
+          for (x = 0; x < p->w; x++)
+            {
+              size_t at = ((size_t) ry * p->w + x) * 3;
+              float l = 0.2126f * lin_px (p, at) + 0.7152f * lin_px (p, at + 1) + 0.0722f * lin_px (p, at + 2);
+              L[x] = l > 0 ? sqrtf (l) : 0;
+            }
+          for (x = 0; x < p->w; x++)
+            {
+              float a = 0, b = 1;
+              for (k = x - R; k <= x + R; k++)
+                {
+                  float v = L[clampi (k, 0, p->w - 1)];
+                  a = v > a ? v : a;
+                  b = v < b ? v : b;
+                }
+              mx[x] = a;
+              mn[x] = b;
+            }
+        }
+      if (y < 0)
+        continue;
+      for (x = 0; x < p->w; x++)
+        {
+          size_t at = ((size_t) y * p->w + x) * 3;
+          float a = 0, b = 1, edge, c[3], hi, lo, ch, hue, wh, w, Y;
+          int yy;
+          for (yy = y - R; yy <= y + R; yy++)
+            {
+              int q = LROW (clampi (yy, 0, p->h - 1));
+              float va = hmax[(size_t) q * p->w + x], vb = hmin[(size_t) q * p->w + x];
+              a = va > a ? va : a;
+              b = vb < b ? vb : b;
+            }
+          edge = (a - b - 0.12f) / 0.25f;
+          if (edge <= 0)
+            continue;
+          edge = edge > 1 ? 1 : edge;
+          for (k = 0; k < 3; k++)
+            c[k] = lin_px (p, at + k);
+          hi = c[0] > c[1] ? (c[0] > c[2] ? c[0] : c[2]) : (c[1] > c[2] ? c[1] : c[2]);
+          lo = c[0] < c[1] ? (c[0] < c[2] ? c[0] : c[2]) : (c[1] < c[2] ? c[1] : c[2]);
+          ch = hi - lo;
+          if (ch < 0.01f)
+            continue;
+          /* the hue, degrees */
+          if (hi == c[0])
+            hue = 60 * fmodf ((c[1] - c[2]) / ch + 6, 6);
+          else if (hi == c[1])
+            hue = 60 * ((c[2] - c[0]) / ch + 2);
+          else
+            hue = 60 * ((c[0] - c[1]) / ch + 4);
+          /* purple to magenta (250-330), and green (75-160), fading 20 degrees each side */
+          wh = 0;
+          if (hue > 230 && hue < 350)
+            wh = hue < 250 ? (hue - 230) / 20 : hue > 330 ? (350 - hue) / 20 : 1;
+          else if (hue > 55 && hue < 180)
+            wh = hue < 75 ? (hue - 55) / 20 : hue > 160 ? (180 - hue) / 20 : 1;
+          w = amt * edge * wh;
+          if (w <= 0)
+            continue;
+          Y = 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2];
+          for (k = 0; k < 3; k++)
+            put_px (p, at + k, c[k] + (Y - c[k]) * w);
+        }
+    }
+#undef LROW
+out:
+  free (ring); free (hmax); free (hmin);
+}
+
+int retouch_needed (const recipe *r)
+{
+  return r->nspots || r->nmasks || r->v[P_TEXTURE] != 0 || r->v[P_CLARITY] != 0 || r->v[P_DEHAZE] != 0
+         || r->v[P_DEFRINGE] != 0;
+}
+
 /* The spots (if spots), then masks m0..m1-1 that are on. */
 static void apply_part (pic *p, const recipe *r, int spots, int m0, int m1)
 {
@@ -1203,6 +1638,13 @@ static void apply_part (pic *p, const recipe *r, int spots, int m0, int m1)
     for (i = 0; i < r->nspots; i++)
       apply_spot (p, r, &r->spot[i]);
   tables ();
+  if (spots)
+    {
+      /* The whole picture's: fringes, haze, then detail. */
+      apply_defringe (p, r);
+      apply_dehaze (p, r);
+      apply_presence (p, r);
+    }
   for (i = m0 < 0 ? 0 : m0; i < m1 && i < r->nmasks; i++)
     if (!r->mask[i].off)
       apply_mask (p, r, i);
@@ -1211,14 +1653,14 @@ static void apply_part (pic *p, const recipe *r, int spots, int m0, int m1)
 void retouch_rgb8 (unsigned char *rgb, int w, int h, const recipe *r)
 {
   pic p = { w, h, 255, get8, put8, rgb };
-  if ((r->nspots || r->nmasks) && w > 0 && h > 0)
+  if (retouch_needed (r) && w > 0 && h > 0)
     apply_part (&p, r, 1, 0, r->nmasks);
 }
 
 void retouch_lin (uint16_t *lin, int w, int h, const recipe *r)
 {
   pic p = { w, h, 65535, get16, put16, lin };
-  if ((r->nspots || r->nmasks) && w > 0 && h > 0)
+  if (retouch_needed (r) && w > 0 && h > 0)
     apply_part (&p, r, 1, 0, r->nmasks);
 }
 
@@ -1230,7 +1672,7 @@ void retouch_lin_part (uint16_t *lin, int w, int h, const recipe *r, int spots, 
   int x, y;
   if (w <= 0 || h <= 0)
     return;
-  if ((spots && r->nspots) || m0 < m1)
+  if ((spots && retouch_needed (r)) || m0 < m1)
     apply_part (&p, r, spots, m0, m1);
   if (show < 0 || show >= r->nmasks || cover_make (&V, r, show, w, h))
     return;

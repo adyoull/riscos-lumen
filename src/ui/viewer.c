@@ -40,6 +40,7 @@
 #include "sharpen.h"
 #include "denoise.h"
 #include "retouch.h"
+#include "level.h"
 #include "cms.h"
 #include "thumbgen.h"
 #include "ui.h"
@@ -1546,7 +1547,7 @@ static int zfull_update (void)
   memcpy (zfull.rgb, zfull_orig, nb);
   retouch_rgb8 (zfull.rgb, zfull.w, zfull.h, &r);
   _swix (Hourglass_Off, 0);
-  zfull_retouched = r.nspots || r.nmasks;
+  zfull_retouched = retouch_needed (&r);
   zfull_stale = 0;
   lplan_ok = 0;
   loupe_dirty = 1;
@@ -1700,7 +1701,7 @@ static void zoom_idle (unsigned deadline)
         size_t nb = (size_t) zfull.w * zfull.h * 3;
         effective (&r);
         zfull_stale = 0;
-        zfull_retouched = r.nspots || r.nmasks;
+        zfull_retouched = retouch_needed (&r);
         if (zfull_retouched && (zfull_orig = malloc (nb)) != NULL)
           memcpy (zfull_orig, zfull.rgb, nb);
         retouch_rgb8 (zfull.rgb, zfull.w, zfull.h, &r);   /* the spots and layers, at full size */
@@ -2049,9 +2050,23 @@ static void make_half_from (const uint16_t *src)
 /* While a layer's slider or handle is dragged: the spots and layers on
    the half-size copy only (a quarter of the work), the rest when it's
    let go. */
+/* A slider of the whole picture's presence or defringe (made in the
+   retouch pass, as the layers are). */
+static int presence_param (int p)
+{
+  return p == P_TEXTURE || p == P_CLARITY || p == P_DEHAZE || p == P_DEFRINGE;
+}
+
+static int presence_equal (const recipe *a, const recipe *b)
+{
+  return a->v[P_TEXTURE] == b->v[P_TEXTURE] && a->v[P_CLARITY] == b->v[P_CLARITY] && a->v[P_DEHAZE] == b->v[P_DEHAZE]
+         && a->v[P_DEFRINGE] == b->v[P_DEFRINGE];
+}
+
 static int live_retouch (void)
 {
-  return dragging == DRAG_HANDLE || (dragging <= DRAG_MASK_SLIDER && dragging > DRAG_MASK_SLIDER - M_COUNT);
+  return dragging == DRAG_HANDLE || (dragging <= DRAG_MASK_SLIDER && dragging > DRAG_MASK_SLIDER - M_COUNT)
+         || (dragging >= 0 && presence_param (dragging));
 }
 
 static int applied_full;               /* src has applied's retouching (not only half: while dragging) */
@@ -2107,12 +2122,13 @@ static int retouch_sync (void)
   int show = retouching && brushing && mk_show && !before ? mk_sel : -1, live = live_retouch ();
   effective (&r);
   if (!src || (applied_n >= 0 && recipe_spots_equal (&applied, &r) && recipe_masks_equal (&applied, &r)
-               && recipe_strokes_equal (&applied, &r) && show == applied_show && (applied_full || live)))
+               && recipe_strokes_equal (&applied, &r) && presence_equal (&applied, &r) && show == applied_show
+               && (applied_full || live)))
     return 0;
   applied_show = show;
   if (!src_orig)
     {
-      if (!r.nspots && !r.nmasks)
+      if (!retouch_needed (&r))
         {
           applied = r;
           applied_n = 0;
@@ -2123,6 +2139,17 @@ static int retouch_sync (void)
         return 0;
       memcpy (src_orig, src, bytes);
       below_forget ();
+    }
+  if (live && dragging >= 0 && presence_param (dragging))
+    {
+      /* A presence or defringe slider held: the half-size copy, all of it. */
+      make_half_from (src_orig);
+      retouch_lin_show (half, hw, hh, &r, show);
+      applied = r;
+      applied_n = 1;
+      applied_full = 0;
+      geo_key_valid = 0;
+      return 2;
     }
   if (live)
     {
@@ -2795,6 +2822,23 @@ void viewer_toggle_gamut (void)
   prefs p = *app_prefs ();
   p.gamut_warning = !p.gamut_warning;
   app_set_prefs (&p);                  /* kept, and given to the colour module */
+}
+
+/* Straighten set from the photo's own lines (level.h). */
+void viewer_auto_level (void)
+{
+  float d;
+  if (state != V_READY || !src)
+    return;
+  if (!level_find (src_orig ? src_orig : src, sw, sh, &d))
+    {
+      app_inform ("Lumen couldn't find a straight line long enough to go by (a horizon, or a building's edge). "
+                  "Use the Straighten slider in Geometry.");
+      return;
+    }
+  recipe_set (&current, P_ANGLE, level_straighten (d, current.v[P_FLIP] != 0));
+  commit ();
+  changed_everything ();
 }
 
 /* The monitor's profile or soft-proofing changed: the picture shown again. */
@@ -4251,7 +4295,7 @@ static int radius_on_screen (const int out[4], float u, float v, float r)
    masks themselves (the list, new ones, the chosen one's sliders,
    Invert, Show mask and Delete) are in the panel: masks_* above. */
 
-static int rt_nbuttons (void) { return brushing ? BRUSH_KINDS + 1 : 3; }
+static int rt_nbuttons (void) { return brushing ? BRUSH_KINDS + 1 : 4; }   /* Repair, Clone, Red eye; Done */
 static int rt_nsliders (void) { return brushing ? 3 : 2; }
 static float rt_size_max (void) { return brushing ? 0.2f : RT_SIZE_MAX; }
 
@@ -4819,7 +4863,7 @@ static void draw_masks_panel (int ox, int oy)
 static void draw_retouch (int ox, int oy, const int out[4])
 {
   int i, k, r[4];
-  static const char *const spot_names[2] = { "Repair", "Clone" };
+  static const char *const spot_names[3] = { "Repair", "Clone", "Red eye" };
   static const char *const brush_names[BRUSH_KINDS] = { "Add", "Erase" };
   static const char *const labels[RT_SLIDERS] = { "Size", "Feather", "Flow" };
   static float xy[RECIPE_STROKE_MAX * 2];
@@ -4845,6 +4889,18 @@ static void draw_retouch (int ox, int oy, const int out[4])
                   du = su;
                   dv = sv;
                 }
+            }
+          if (sp->clone == SPOT_REDEYE)
+            {
+              /* Red eye: its circle alone (it has no source), in red. */
+              n = spot_points (i, du, dv, xy);
+              if (!photo_to_screen (out, xy[0], xy[1], &dx, &dy))
+                continue;
+              rad = radius_on_screen (out, xy[0], xy[1], sp->r);
+              rad = rad < 4 ? 4 : rad;
+              draw_circle (dx, dy, rad, i == rt_sel ? COL_ACCENT : 0xFF303000u);
+              draw_circle (dx, dy, rad + 2, COL_FRAME);
+              continue;
             }
           /* The source: the shape moved by the spot's offset. */
           n = spot_points (i, du + (sp->sx - sp->x) + (rt_drag_src && i == rt_drag ? su : 0),
@@ -5235,7 +5291,13 @@ static void stroke_end (void)
       sp.clone = rt_clone;
       sp.f = rt_feather;
       sp.first = sp.n = 0;
-      if (n == 1)
+      if (rt_clone == SPOT_REDEYE)
+        {
+          sp.sx = sp.x;                  /* red eye: a circle where it was clicked, no source */
+          sp.sy = sp.y;
+          n = 1;
+        }
+      else if (n == 1)
         retouch_auto_source (src, sw, sh, sp.x, sp.y, rt_size, &sp.sx, &sp.sy);
       else
         {

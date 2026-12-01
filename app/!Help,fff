@@ -1,4 +1,4 @@
-Lumen 0.0.46 (1 Dec 2026, test build 2)
+Lumen 0.0.46 (1 Dec 2026, test build 3)
 ============================
 Copyright (c) 2026 Andrew Youll. Released under the MIT licence: see
 !Lumen.Licences.Lumen.
@@ -191,7 +191,10 @@ The tools above the sliders:
                 outside to draw a new one. Return (or Done) crops, Escape
                 puts the old crop back. Photo > Adjust > Crop shape fixes the
                 shape: Original, Square, 3:2, 4:3, 16:9 (it follows the
-                crop's way round, so a tall crop is 2:3)
+                crop's way round, so a tall crop is 2:3). Photo > Adjust >
+                Straighten automatically levels the photo by its longest
+                nearly level or upright line (a horizon, a wall's edge),
+                or says it found none
   Grid          None, Thirds, Quarters, Fine; while you straighten, a
                 fine grid shows anyway
   Presets       Styles, Lumen's own looks; then your presets: apply one,
@@ -258,6 +261,19 @@ Spread how far the light reaches; Highlights what glows (high: only the
 brightest parts; low: the mid-tones too, softening the whole photo);
 Warmth tints it golden (or cool, below 0).
 
+Presence: Texture brings out (or, below 0, softens) fine detail: fur,
+bark, fabric, skin; it doesn't sharpen edges or noise. Clarity works on
+bigger shapes, the mid-tones only, for depth (or a soft look below 0).
+Dehaze takes away haze, mist and glare: Lumen works out how much there
+is in each part from how far its darkest colour is from black (a dark
+channel), so distant hills clear more than the foreground; below 0 it
+adds haze. Twenty or thirty is usually plenty; it darkens a little.
+
+Defringe takes away the purple (and green) fringes many lenses leave
+along dark edges against bright light (branches against the sky), only
+along strong edges, so purple flowers stay purple. Lens Correction's
+Fringing is the other kind, towards the corners, from the lens profile.
+
 Highlights & Shadows: Shadows brightens the dark parts of the picture and
 Highlights darkens the bright parts, judged by their surroundings rather
 than pixel by pixel, so detail and contrast within them stay. Good for a dark foreground under a bright sky.
@@ -304,7 +320,9 @@ Retouch (R, or the Retouch button) paints out dust, a stray rock, a
 crisp packet: click on it. For a wire, a hair or a scratch, drag along
 it. Repair fills the spot from a patch close by, chosen for you, its
 colour and light matched to what's round it all the way round, so no
-seam shows; Clone copies the patch as it is. The circle under the
+seam shows; Clone copies the patch as it is; Red eye takes the red
+out of a flash-lit eye: click on each, the circle a little bigger than
+the red (the pupil goes dark, its sparkle and the skin stay). The circle under the
 pointer is the size a spot will be: make it a little bigger than the
 blemish (the Size slider, or [ and ]). Feather (or { and }) is how much
 of the edge fades in. The sliders change the spot placed or moved last

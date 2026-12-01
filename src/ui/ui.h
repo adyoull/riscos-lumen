@@ -303,6 +303,7 @@ void viewer_reload (cat_id version);   /* its recipe changed from outside */
 void viewer_display_changed (void);    /* the monitor's profile or soft-proofing changed */
 void viewer_toggle_proof (void);       /* soft-proofing on or off (Y) */
 void viewer_toggle_gamut (void);       /* the gamut warning with it */
+void viewer_auto_level (void);         /* Straighten from the photo's lines */
 void viewer_apply_look (const char *look);
 void viewer_look (char *out, size_t n);
 void viewer_auto (void);

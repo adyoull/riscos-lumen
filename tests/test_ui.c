@@ -2594,7 +2594,7 @@ int main (int argc, char **argv)
     CHECK (!strcmp (item_text (menu_open, 6), "Before and after \x8BM"), "Before and after: Shift-M shown");
     CHECK (strstr (item_text (submenu (menu_open, 15), 2), "Compare") != NULL, "Photo > View > Compare");
     CHECK (strstr (item_text (submenu (menu_open, 17), 0), "Duplicate version") != NULL, "Photo > Versions > Duplicate version");
-    CHECK (strstr (item_text (submenu (menu_open, 16), 3), "Reset all") != NULL, "Photo > Adjust > Reset all adjustments");
+    CHECK (strstr (item_text (submenu (menu_open, 16), 4), "Reset all") != NULL, "Photo > Adjust > Reset all adjustments");
     CHECK (strstr (item_text (submenu (menu_open, 15), 5), "Back to the Browser") != NULL, "Back to the Browser");
     {
       /* Loupe from the menu: the toolbar's Loupe button lights up. */

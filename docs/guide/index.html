@@ -549,6 +549,7 @@ a { color:#1f5fa8; }
 <tr><td>Levels</td><td>Black point, White point, Midtones</td><td>Set how dark the darkest parts and how light the lightest parts are, and the brightness in between.</td></tr>
 <tr><td>Curves</td><td>(a graph)</td><td>Fine control of brightness from dark to light, for all colours (RGB) or one at a time (Red, Green, Blue). Click the line to add a point and drag it; click a point with Adjust to remove it.</td></tr>
 <tr><td>Enhance</td><td>Contrast, Saturation, Vibrancy</td><td>More (or less) punch. Vibrancy adds colour mostly where there's little, so skin doesn't go orange.</td></tr>
+<tr><td>Presence</td><td>Texture, Clarity, Dehaze</td><td>Bring out (or soften) fine detail, give the mid-tones depth, and cut through haze. See below.</td></tr>
 <tr><td>Colour</td><td>Hue, Saturation, Luminance, for each of eight colours</td><td>Change one range of colours and leave the rest: a deeper blue sky, quieter greens, warmer oranges. See below.</td></tr>
 <tr><td>Black &amp; White</td><td>Amount, Red, Green, Blue</td><td>Turn the photo black and white, choosing how light each colour comes out: like a coloured filter on a black and white film camera. See below.</td></tr>
 <tr><td>Split Toning</td><td>Shadow hue, Shadows, Highlight hue, Highlights</td><td>Tint the dark parts one colour and the light parts another: warm highlights and cool shadows for a film look, or brown or blue for a toned black and white print. A hue is a colour round the colour wheel (0 red, 30 orange, 60 yellow, 120 green, 180 cyan, 210 blue, 300 magenta); its strength says how much.</td></tr>
@@ -556,10 +557,22 @@ a { color:#1f5fa8; }
 <tr><td>Sharpen</td><td>Amount, Radius</td><td>Crisper edges. A little goes a long way.</td></tr>
 <tr><td>Vignette</td><td>Amount, Midpoint</td><td>Darken the corners to draw the eye in (a negative Amount), or lighten them. See below.</td></tr>
 <tr><td>Glow</td><td>Amount, Spread, Highlights, Warmth</td><td>Let the bright parts spill a soft light round them, for a luminous, sunlit look. See below.</td></tr>
+<tr><td>Lens Correction</td><td>Distortion, Fringing, Vignetting, Manual</td><td>Undo what the lens did: bowed lines, dark corners, red and blue fringes. See below.</td></tr>
+<tr><td>Defringe</td><td>Amount</td><td>Take away the purple and green fringes along dark edges against bright light. See below.</td></tr>
 <tr><td>Geometry</td><td>Straighten, Vertical, Horizontal</td><td>Level a sloping horizon, and correct buildings that lean back (perspective). <b>-90&deg;</b> and <b>+90&deg;</b> turn the photo a quarter.</td></tr>
 </table>
 
 <figure><img src="images/adjusted.png" alt="After some adjustments"><figcaption>The same photo after some adjustments: shadows lifted, highlights brought down and a little more exposure. Compare it with the picture above.</figcaption></figure>
+
+<h4 id="presence">Presence: Texture, Clarity and Dehaze</h4>
+<p>The <b>Presence</b> group works on detail of three sizes.</p>
+<ul>
+<li><b>Texture</b> is the finest: fur, bark, fabric, the grain of stone. Raise it to bring them out without making edges harsh (as Sharpen can) or noise worse; lower it to soften them, which is kind to skin in a portrait while eyes and hair stay sharp.</li>
+<li><b>Clarity</b> is bigger: the shapes within a photo, and the light and shade across them. Raise it for depth and drama (clouds, an old face, a landscape on a dull day); lower it for a soft, dreamy look. Only the mid-tones change, so the brightest and darkest parts stay as they were.</li>
+<li><b>Dehaze</b> takes away the milky veil of haze, mist or smog, and the glare of a lens shooting towards the light. Lumen works out how much haze there is in each part of the photo (distant hills have more than the field in front) from how far its darkest colour is from black, and takes that much away, so the distance gains contrast and colour and the foreground isn't overdone. A negative Dehaze adds haze, for mist or atmosphere.</li>
+</ul>
+<p>All three follow the crop and straightening, and are in thumbnails, exports and prints. While you drag one, the photo shows the change at half size; look at 100% (<kbd>Z</kbd>) to judge Texture.</p>
+<div class="box tip"><b class="label">TIP</b>Dehaze darkens as it clears, and can make a blue sky deeper than you'd like: lift Exposure or Shadows a little after it. Twenty or thirty is usually plenty.</div>
 
 <h4>Colour</h4>
 <p>The <b>Colour</b> group changes one range of colours at a time. Click one of the eight swatches (red, orange, yellow, green, aqua, blue, purple, magenta) and its three sliders appear under them:</p>
@@ -615,6 +628,9 @@ a { color:#1f5fa8; }
 <p>Correcting distortion moves the edges of the picture, so Lumen fills the frame again with as much of the photo as it can, with no empty corners, as straightening does.</p>
 <p>A lens draws a circle bigger than the sensor, and a camera with a smaller sensor sees only the middle of it, where the lens bends less. So the profile is scaled for the camera's sensor, and Lumen needs to know the camera too. If it isn't in the database (or the photo has lost its camera's name, as an edited copy sometimes does), the second line says <i>camera not known</i>, and Lumen takes the sensor to be like the one the lens was measured on. <b>Camera</b> lets you say which it was, or choose one like it: the cameras the lens fits, those with the photo's sensor size first. The camera you choose is kept with the photo's profile.</p>
 <figure><img src="images/lens-camera.png" alt="The Camera menu"><figcaption>Show_jumping, an edited copy whose EXIF names no camera: the Camera menu offers full-frame Nikons the lens fits.</figcaption></figure>
+<h4 id="defringe">Defringe</h4>
+<p>Where a dark edge meets bright light (branches against the sky, the frame of a sunlit window, the rim of a shiny car), many lenses leave a thin <b>purple</b> fringe, and sometimes a <b>green</b> one on the other side. Unlike lateral colour, which Lens Correction's Fringing takes away, it isn't only near the corners and no lens profile can predict it: it's the lens focusing colours at slightly different distances. The <b>Defringe</b> group's <b>Amount</b> takes those colours away along strong edges only, so purple flowers and green leaves away from an edge are left alone. Start at about 50 and look at 100% (<kbd>Z</kbd>).</p>
+
 <div class="box rem"><b class="label">REMEMBER</b>The profile, worked out for the photo, is kept in the photo's adjustments. The photo looks the same with or without LumenLens installed, and with a newer one. Presets and pasted adjustments don't carry it: each photo's lens is its own.</div>
 
  Drag <b>Shadows</b> to about 40, then <b>Highlights</b> to about 50. Press <kbd>M</kbd> to see the photo as it was; press it again to see your changes. Then press <kbd>Ctrl</kbd>+<kbd>Z</kbd> a few times and watch your changes go, and <kbd>Ctrl</kbd>+<kbd>Y</kbd> to bring them back.</div>
@@ -647,6 +663,7 @@ a { color:#1f5fa8; }
 
 <h4>Straightening</h4>
 <p>Drag the <b>Straighten</b> slider in the Geometry group. A fine grid appears over the photo while you drag, to line the horizon up with. <kbd>[</kbd> and <kbd>]</kbd> turn the photo a quarter left and right.</p>
+<p>Or let Lumen do it: <b>Adjust &rarr; Straighten automatically</b> on the Photo menu finds the photo's longest straight line that's nearly level or nearly upright (a horizon, the edge of a building, a door frame, a lamp post) and sets Straighten to level it. If it can't find one long enough to trust, it says so and leaves the photo as it was. Check the result with the Grid: a sloping shoreline or a leaning tree can fool it, and the slider is still there to put it right.</p>
 
 <h4>Painting things out: Retouch</h4>
 <p>A speck of dust on the sensor, a flowerpot behind your dogs, a crisp packet on a beach: click <b>Retouch</b> in the Adjustments tab, or press <kbd>R</kbd>, and click on it. Lumen paints it out with a patch from close by, which it chooses for you. For something long and thin (a power line across the sky, a stray hair, a scratch on a scan), drag along it instead: Lumen paints it out along the path you drew, from the same shape a little way off.</p>
@@ -654,6 +671,7 @@ a { color:#1f5fa8; }
 <p>The tool's controls are in a box at the top of the photo:</p>
 <ul>
 <li><b>Repair</b> (usually best) takes the texture from the patch but matches its colour and brightness to what's round the spot, all the way round its edge, so it blends in without a seam: light that grades across the spot (a sky darkening towards the top, a shadow's edge) carries on through it. <b>Clone</b> copies the patch exactly as it is: use it where there's a hard line to carry on, such as a wall's edge.</li>
+<li><b>Red eye</b> takes the red out of eyes lit by a flash. Click on each eye, with the circle a little bigger than the red: Lumen darkens the red pupil to a natural black, keeping its sparkle of light, and leaves the skin and the rest of the eye alone. It works on animals' eyes too, when they're red (green or yellow eyeshine from a dog or cat is the colour of the eye, not of the flash, and stays).</li>
 <li><b>Size</b> sets the size of the circle (or the width of a painted spot). A circle follows the pointer over the photo, so you can match it to what you're painting out before you click: a little bigger than the blemish is right. <kbd>[</kbd> and <kbd>]</kbd> make it smaller and larger.</li>
 <li><b>Feather</b> is how much of the circle's edge fades into the photo. The inner ring shows where the painting is complete. A spot with too much feather lets a ghost of the blemish show; too little can leave a visible edge.</li>
 <li>The sliders change the spot you placed (or moved) last as well as new ones: if a spot doesn't quite cover the blemish, make it bigger. Lumen chooses a new patch to fill it from.</li>
@@ -1111,7 +1129,7 @@ a { color:#1f5fa8; }
 <tr><td>Thumbnail size</td><td>Small; Medium; Large</td></tr>
 <tr><td>Sort by</td><td>Date taken; Name; File date; Date imported; Rating; Reverse order</td></tr>
 <tr><td>Plug-ins</td><td>Each plug-in (ticked when on); Add plug-in...; Remove &rarr;</td></tr>
-<tr><td>Photo (Viewer)</td><td>Undo; Redo; Auto adjust; Crop; Rotate and flip &rarr; (Left; Right; Flip horizontally; Flip vertically); Presets &rarr; (Styles &rarr;; your presets; Save current as &rarr;; Delete &rarr;); Before and after; Copy adjustments; Paste adjustments; Colour label &rarr;; Caption and keywords...; Export...; Print...; View &rarr; (Zoom to 100%; Loupe &rarr;; Compare with the next; Soft proof; Gamut warning; Back to the Browser); Adjust &rarr; (Pick white balance; Crop shape &rarr;; Grid &rarr;; Reset all adjustments); Versions &rarr; (Duplicate version; New version from original); Remove from library...</td></tr>
+<tr><td>Photo (Viewer)</td><td>Undo; Redo; Auto adjust; Crop; Rotate and flip &rarr; (Left; Right; Flip horizontally; Flip vertically); Presets &rarr; (Styles &rarr;; your presets; Save current as &rarr;; Delete &rarr;); Before and after; Copy adjustments; Paste adjustments; Colour label &rarr;; Caption and keywords...; Export...; Print...; View &rarr; (Zoom to 100%; Loupe &rarr;; Compare with the next; Soft proof; Gamut warning; Back to the Browser); Adjust &rarr; (Pick white balance; Crop shape &rarr;; Grid &rarr;; Straighten automatically; Reset all adjustments); Versions &rarr; (Duplicate version; New version from original); Remove from library...</td></tr>
 <tr><td>A project</td><td>Rename &rarr;; Watch for new photos; Albums from its folders; Export as library...; Remove project from library...</td></tr>
 <tr><td>An album</td><td>Rename &rarr;; Delete album... (a smart album also: Edit smart album...; an album made from a folder: Follows its folder); Export as library...</td></tr>
 </table>

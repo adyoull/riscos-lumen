@@ -27,6 +27,19 @@
     can't reach in magenta. The title says "(soft proof)".
   - Export (and Choices) has ProPhoto RGB beside Adobe RGB and Display
     P3, with its profile; ProPhoto photos are read rightly too.
+- New adjustments:
+  - Presence (after Enhance): Texture (fine detail, up or down, without
+    sharpening edges or noise), Clarity (bigger shapes, mid-tones only)
+    and Dehaze (a dark-channel estimate of the haze in each part, with a
+    guided filter so edges stay clean; below 0 adds haze).
+  - Defringe (after Lens Correction): takes the purple and green fringes
+    out along strong dark-against-bright edges, leaving colours away
+    from an edge alone.
+  - Retouch has Red eye: click on an eye and its red pupil goes dark,
+    keeping the catchlight and the skin.
+  - Photo > Adjust > Straighten automatically finds the photo's longest
+    nearly level or upright line (a Hough transform of its edges) and
+    sets Straighten to level it.
 
 ## 0.0.45 (1 December 2026): faster FITS, FITS in the scratch cache
 

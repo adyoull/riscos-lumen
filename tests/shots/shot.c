@@ -315,7 +315,7 @@ int main (int argc, char **argv)
   ops = NULL;
 
   fakes ();
-  if (app_init (lib))
+  if (app_init (lib, NULL))
     return 1;
   open_at (240, 220, 1800, 1300);
 

@@ -3075,6 +3075,165 @@ static void test_simd (void)
 }
 
 /* Lens correction: the profile in the recipe, and what geometry does with it. */
+/* --- Presence, dehaze, defringe and red eye (retouch.c) */
+static double region_std (const uint16_t *lin, int w, int x0, int y0, int x1, int y1)
+{
+  double s = 0, s2 = 0;
+  int x, y, n = 0;
+  for (y = y0; y < y1; y++)
+    for (x = x0; x < x1; x++, n++)
+      {
+        double v = lin[((size_t) y * w + x) * 3 + 1] / 65535.0;
+        s += v;
+        s2 += v * v;
+      }
+  return n && s2 / n > (s / n) * (s / n) ? sqrt (s2 / n - (s / n) * (s / n)) : 0;
+}
+
+static double chroma_at (const uint16_t *lin, int w, int x, int y)
+{
+  const uint16_t *p = lin + ((size_t) y * w + x) * 3;
+  int hi = p[0] > p[1] ? (p[0] > p[2] ? p[0] : p[2]) : (p[1] > p[2] ? p[1] : p[2]);
+  int lo = p[0] < p[1] ? (p[0] < p[2] ? p[0] : p[2]) : (p[1] < p[2] ? p[1] : p[2]);
+  return (hi - lo) / 65535.0;
+}
+
+static void test_presence (void)
+{
+  enum { W = 400, H = 300 };
+  static uint16_t a[W * H * 3], b[W * H * 3], scene[W * H * 3];
+  recipe r;
+  int x, y, c;
+  /* A fine texture (a few pixels' pattern) on the left, flat on the right. */
+  for (y = 0; y < H; y++)
+    for (x = 0; x < W; x++)
+      for (c = 0; c < 3; c++)
+        a[((size_t) y * W + x) * 3 + c] = (uint16_t) (x < W / 2 ? 12000 + 6000 * ((x / 3 + y / 3) & 1) : 15000);
+  memcpy (b, a, sizeof a);
+  recipe_default (&r);
+  CHECK (!retouch_needed (&r), "presence: nothing set, nothing to do");
+  recipe_set (&r, P_TEXTURE, 80);
+  CHECK (retouch_needed (&r), "presence: texture set: the pass is needed");
+  retouch_lin (b, W, H, &r);
+  CHECK (region_std (b, W, 10, 10, 190, 290) > region_std (a, W, 10, 10, 190, 290) * 1.1,
+         "presence: texture brings the fine pattern out");
+  CHECK (region_std (b, W, 220, 20, 380, 280) < 0.002, "presence: a flat area stays flat");
+  memcpy (b, a, sizeof a);
+  recipe_set (&r, P_TEXTURE, -80);
+  retouch_lin (b, W, H, &r);
+  CHECK (region_std (b, W, 10, 10, 190, 290) < region_std (a, W, 10, 10, 190, 290) * 0.9, "presence: less texture smooths it");
+  recipe_set (&r, P_TEXTURE, 0);
+  /* Clarity: a broad gradient's mid-sized steps (bands 20 pixels across). */
+  for (y = 0; y < H; y++)
+    for (x = 0; x < W; x++)
+      for (c = 0; c < 3; c++)
+        a[((size_t) y * W + x) * 3 + c] = (uint16_t) (10000 + 4000 * ((x / 20) & 1));
+  memcpy (b, a, sizeof a);
+  recipe_set (&r, P_CLARITY, 80);
+  retouch_lin (b, W, H, &r);
+  CHECK (region_std (b, W, 0, 0, W, H) > region_std (a, W, 0, 0, W, H) * 1.05, "presence: clarity strengthens mid-sized contrast");
+  recipe_set (&r, P_CLARITY, 0);
+  /* Dehaze: a scene of dark and light shapes, seen through white haze. */
+  for (y = 0; y < H; y++)
+    for (x = 0; x < W; x++)
+      {
+        int dark = ((x / 40) + (y / 40)) & 1;
+        uint16_t sc[3] = { (uint16_t) (dark ? 3000 : 30000), (uint16_t) (dark ? 6000 : 26000), (uint16_t) (dark ? 4000 : 14000) };
+        for (c = 0; c < 3; c++)
+          {
+            scene[((size_t) y * W + x) * 3 + c] = sc[c];
+            a[((size_t) y * W + x) * 3 + c] = (uint16_t) (sc[c] * 0.55 + 60000 * 0.45);
+          }
+      }
+  /* and a patch of sky: the haze itself */
+  for (y = 0; y < 40; y++)
+    for (x = 0; x < 80; x++)
+      for (c = 0; c < 3; c++)
+        a[((size_t) y * W + x) * 3 + c] = scene[((size_t) y * W + x) * 3 + c] = 60000;
+  memcpy (b, a, sizeof a);
+  recipe_set (&r, P_DEHAZE, 100);
+  retouch_lin (b, W, H, &r);
+  {
+    double before = 0, after = 0;
+    for (y = 60; y < H - 20; y++)
+      for (x = 100; x < W - 20; x++)
+        for (c = 0; c < 3; c++)
+          {
+            size_t i = ((size_t) y * W + x) * 3 + c;
+            before += fabs ((double) a[i] - scene[i]);
+            after += fabs ((double) b[i] - scene[i]);
+          }
+    CHECK (after < before * 0.6, "dehaze: the scene comes back from the haze");
+    CHECK (region_std (b, W, 100, 60, 380, 280) > region_std (a, W, 100, 60, 380, 280) * 1.3, "dehaze: more contrast");
+  }
+  memcpy (b, scene, sizeof scene);
+  recipe_set (&r, P_DEHAZE, -100);
+  retouch_lin (b, W, H, &r);
+  CHECK (region_std (b, W, 100, 60, 380, 280) < region_std (scene, W, 100, 60, 380, 280) * 0.7, "dehaze less than 0: haze added");
+  recipe_set (&r, P_DEHAZE, 0);
+  /* Defringe: a purple line along a hard edge goes grey; purple away from edges stays. */
+  for (y = 0; y < H; y++)
+    for (x = 0; x < W; x++)
+      {
+        uint16_t *q = a + ((size_t) y * W + x) * 3;
+        if (x < 150)
+          q[0] = q[1] = q[2] = 1500;                               /* dark */
+        else if (x < 153)
+          q[0] = 26000, q[1] = 6000, q[2] = 34000;                 /* the fringe */
+        else if (x < 300)
+          q[0] = q[1] = q[2] = 60000;                              /* bright sky */
+        else
+          q[0] = 22000, q[1] = 9000, q[2] = 30000;                 /* a purple flower, flat */
+      }
+  memcpy (b, a, sizeof a);
+  recipe_set (&r, P_DEFRINGE, 100);
+  retouch_lin (b, W, H, &r);
+  CHECK (chroma_at (b, W, 151, 150) < chroma_at (a, W, 151, 150) * 0.4, "defringe: the purple fringe at the edge goes grey");
+  CHECK (fabs (chroma_at (b, W, 360, 150) - chroma_at (a, W, 360, 150)) < 0.01, "defringe: purple away from edges is left");
+  recipe_set (&r, P_DEFRINGE, 0);
+  /* Red eye: a red pupil inside the circle goes dark; red outside it, and skin, stay. */
+  for (y = 0; y < H; y++)
+    for (x = 0; x < W; x++)
+      {
+        uint16_t *q = a + ((size_t) y * W + x) * 3;
+        double d = sqrt ((x - 100.0) * (x - 100.0) + (y - 100.0) * (y - 100.0));
+        if (d < 10)
+          q[0] = 40000, q[1] = 4000, q[2] = 4000;                  /* the red pupil */
+        else if (x > 300)
+          q[0] = 40000, q[1] = 4000, q[2] = 4000;                  /* a red jumper, elsewhere */
+        else
+          q[0] = 36000, q[1] = 22000, q[2] = 15000;                /* skin */
+      }
+  memcpy (b, a, sizeof a);
+  {
+    recipe_spot sp;
+    sp.x = 100.0f / W; sp.y = 100.0f / H; sp.r = 15.0f / W; sp.sx = sp.x; sp.sy = sp.y;
+    sp.clone = SPOT_REDEYE; sp.f = 0.3f; sp.first = sp.n = 0;
+    recipe_default (&r);
+    CHECK (recipe_spot_add_path (&r, &sp, &sp.x, 1) == 0 && r.spot[0].clone == SPOT_REDEYE, "red eye: a spot of its kind");
+    retouch_lin (b, W, H, &r);
+    {
+      const uint16_t *pu = b + ((size_t) 100 * W + 100) * 3, *sk = b + ((size_t) 100 * W + 112) * 3, *jp = b + ((size_t) 100 * W + 350) * 3;
+      CHECK (pu[0] < 8000 && pu[0] <= pu[1] + 1000, "red eye: the pupil's red gone, and darker");
+      CHECK (sk[0] == 36000 && sk[1] == 22000, "red eye: the skin round it left as it was");
+      CHECK (jp[0] == 40000, "red eye: red outside its circle left");
+    }
+    {
+      char text[RECIPE_TEXT_MAX];
+      recipe back;
+      recipe_set (&r, P_TEXTURE, 20);
+      recipe_set (&r, P_DEHAZE, -30);
+      recipe_set (&r, P_DEFRINGE, 55);
+      recipe_format (&r, text, sizeof text);
+      recipe_parse (&back, text);
+      CHECK (strstr (text, "presence texture=20") && strstr (text, "dehaze=-30") && strstr (text, "defringe amount=55")
+             && strstr (text, "clone=2")
+             && back.spot[0].clone == SPOT_REDEYE && back.v[P_DEHAZE] == -30 && back.v[P_DEFRINGE] == 55,
+             "presence, defringe and red eye kept in the recipe's text");
+    }
+  }
+}
+
 static void test_lens_correction (void)
 {
   int w = 300, h = 200, x, y, k, inside = 1;
@@ -3201,6 +3360,7 @@ int main (int argc, char **argv)
   test_hsl_vignette_noise (argv[1]);
   test_retouch ();
   test_brush ();
+  test_presence ();
   test_export_exif (argv[1]);
   test_tiff (argv[1]);
   printf ("test_develop: %d checks, %d failed\n", checks, fails);

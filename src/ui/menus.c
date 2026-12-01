@@ -537,14 +537,14 @@ static menu *build_window_menu (void)
    (the action's own submenu: loupe, crop shape, grid, presets, labels),
    which is what the rest of this file goes by. */
 enum { VM_BEFORE, VM_ZOOM, VM_LOUPE, VM_UNDO, VM_REDO, VM_RESET, VM_AUTO, VM_PICK, VM_CROP, VM_SHAPE, VM_GRID,
-       VM_PRESETS, VM_COPY, VM_PASTE, VM_LABEL, VM_TAGS, VM_COMPARE, VM_DUP, VM_NEW_ORIG, VM_EXPORT, VM_PRINT, VM_MAP, VM_BACK, VM_REMOVE, VM_ROTL, VM_ROTR, VM_FLIPH, VM_FLIPV, VM_PROOF, VM_GAMUT, VM_COUNT };
+       VM_PRESETS, VM_COPY, VM_PASTE, VM_LABEL, VM_TAGS, VM_COMPARE, VM_DUP, VM_NEW_ORIG, VM_EXPORT, VM_PRINT, VM_MAP, VM_BACK, VM_REMOVE, VM_ROTL, VM_ROTR, VM_FLIPH, VM_FLIPV, VM_PROOF, VM_GAMUT, VM_LEVEL, VM_COUNT };
 enum { PM_UNDO, PM_REDO, PM_AUTO, PM_CROP, PM_ROTATE, PM_PRESETS, PM_BEFORE, PM_LOUPE, PM_COPY, PM_PASTE, PM_LABEL, PM_TAGS,
        PM_EXPORT, PM_PRINT, PM_MAP, PM_VIEW, PM_ADJUST, PM_VERSIONS, PM_REMOVE, PM_COUNT };
 /* A group itself (the pointer on View, say): -100 - PM_*. */
 #define VM_GROUP(pm) (-100 - (pm))
 
 static const signed char vm_view[] = { VM_ZOOM, VM_LOUPE, VM_COMPARE, VM_PROOF, VM_GAMUT, VM_BACK, -1 };
-static const signed char vm_adjust[] = { VM_PICK, VM_SHAPE, VM_GRID, VM_RESET, -1 };
+static const signed char vm_adjust[] = { VM_PICK, VM_SHAPE, VM_GRID, VM_LEVEL, VM_RESET, -1 };
 static const signed char vm_versions[] = { VM_DUP, VM_NEW_ORIG, -1 };
 static const signed char vm_rotate[] = { VM_ROTL, VM_ROTR, VM_FLIPH, VM_FLIPV, -1 };
 static const signed char *const pm_groups[PM_COUNT] = { [PM_VIEW] = vm_view, [PM_ADJUST] = vm_adjust,
@@ -712,13 +712,14 @@ static menu *build_viewer_menu (void)
                 !cms_has_proof ());
       set_item (view, 5, 1, "Back to the Browser Esc", 0, -1, 0);
     }
-  adj = new_menu ("Adjust", 4);
+  adj = new_menu ("Adjust", 5);
   if (adj)
     {
       set_item (adj, 0, 0, "Pick white balance " SH "W", (viewer_picking () ? MF_TICK : 0) | MF_DOTTED, -1, crop);
       set_item (adj, 1, 0, "Crop shape", 0, (int) shape, 0);
       set_item (adj, 2, 0, "Grid " SH "G", MF_DOTTED, (int) grid, 0);
-      set_item (adj, 3, 1, "Reset all adjustments", 0, -1, 0);
+      set_item (adj, 3, 0, "Straighten automatically", MF_DOTTED, -1, crop);
+      set_item (adj, 4, 1, "Reset all adjustments", 0, -1, 0);
     }
   vers = new_menu ("Versions", 2);
   if (vers)
@@ -1663,6 +1664,7 @@ int menus_selection (const int *choice)
         break;
       case VM_COMPARE: if (viewer_comparing ()) viewer_key ('O'); else viewer_compare (); break;
       case VM_PROOF: viewer_toggle_proof (); break;
+      case VM_LEVEL: viewer_auto_level (); break;
       case VM_GAMUT: viewer_toggle_gamut (); break;
       case VM_DUP: viewer_new_version (1); break;
       case VM_NEW_ORIG: viewer_new_version (0); break;
@@ -2032,6 +2034,7 @@ const char *menus_help (int window, int icon)
         case VM_PROOF: return "Soft proof: shows the photo as your printer and paper will print it, from the profile chosen "
                               "in Choices (Colour tab). Key: Y";
         case VM_GAMUT: return "While soft-proofing, shows in magenta the colours the printer can't reach.";
+        case VM_LEVEL: return "Sets Straighten from the photo's longest level or upright line (a horizon, a building's edge).";
         case VM_UNDO: return "Undoes the last adjustment.";
         case VM_REDO: return "Does again what was undone.";
         case VM_AUTO: return "Sets exposure, contrast and white balance to suit the photo.";

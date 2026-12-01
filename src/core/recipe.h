@@ -18,6 +18,8 @@
      sharpen amount=40 radius=1.0
      vignette amount=-40 midpoint=50
      glow amount=25 spread=40 highlights=60 warmth=20
+     presence texture=20 clarity=15 dehaze=30
+     defringe amount=60
      geometry rotate=1 angle=-1.5 vertical=0 horizontal=0
      crop x0=0.050 y0=0.000 x1=0.950 y1=1.000
      lenscorr distortion=100 fringing=50 vignetting=100 manual=-20
@@ -54,6 +56,8 @@ enum
   P_SHARPEN, P_SHARP_RADIUS,           /* sharpen (applied after develop, at the output's size) */
   P_VIG_AMOUNT, P_VIG_MID,             /* vignette: darker (or lighter) towards the corners */
   P_GLOW_AMOUNT, P_GLOW_SPREAD, P_GLOW_HIGH, P_GLOW_WARM,   /* glow: light from the bright parts spread round them */
+  P_TEXTURE, P_CLARITY, P_DEHAZE,      /* presence: fine detail, mid-sized local contrast, haze (retouch.c) */
+  P_DEFRINGE,                          /* purple and green fringes at hard edges taken out (retouch.c) */
   P_ROTATE, P_FLIP,                    /* geometry: quarter turns, then mirrored (left to right) if P_FLIP */
   P_ANGLE, P_PERSP_V, P_PERSP_H,       /* straighten, perspective */
   P_CROP_X0, P_CROP_Y0, P_CROP_X1, P_CROP_Y1, /* crop, as fractions of the straightened picture */
@@ -111,6 +115,9 @@ typedef struct { int n; float x[CURVE_POINTS], y[CURVE_POINTS]; } recipe_curve;
 #define RECIPE_SPOTS 48
 #define RECIPE_SPOT_POINTS 512         /* all painted spots' points together */
 typedef struct { float x, y, r, sx, sy; int clone; float f; int first, n; } recipe_spot;   /* f: feather, 0..1; n: 0 or 1 a circle */
+/* A spot's kind (clone=): healed, cloned, or red eye (the red of an eye
+   lit by the flash taken out inside its circle; no source). */
+enum { SPOT_HEAL, SPOT_CLONE, SPOT_REDEYE };
 
 /* Masks: adjustments of their own on part of the photo, like layers. A
    mask is painted (brush), a graduated filter (gradient: all of it from

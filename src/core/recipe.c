@@ -65,6 +65,10 @@ const recipe_param recipe_params[P_COUNT] = {
   { "glow",     "spread",     "Spread",         0, 100, 40, 1, 0, 0 },
   { "glow",     "highlights", "Highlights",     0, 100, 60, 1, 0, 0 },
   { "glow",     "warmth",     "Warmth",      -100, 100, 0, 1, 0, 0 },
+  { "presence", "texture",    "Texture",     -100, 100, 0, 1, 0, 0 },
+  { "presence", "clarity",    "Clarity",     -100, 100, 0, 1, 0, 0 },
+  { "presence", "dehaze",     "Dehaze",      -100, 100, 0, 1, 0, 0 },
+  { "defringe", "amount",     "Amount",         0, 100, 0, 1, 0, 0 },
   { "geometry", "rotate",     "Rotate",         0,   3, 0, 1, 0, 1 },
   { "geometry", "flip",       "Flip",           0,   1, 0, 1, 0, 1 },
   { "geometry", "angle",      "Straighten",   -15,  15, 0, 0.1f, 1, 0 },
@@ -88,6 +92,7 @@ const recipe_group recipe_groups[] = {
   { "Levels", P_BLACK, P_MID, 1, 0, 0 },
   { "Curves", 1, 0, 1, 1, 0 },         /* no sliders: the curves editor */
   { "Enhance", P_CONTRAST, P_VIBRANCE, 1, 0, 0 },
+  { "Presence", P_TEXTURE, P_DEHAZE, 1, 0, 0 },
   { "Colour", P_HSL, P_HSL_END, 1, 0, 1 },   /* a band's three sliders at a time */
   { "Black & White", P_BW_AMOUNT, P_BW_BLUE, 1, 0, 0 },
   { "Split Toning", P_TONE_SH_HUE, P_TONE_HI, 1, 0, 0 },
@@ -96,6 +101,7 @@ const recipe_group recipe_groups[] = {
   { "Vignette", P_VIG_AMOUNT, P_VIG_MID, 1, 0, 0 },
   { "Glow", P_GLOW_AMOUNT, P_GLOW_WARM, 1, 0, 0 },
   { "Lens Correction", P_LENS_DIST, P_LENS_MANUAL, 1, 0, 0 },
+  { "Defringe", P_DEFRINGE, P_DEFRINGE, 1, 0, 0 },
   { "Geometry", P_ROTATE, P_PERSP_H, 1, 0, 0 },
   { "Crop", P_CROP_X0, P_CROP_Y1, 0, 0, 0 },
 };
@@ -598,7 +604,7 @@ int recipe_parse (recipe *r, const char *text)
               else if (!strcmp (tok, "r")) sp.r = v;
               else if (!strcmp (tok, "sx")) sp.sx = v;
               else if (!strcmp (tok, "sy")) sp.sy = v;
-              else if (!strcmp (tok, "clone")) sp.clone = v != 0;
+              else if (!strcmp (tok, "clone")) sp.clone = v >= 2 ? SPOT_REDEYE : v != 0;
               else if (!strcmp (tok, "f")) sp.f = v;
             }
           if (n >= 2)
@@ -748,7 +754,7 @@ int recipe_spot_add (recipe *r, const recipe_spot *sp)
   d->sx = clamp_unit (sp->sx);
   d->sy = clamp_unit (sp->sy);
   d->r = sp->r < 0.001f ? 0.001f : sp->r > 0.25f ? 0.25f : sp->r;
-  d->clone = sp->clone ? 1 : 0;
+  d->clone = sp->clone == SPOT_REDEYE ? SPOT_REDEYE : sp->clone ? SPOT_CLONE : SPOT_HEAL;
   d->f = clamp_unit (sp->f);
   d->first = r->nspoints;
   d->n = 0;

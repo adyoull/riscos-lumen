@@ -29,6 +29,15 @@
 #include <stdint.h>
 #include "recipe.h"
 
+/* 1 if the recipe has anything this does: spots, layers, or the whole
+   picture's presence (texture, clarity, dehaze) or defringe. Those come
+   after the spots and before the layers: defringe, dehaze (the dark
+   channel's haze, its transmission through a guided filter), then
+   texture and clarity (detail against the surroundings at 0.3% and 1.5%
+   of the longer side). A spot of the red-eye kind takes the red out of
+   an eye inside its circle. */
+int retouch_needed (const recipe *r);
+
 /* In place: 8-bit RGB (sRGB, as decoded) or 16-bit linear RGB, w x h. */
 void retouch_rgb8 (unsigned char *rgb, int w, int h, const recipe *r);
 void retouch_lin (uint16_t *lin, int w, int h, const recipe *r);

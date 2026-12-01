@@ -126,7 +126,8 @@ const char *help_text (int window, int icon, int x, int y)
            "[ and ] size, { and } feather.";
   if (window == viewer_window () && viewer_retouching ())
     return "Retouch: click on a blemish to paint it out, or drag along a scratch, a wire or a hair. Repair matches the "
-           "source to what's round it, so it blends in; Clone copies it as it is. Drag a spot or its source to move it; "
+           "source to what's round it, so it blends in; Clone copies it as it is; Red eye: click on an eye red from "
+           "the flash, a circle a little bigger than its pupil, and the red is taken out. Drag a spot or its source to move it; "
            "Adjust takes it away. [ and ] size, { and } feather.";
   if (window == viewer_window ())
     return "The photo, with its adjustments. Keys: arrows next or previous photo, Z 100%, M before and after, "

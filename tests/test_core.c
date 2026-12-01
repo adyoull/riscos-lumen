@@ -32,6 +32,8 @@
 #include "../src/core/fits.h"
 #include "../src/core/sprite.h"
 #include "../src/core/cms.h"
+#include "../src/core/level.h"
+#include "../src/core/develop.h"
 #include "lcms2.h"
 #include "../src/core/astro.h"
 #include "../src/core/stack.h"
@@ -2712,6 +2714,97 @@ static void test_cms (void)
   }
 }
 
+/* --- Auto straighten (level.h): a horizon tilted by known amounts. */
+static uint16_t *tilted (int w, int h, double deg, int upright)
+{
+  uint16_t *lin = malloc ((size_t) w * h * 3 * sizeof *lin);
+  double t = tan (deg * 3.14159265358979 / 180);
+  int x, y, c;
+  for (y = 0; y < h && lin; y++)
+    for (x = 0; x < w; x++)
+      {
+        /* sky above a line through the middle going down to the right by deg (or, upright, a wall's edge) */
+        double side = upright ? (x - w / 2.0) - (y - h / 2.0) * -t : (y - h / 2.0) - (x - w / 2.0) * t;
+        double cov = side < -0.5 ? 0 : side > 0.5 ? 1 : side + 0.5;   /* the edge smoothed over a pixel, as a lens draws it */
+        int v = (int) (52000 + (9000 - 52000) * cov);
+        unsigned nz = (unsigned) x * 73856093u ^ (unsigned) y * 19349663u;   /* a little noise, 0..1023 */
+        nz ^= nz >> 13;
+        nz *= 0x5bd1e995u;
+        nz = (nz ^ (nz >> 15)) & 1023;
+        for (c = 0; c < 3; c++)
+          lin[((size_t) y * w + x) * 3 + c] = (uint16_t) (v + nz);
+      }
+  return lin;
+}
+
+/* The tilt of an 8-bit picture's dark-light boundary: where it crosses a
+   quarter and three quarters of the way across. */
+static double measured_tilt (const rgb_image *im)
+{
+  int xs[2] = { im->w / 4, im->w * 3 / 4 }, k, y, at[2] = { -1, -1 };
+  for (k = 0; k < 2; k++)
+    for (y = im->h / 8; y < im->h * 7 / 8 && at[k] < 0; y++)
+      if (im->rgb[((size_t) y * im->w + xs[k]) * 3] < 128)
+        at[k] = y;
+  if (at[0] < 0 || at[1] < 0)
+    return 99;
+  return atan2 (at[1] - at[0], xs[1] - xs[0]) * 180 / 3.14159265358979;
+}
+
+static void test_level (void)
+{
+  static const double tilts[] = { 3.0, -2.5, 0.0, 7.2, -11.0 };
+  int k, ok = 1;
+  float d = 0;
+  for (k = 0; k < 5; k++)
+    {
+      uint16_t *lin = tilted (1200, 800, tilts[k], 0);
+      if (!lin || !level_find (lin, 1200, 800, &d) || fabs (d - tilts[k]) > 0.25)
+        {
+          fprintf (stderr, "level: %g found as %g\n", tilts[k], (double) d);
+          ok = 0;
+        }
+      free (lin);
+    }
+  CHECK (ok, "level: a horizon tilted -11 to 7 degrees found within a quarter of a degree");
+  {
+    uint16_t *lin = tilted (800, 1200, 4.0, 1);
+    CHECK (lin && level_find (lin, 800, 1200, &d) && fabs (d - 4.0) < 0.3, "level: an upright edge leaning by 4 degrees");
+    free (lin);
+  }
+  {
+    /* Nothing straight: a soft blob. */
+    uint16_t *lin = malloc ((size_t) 600 * 400 * 3 * sizeof *lin);
+    int x, y;
+    for (y = 0; y < 400 && lin; y++)
+      for (x = 0; x < 600; x++)
+        {
+          double r2 = ((x - 300.0) * (x - 300.0) + (y - 200.0) * (y - 200.0)) / 20000.0;
+          uint16_t v = (uint16_t) (60000 / (1 + r2));
+          lin[((size_t) y * 600 + x) * 3] = lin[((size_t) y * 600 + x) * 3 + 1] = lin[((size_t) y * 600 + x) * 3 + 2] = v;
+        }
+    CHECK (lin && !level_find (lin, 600, 400, &d), "level: no straight line, nothing said");
+    free (lin);
+  }
+  {
+    /* Straighten set from it levels the horizon (the sign Lumen's Straighten takes). */
+    uint16_t *lin = tilted (1200, 800, 3.0, 0);
+    rgb_image im = { 1200, 800, NULL };
+    recipe r;
+    size_t i;
+    im.rgb = malloc ((size_t) 1200 * 800 * 3);
+    for (i = 0; lin && im.rgb && i < (size_t) 1200 * 800 * 3; i++)
+      im.rgb[i] = dev_linear_to_srgb ()[lin[i]];
+    level_find (lin, 1200, 800, &d);
+    recipe_default (&r);
+    recipe_set (&r, P_ANGLE, level_straighten (d, 0));
+    CHECK (im.rgb && develop_image (&r, &im) == 0 && fabs (measured_tilt (&im)) < 0.3, "level: Straighten from it: level");
+    free (im.rgb);
+    free (lin);
+    CHECK (level_straighten (2, 1) == -level_straighten (2, 0), "level: a flipped photo straightened the other way");
+  }
+}
+
 static void test_fits (void)
 {
   char path[1024], path2[1024], err[256], dir[1024], libdir[1024];
@@ -5170,6 +5263,7 @@ int main (int argc, char **argv)
   test_fits ();
   test_sprite ();
   test_cms ();
+  test_level ();
   test_align ();
   test_stack ();
   test_prefs ();
