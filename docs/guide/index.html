@@ -306,6 +306,23 @@ a { color:#1f5fa8; }
 <div class="box rem"><b class="label">REMEMBER</b>Stacking needs a camera with a <b>Bayer</b> sensor, as nearly all have: Fujifilm's X-Trans cameras and Canon's small raw (sRAW) files can't be stacked, and Lumen says so.</div>
 <div class="box tip"><b class="label">TIP</b>Stacking takes a while on a Raspberry Pi: twenty 20-megapixel frames take some minutes. Try it first with a few frames to see how they line up.</div>
 <div class="box tech"><b class="label">TECHNICAL STUFF</b>Stars are found at half size (a colour mosaic read two by two to a pixel) as peaks five times the sky's noise above a model of the sky, each measured by a Gaussian-windowed centroid. Frames are matched by triangles of their thirty brightest stars, alike by the ratios of their sides, then RANSAC and least squares for a shift, turn and scale. The frames are demosaicked bilinearly, moved with bicubic (Catmull-Rom) interpolation kept within the four nearest pixels, and averaged with Winsorized sigma clipping (3 sigma). The stack is a 32-bit floating-point FITS file, RGB for colour frames, with the frames' total exposure and count in its header (<code>EXPTIME</code>, <code>STACKCNT</code>). The master dark is taken away with a pedestal of 512 (of 65535), so the noise below it isn't cut off at black.</div>
+<h4 id="combine">Putting the stars back: Combine photos</h4>
+<p>Many astrophotographers take the stars out of a picture (with StarNet, or as a DWARF's own processing does) so they can bring out a faint nebula or galaxy without the stars swelling, then put the stars back at the end. <b>Combine photos</b> does that last step, as a paint program's layer with the <b>Screen</b> or <b>Add</b> blend mode does.</p>
+<ol>
+<li>Adjust each picture first, as you want it: the starless one stretched and its nebula brought out (Stretch, Curves, Presence, Colour); the stars-only one fainter or smaller if you like (Exposure, Levels). Combine uses each as Lumen shows it.</li>
+<li>Select the two in the Browser and choose <b>Selection &rarr; Combine photos...</b>.</li>
+<li>The window says which is <b>Underneath</b> (the starless picture) and which is <b>Over it</b> (the stars). <b>Swap</b> changes them round.</li>
+<li>Choose the <b>Blend</b>:
+<ul>
+<li><b>Screen</b> lightens, but never past white: the stars go back in, and where the stars-only picture is black the nebula stays exactly as it was. The usual choice.</li>
+<li><b>Add</b> adds the two together, up to white: brighter, with harder cores to the stars.</li>
+<li><b>Lighten</b> keeps whichever is lighter, colour by colour.</li>
+</ul></li>
+<li>Give it a name and click <b>Combine</b>. The result is saved as a PNG beside the first picture, and comes into the library as the Last import, to adjust and export as any photo.</li>
+</ol>
+<p>The result is the size of the picture underneath. If the other is a little different (a DWARF's starless FITS is 2 pixels wider than its stars-only JPEG), it's centred on it, and the window says so.</p>
+<div class="box tech"><b class="label">TECHNICAL STUFF</b>The two are blended in sRGB, 8 bits a colour, as a paint program does, so Screen and Add look as they do there. Each picture is exported in full (its adjustments, crop and straightening applied) to a work file beside the result, then the two are read a row at a time and blended, so neither need be held whole in memory; the work files are removed after.</div>
+
 <p>Other files in the directory are left alone. Applications (directories whose names start with <code>!</code>) are skipped.</p>
 
 <div class="box tip"><b class="label">TIP</b>If you keep adding photos to the same directory, Lumen can watch it and bring new ones in by itself: see <a href="#ch6">Chapter 6</a>.</div>
@@ -1123,7 +1140,7 @@ a { color:#1f5fa8; }
 <table>
 <tr><th>Menu</th><th>Items</th></tr>
 <tr><td>Show</td><td>All photos; Flagged; Rejected; Last import; Projects &rarr;; Albums &rarr;; Rating filter &rarr;</td></tr>
-<tr><td>Selection</td><td>Rating &rarr;; Colour label &rarr;; Flag / unflag; Reject; Caption and keywords...; Select all; Clear selection; Copy adjustments; Paste adjustments; Apply preset &rarr; (Styles &rarr;, then your presets); Rotate and flip &rarr; (Left; Right; Flip horizontally; Flip vertically); Compare; Export...; Export as library...; Print...; Remove from library...</td></tr>
+<tr><td>Selection</td><td>Rating &rarr;; Colour label &rarr;; Flag / unflag; Reject; Caption and keywords...; Select all; Clear selection; Copy adjustments; Paste adjustments; Apply preset &rarr; (Styles &rarr;, then your presets); Rotate and flip &rarr; (Left; Right; Flip horizontally; Flip vertically); Compare; Export...; Export as library...; Print...; Show on map; Stack frames...; Combine photos...; Remove from library...</td></tr>
 <tr><td>Album</td><td>New album from selection &rarr;; Add selection to &rarr;; Remove from this album; New smart album...</td></tr>
 <tr><td>Versions and stacks</td><td>Duplicate version; New version from original; Stack; Unstack; Make the pick; Open or close stack; Auto-stack, seconds apart &rarr;</td></tr>
 <tr><td>Thumbnail size</td><td>Small; Medium; Large</td></tr>

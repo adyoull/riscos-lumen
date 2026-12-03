@@ -12,6 +12,7 @@
 #include <string.h>
 #include <jpeglib.h>
 #include <png.h>
+#include <setjmp.h>
 #include <tiffio.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -37,6 +38,7 @@
 #include "lcms2.h"
 #include "../src/core/astro.h"
 #include "../src/core/stack.h"
+#include "../src/core/combine.h"
 #include "../src/core/plugins.h"
 #include "../src/core/prefs.h"
 #include <math.h>
@@ -376,6 +378,144 @@ static void p (char *out, const char *rel)
 static unsigned clock_cs;
 static unsigned fake_now (void) { return clock_cs += 1; }  /* every call: 10 ms later */
 static unsigned frozen_now (void) { return 0; }            /* never moves */
+
+/* An RGB PNG of w x h, every pixel c. */
+static void flat_png (const char *path, int w, int h, const unsigned char *c)
+{
+  FILE *f = fopen (path, "wb");
+  png_structp pp = png_create_write_struct (PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
+  png_infop i = png_create_info_struct (pp);
+  unsigned char *row = malloc ((size_t) w * 3);
+  int y, x;
+  png_init_io (pp, f);
+  png_set_IHDR (pp, i, (png_uint_32) w, (png_uint_32) h, 8, PNG_COLOR_TYPE_RGB, PNG_INTERLACE_NONE,
+                PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
+  png_write_info (pp, i);
+  for (x = 0; x < w; x++)
+    memcpy (row + x * 3, c, 3);
+  for (y = 0; y < h; y++)
+    png_write_row (pp, row);
+  png_write_end (pp, i);
+  png_destroy_write_struct (&pp, &i);
+  fclose (f);
+  free (row);
+}
+
+/* A PNG read whole as RGB; NULL if it isn't one. */
+static unsigned char *read_rgb_png (const char *path, int *w, int *h)
+{
+  FILE *f = fopen (path, "rb");
+  png_structp pp;
+  png_infop i;
+  unsigned char *volatile rgb = NULL;
+  int y;
+  if (!f)
+    return NULL;
+  pp = png_create_read_struct (PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
+  i = png_create_info_struct (pp);
+  if (setjmp (png_jmpbuf (pp)))
+    {
+      png_destroy_read_struct (&pp, &i, NULL);
+      fclose (f);
+      free (rgb);
+      return NULL;
+    }
+  png_init_io (pp, f);
+  png_read_info (pp, i);
+  *w = (int) png_get_image_width (pp, i);
+  *h = (int) png_get_image_height (pp, i);
+  rgb = malloc ((size_t) *w * *h * 3);
+  for (y = 0; y < *h; y++)
+    png_read_row (pp, rgb + (size_t) y * *w * 3, NULL);
+  png_destroy_read_struct (&pp, &i, NULL);
+  fclose (f);
+  return rgb;
+}
+
+static void test_combine (void)
+{
+  static const unsigned char grey[3] = { 100, 100, 100 }, over[3] = { 100, 0, 255 };
+  static const unsigned char want[BLEND_MODES][3] = { { 161, 100, 255 }, { 200, 100, 255 }, { 100, 100, 255 } };
+  char a[1024], b[1024], out[1024], err[300];
+  unsigned char px[3] = { 200, 10, 0 }, ov[3] = { 100, 250, 0 };
+  int mode;
+  /* The arithmetic */
+  combine_blend (px, ov, 1, BLEND_SCREEN);
+  CHECK (px[0] == 222 && px[1] == 250 && px[2] == 0, "combine: Screen, 1 - (1 - a)(1 - b); black leaves it as it was");
+  px[0] = 200; px[1] = 10;
+  combine_blend (px, ov, 1, BLEND_ADD);
+  CHECK (px[0] == 255 && px[1] == 255 && px[2] == 0, "combine: Add, to white");
+  px[0] = 200; px[1] = 10;
+  combine_blend (px, ov, 1, BLEND_LIGHTEN);
+  CHECK (px[0] == 200 && px[1] == 250, "combine: Lighten, the lighter of each colour");
+  p (a, "Combine");
+  fsys_mkdirs (a);
+  p (a, "Combine/base.png");
+  p (b, "Combine/over.png");
+  flat_png (a, 40, 30, grey);
+  flat_png (b, 38, 26, over);                /* 2 narrower, 4 shorter: centred */
+  for (mode = 0; mode < BLEND_MODES; mode++)
+    {
+      combine_photo pa = { a, 40, 30, 1, NULL }, pb = { b, 38, 26, 1, NULL };
+      combine_job *j;
+      int r, w = 0, h = 0, ox, oy, ow, oh;
+      unsigned char *rgb;
+      char what[100];
+      p (out, "Combine/combined.png");
+      j = combine_start (&pa, &pb, mode, out, err, sizeof err);
+      CHECK (j != NULL, "combine: starts");
+      if (!j)
+        continue;
+      while ((r = combine_step (j, fake_now, clock_cs + 5)) == 0)
+        ;
+      snprintf (what, sizeof what, "combine %s: written", combine_mode_name (mode));
+      CHECK (r == 1, what);
+      combine_size (j, &w, &h, &ox, &oy, &ow, &oh);
+      snprintf (what, sizeof what, "combine %s: the first's size, the second centred", combine_mode_name (mode));
+      CHECK (w == 40 && h == 30 && ox == 1 && oy == 2 && ow == 38 && oh == 26, what);
+      combine_free (j);
+      rgb = read_rgb_png (out, &w, &h);
+      CHECK (rgb && w == 40 && h == 30, "combine: the result reads back");
+      if (rgb)
+        {
+          const unsigned char *in = rgb + (15 * 40 + 20) * 3, *top = rgb + (1 * 40 + 20) * 3, *left = rgb + (15 * 40 + 0) * 3;
+          snprintf (what, sizeof what, "combine %s: blended where the second covers", combine_mode_name (mode));
+          CHECK (near3 (in, want[mode][0], want[mode][1], want[mode][2], 2), what);
+          CHECK (near3 (top, 100, 100, 100, 2) && near3 (left, 100, 100, 100, 2) && !near3 (rgb + (2 * 40 + 1) * 3, 100, 100, 100, 2),
+                 "combine: the first as it was where the second doesn't reach");
+          free (rgb);
+        }
+      {
+        char t[1100];
+        FILE *f;
+        snprintf (t, sizeof t, "%s_a", out);
+        f = fopen (t, "rb");
+        CHECK (!f, "combine: the work files are gone");
+        if (f)
+          fclose (f);
+      }
+    }
+  /* A photo that can't be read: failed, saying why, nothing left behind. */
+  {
+    char bad[1024];
+    combine_photo pa = { a, 40, 30, 1, NULL }, pb;
+    combine_job *j;
+    int r = 0;
+    FILE *f;
+    p (bad, "Combine/nothing-here.png");
+    pb.path = bad; pb.w = 40; pb.h = 30; pb.orientation = 1; pb.r = NULL;
+    p (out, "Combine/combined-bad.png");
+    j = combine_start (&pa, &pb, BLEND_SCREEN, out, err, sizeof err);
+    while (j && (r = combine_step (j, fake_now, clock_cs + 5)) == 0)
+      ;
+    CHECK (j && r < 0 && combine_error (j)[0], "combine: a photo that can't be read fails, saying why");
+    combine_free (j);
+    f = fopen (out, "rb");
+    CHECK (!f, "combine: no result left behind");
+    if (f)
+      fclose (f);
+  }
+}
 
 static int thumbs_done;
 static void on_thumb (void *ctx, cat_id v) { (void) ctx; (void) v; thumbs_done++; }
@@ -5287,6 +5427,7 @@ int main (int argc, char **argv)
   test_level ();
   test_align ();
   test_stack ();
+  test_combine ();
   test_prefs ();
   rawjob_set_switched_off (1);
   checks++; if (!strstr (rawjob_missing_message (), "switched off")) { fails++; fprintf (stderr, "FAIL: raw plug-in off: says so\n"); }

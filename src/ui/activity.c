@@ -244,6 +244,11 @@ int activity_now (act_job *jobs, int max)
       stackbox_status (jobs[n].text, sizeof jobs[n].text);
       jobs[n++].pct = stackbox_percent ();
     }
+  if (combinebox_busy () && n < max)
+    {
+      combinebox_status (jobs[n].text, sizeof jobs[n].text);
+      jobs[n++].pct = combinebox_percent ();
+    }
   {
     char leaf[64];
     if (lib_preview_now (lib, leaf, sizeof leaf) && n < max)

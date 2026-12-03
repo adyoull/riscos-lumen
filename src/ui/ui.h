@@ -455,6 +455,22 @@ int choicewin_tab (void);                  /* 0 Library, 1 Export, 2 Previews an
 void choicewin_show_tab (int tab);
 void choicewin_redraw (int *block);
 
+/* --- combinebox.c: Combine photos (Selection > Combine photos...) */
+int combinebox_create (void);
+int combinebox_window (void);
+void combinebox_open (void);          /* the two selected photos */
+void combinebox_click (int *block);
+int combinebox_key (int key);
+void combinebox_close_request (void);
+int combinebox_busy (void);
+void combinebox_idle (unsigned deadline);
+int combinebox_percent (void);
+void combinebox_status (char *out, size_t n);
+void combinebox_quit (void);
+const char *combinebox_line (int k);  /* for the tests */
+void combinebox_set_name (const char *s);
+const char *combinebox_output (void);
+
 /* --- stackbox.c: Stack frames (Selection > Stack frames...) */
 int stackbox_create (void);
 int stackbox_window (void);

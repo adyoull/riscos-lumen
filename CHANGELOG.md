@@ -34,6 +34,13 @@
   (or green, for the camera's own colours), the nebula only a few dozen
   steps of 65,535 above it. A picture is now shown as it is only when
   its sky is bright and its noise wide, as a stretched one's is.
+- Selection > Combine photos... lays one photo over another with a
+  blend mode, Screen, Add or Lighten, as a paint program's layers do
+  (asked for by Chris Terran, who takes the stars out of his DWARF's
+  pictures to work on the nebula and puts them back in PhotoDesk). Each
+  photo is used with its adjustments; Swap changes which is over which;
+  the result, a PNG beside the first, comes into the library. A second
+  photo of a slightly different size is centred on the first.
 - New adjustments:
   - Presence (after Enhance): Texture (fine detail, up or down, without
     sharpening edges or noise), Clarity (bigger shapes, mid-tones only)

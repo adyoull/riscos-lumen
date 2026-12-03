@@ -794,7 +794,7 @@ int app_init (const char *library_path, const char *start_file)
   looks_presets_dir ();
   if (create_iconbar_icon () || browser_create () || viewer_create () || exportbox_create () || mainwin_create ()
       || plugwin_create () || choicewin_create () || activitywin_create () || printbox_create ()
-      || tagbox_create () || smartbox_create () || libbox_create () || stackbox_create ())
+      || tagbox_create () || smartbox_create () || libbox_create () || stackbox_create () || combinebox_create ())
     {
       app_report ("Lumen couldn't create its windows.");
       close_down ();
@@ -821,6 +821,7 @@ void app_quit (void)
   printbox_quit ();                    /* a print being prepared: its scrap files go */
   libbox_quit ();
   stackbox_quit ();                    /* a stack being made: stopped, its part-written file removed */
+  combinebox_quit ();
   geomap_stop ();
   lib_close (lib);
   lib = NULL;
@@ -833,7 +834,7 @@ static int lens_db_due (void);
 int app_busy (void)
 {
   return pending_open[0] || viewer_busy () || lib_busy (lib) || thumbcache_pending () || exports_busy () || lib_verifying (lib)
-         || rawjob_busy () || printbox_busy () || libbox_busy () || stackbox_busy () || previews_due () || lens_db_due ()
+         || rawjob_busy () || printbox_busy () || libbox_busy () || stackbox_busy () || combinebox_busy () || previews_due () || lens_db_due ()
          || lib_geo_pending (lib) || geomap_busy ();
 }
 
@@ -857,7 +858,7 @@ static int previews_due (void)
 {
   if (!lib)
     return 0;
-  lib_hold_previews (lib, viewer_busy () || exports_busy () || printbox_busy () || libbox_busy () || stackbox_busy ()
+  lib_hold_previews (lib, viewer_busy () || exports_busy () || printbox_busy () || libbox_busy () || stackbox_busy () || combinebox_busy ()
                           || thumbcache_pending ());
   return !lib_busy (lib) && !lib_verifying (lib) && lib_previews_busy (lib);
 }
@@ -919,7 +920,7 @@ int app_has_focus (void)
 int app_background_wait (unsigned *when)
 {
   if (!lib || viewer_busy () || thumbcache_pending () || exports_busy () || rawjob_busy () || printbox_busy ()
-      || libbox_busy () || stackbox_busy () || !(lib_background_only (lib) || previews_due ()) || app_has_focus ())
+      || libbox_busy () || stackbox_busy () || combinebox_busy () || !(lib_background_only (lib) || previews_due ()) || app_has_focus ())
     return 0;
   *when = app_now () + 4;
   return 1;
@@ -966,6 +967,8 @@ static void idle (void)
     libbox_idle (deadline);
   if (stackbox_busy ())
     stackbox_idle (deadline);
+  if (combinebox_busy ())
+    combinebox_idle (deadline);
   if (exports_busy ())
     {
       exports_idle (deadline);
@@ -1213,6 +1216,8 @@ static int app_event_1 (int reason, int *b, int sender)
         libbox_close_request (b[0]);
       else if (b[0] == stackbox_window ())
         stackbox_close_request ();
+      else if (b[0] == combinebox_window ())
+        combinebox_close_request ();
       else if (b[0] == activitywin_window ())
         {
           activitywin_closed ();
@@ -1259,6 +1264,8 @@ static int app_event_1 (int reason, int *b, int sender)
         libbox_click (b);
       else if (b[3] == stackbox_window ())
         stackbox_click (b);
+      else if (b[3] == combinebox_window ())
+        combinebox_click (b);
       else if (b[3] == tagbox_window ())
         tagbox_click (b);
       else if (b[3] == smartbox_window ())
@@ -1279,6 +1286,7 @@ static int app_event_1 (int reason, int *b, int sender)
           : b[0] == libbox_export_window () ? !libbox_key (b[0], b[6])
           : b[0] == printbox_window () ? !printbox_key (b[6])
           : b[0] == stackbox_window () ? !stackbox_key (b[6])
+          : b[0] == combinebox_window () ? !combinebox_key (b[6])
           : b[0] == tagbox_window () ? !tagbox_key (b[6])
           : b[0] == smartbox_window () ? !smartbox_key (b[6])
           : b[0] == choicewin_window () ? !choicewin_key (b[6])

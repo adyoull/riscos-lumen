@@ -1,4 +1,4 @@
-Lumen 0.0.46 (3 Dec 2026, test build 4)
+Lumen 0.0.46 (3 Dec 2026, test build 5)
 ============================
 Copyright (c) 2026 Andrew Youll. Released under the MIT licence: see
 !Lumen.Licences.Lumen.
@@ -44,6 +44,14 @@ have them, and click Stack. Lumen lines the frames up by their stars,
 takes the darks away and averages them, leaving out satellites, planes
 and hot pixels; the stack is saved beside the first frame and comes
 into the library.
+
+Combining: to put the stars back into a starless picture, adjust each
+as you want it, select the two and choose Selection > Combine
+photos.... The first is underneath, the second over it (Swap changes
+them round), blended with Screen (lightens, never past white: the
+usual choice), Add or Lighten. The result is a PNG beside the first,
+the first's size (a second of a slightly different size is centred),
+and comes into the library.
 
 The library lives in <Choices$Write>.Lumen.Library (normally inside
 !Boot.Choices). To keep it elsewhere, set Lumen$Library before running

@@ -46,11 +46,12 @@
 #define LIBIW 0x37000
 #define LIBCW 0x38000
 #define STACKW 0x39000
+#define COMBW 0x3a000
 #define FILER 0x9000
 #define TASK 0x1234
 
 static char work[512];
-static unsigned stack_icon_flags[16];
+static unsigned stack_icon_flags[16], comb_icon_flags[16];
 static int nwindows, browser_block[23], viewer_block[23];
 static int vopened[8], vopen_calls, vclosed, drag_block[10], drag_calls, ptr_x, ptr_y, ptr_buttons, ptr_window = -1, ptr_icon = -1;
 static char *vtitle;
@@ -241,6 +242,8 @@ static const _kernel_oserror *wimp (int swi, int r[10])
         r[0] = LIBCW;
       else if (nwindows == 15)
         r[0] = STACKW;
+      else if (nwindows == 16)
+        r[0] = COMBW;
       else
         r[0] = INFO;
       return NULL;
@@ -282,7 +285,7 @@ static const _kernel_oserror *wimp (int swi, int r[10])
     case Wimp_GetWindowState:
       CHECK (b[0] == BROWSER || b[0] == VIEWER || b[0] == EXPORTW || b[0] == MAINW || b[0] == INSP
              || b[0] == PLUGW || b[0] == CHOICEW || b[0] == ACTW || b[0] == PRINTW || b[0] == TAGW || b[0] == SMARTW
-             || b[0] == LIBEW || b[0] == LIBIW || b[0] == LIBCW || b[0] == STACKW,
+             || b[0] == LIBEW || b[0] == LIBIW || b[0] == LIBCW || b[0] == STACKW || b[0] == COMBW,
              "window state: one of ours");
       if (b[0] == EXPORTW)
         {
@@ -299,6 +302,8 @@ static const _kernel_oserror *wimp (int swi, int r[10])
         smart_icon_flags[b[1]] = (smart_icon_flags[b[1]] & ~(unsigned) b[3]) ^ (unsigned) b[2];
       if (b[0] == STACKW && b[1] >= 0 && b[1] < 16)
         stack_icon_flags[b[1]] = (stack_icon_flags[b[1]] & ~(unsigned) b[3]) ^ (unsigned) b[2];
+      if (b[0] == COMBW && b[1] >= 0 && b[1] < 16)
+        comb_icon_flags[b[1]] = (comb_icon_flags[b[1]] & ~(unsigned) b[3]) ^ (unsigned) b[2];
       if ((b[0] == LIBEW || b[0] == LIBIW || b[0] == LIBCW) && b[1] >= 0 && b[1] < 16)
         {
           unsigned *f = &lib_icon_flags[(b[0] - LIBEW) / 0x1000][b[1]];
@@ -324,6 +329,11 @@ static const _kernel_oserror *wimp (int swi, int r[10])
       if (b[0] == STACKW)
         {
           b[6] = b[1] >= 0 && b[1] < 16 ? (int) stack_icon_flags[b[1]] : 0;
+          return NULL;
+        }
+      if (b[0] == COMBW)
+        {
+          b[6] = b[1] >= 0 && b[1] < 16 ? (int) comb_icon_flags[b[1]] : 0;
           return NULL;
         }
       CHECK (b[0] == CHOICEW, "icon state: the Choices window's");
@@ -854,8 +864,8 @@ int main (int argc, char **argv)
   fakes ();
   CHECK (app_init (lib, NULL) == 0, "app_init succeeds");
   CHECK (strcmp ((const char *) &iconbar[6], "!lumen") == 0 && iconbar[0] == -1, "icon bar icon !lumen, on the right");
-  CHECK (nwindows == 16, "the browser, viewer, Export, main, inspector, Add plug-in, Choices, Activity, Print, "
-                        "Caption and keywords, Smart album, Export library, Import library, Check library, Stack frames and Info windows");
+  CHECK (nwindows == 17, "the browser, viewer, Export, main, inspector, Add plug-in, Choices, Activity, Print, "
+                        "Caption and keywords, Smart album, Export library, Import library, Check library, Stack frames, Combine photos and Info windows");
   CHECK (vopen_calls == 0, "the viewer stays shut at start");
   CHECK (((unsigned) browser_block[7] & 0xBF000002u) == 0x90000002u, "browser: a child with only a vertical scroll bar");
   CHECK (open_calls >= 1 && caret_window == MAINW, "the main window opens with the input focus, the browser in it");
@@ -2880,12 +2890,14 @@ int main (int argc, char **argv)
     browser_focus_on (0);
     click (16 + 352 + 60, -16 - 60, Button_Adjust);      /* add the second photo (Large thumbnails) */
     click (5, -5, Button_Menu);
-    CHECK (strstr (item_text (submenu (menu_open, 1), 17), "Remove from library") != NULL && strstr (item_text (submenu (menu_open, 1), 14), "Print") != NULL
+    CHECK (strstr (item_text (submenu (menu_open, 1), 18), "Remove from library") != NULL && strstr (item_text (submenu (menu_open, 1), 14), "Print") != NULL
            && strstr (item_text (submenu (menu_open, 1), 16), "Stack frames") != NULL
+           && strstr (item_text (submenu (menu_open, 1), 17), "Combine photos") != NULL
+           && !(item (submenu (menu_open, 1), 17)[2] & (1 << 22))
            && strstr (item_text (submenu (menu_open, 1), 13), "Export as library") != NULL, "Selection > Export as library..., Print..., Remove from library");
     CHECK (!strcmp (item_text (submenu (menu_open, 1), 2), "Flag / unflag \x8BP"), "Selection > Flag / unflag, Shift-P shown");
     asked[0] = '\0';
-    choose (1, 17, -1);
+    choose (1, 18, -1);
     CHECK (strstr (asked, "these 2 photos") != NULL, "it asks about the two");
     CHECK (browser_count () == before - 3 && viewer_item () == 0, "both gone, and the Viewer let its photo go");
 
@@ -3633,6 +3645,74 @@ int main (int argc, char **argv)
     app_event (Mouse_Click, b, 0);
     memset (b, 0, sizeof b);
     b[0] = 1000; b[2] = Button_Menu; b[3] = -2;
+    app_event (Mouse_Click, b, 0);
+  }
+  /* Combine photos...: a grey "nebula" and a "stars" picture, Swap, Add. */
+  {
+    char dir[600], pth[700], err[300];
+    rgb_image im;
+    struct stat sb;
+    int k;
+    snprintf (dir, sizeof dir, "%s/Layers", work);
+    mkdir (dir, 0777);
+    im.w = 64; im.h = 48;
+    im.rgb = malloc ((size_t) im.w * im.h * 3);
+    for (k = 0; k < 2; k++)
+      {
+        memset (im.rgb, k ? 0 : 90, (size_t) im.w * im.h * 3);
+        if (k)
+          memset (im.rgb + (24 * 64 + 32) * 3, 200, 3);   /* a star */
+        snprintf (pth, sizeof pth, "%s/%s.jpg", dir, k ? "Stars" : "Nebula");
+        CHECK (img_save_jpeg (&im, pth, 95, err, sizeof err) == 0, "combine: a test picture written");
+      }
+    free (im.rgb);
+    lib_import (app_library (), dir);
+    nulls_until_idle ();
+    {
+      cat_source src = { SRC_LAST_IMPORT, 0, 0, "" };
+      browser_set_source (&src);
+    }
+    CHECK (browser_count () == 2, "combine: two pictures imported");
+    browser_select_all (1);
+    click (5, -5, Button_Menu);
+    CHECK (strstr (item_text (submenu (menu_open, 1), 17), "Combine photos") != NULL && !(item (submenu (menu_open, 1), 17)[2] & (1 << 22)),
+           "Selection > Combine photos..., for two");
+    choose (1, 17, -1);
+    {
+      int nebula_first = strstr (combinebox_line (0), "Nebula") != NULL;
+      CHECK (strstr (combinebox_line (0), "Underneath: ") && strstr (combinebox_line (1), "Over it: ") && (comb_icon_flags[6] & (1u << 21))
+             && !(comb_icon_flags[13] & (1u << 22)), "Combine photos: the two, Screen chosen, Combine there to click");
+      if (nebula_first)                /* Stars underneath, to try Swap */
+        {
+          memset (b, 0, sizeof b);
+          b[2] = Button_Select; b[3] = COMBW; b[4] = 4;
+          app_event (Mouse_Click, b, 0);
+        }
+      CHECK (strstr (combinebox_line (0), "Stars") != NULL, "(stars underneath)");
+      memset (b, 0, sizeof b);
+      b[2] = Button_Select; b[3] = COMBW; b[4] = 4;
+      app_event (Mouse_Click, b, 0);
+      CHECK (strstr (combinebox_line (0), "Nebula") != NULL && strstr (combinebox_line (1), "Stars") != NULL, "Swap: the nebula underneath");
+    }
+    memset (b, 0, sizeof b);
+    b[2] = Button_Select; b[3] = COMBW; b[4] = 7;      /* Add */
+    app_event (Mouse_Click, b, 0);
+    CHECK ((comb_icon_flags[7] & (1u << 21)) && !(comb_icon_flags[6] & (1u << 21)), "Add chosen");
+    memset (b, 0, sizeof b);
+    b[2] = Button_Select; b[3] = COMBW; b[4] = 13;
+    app_event (Mouse_Click, b, 0);
+    CHECK (combinebox_busy () && (comb_icon_flags[13] & (1u << 22)), "Combine: it runs, Combine shaded");
+    nulls_until_idle ();
+    CHECK (!combinebox_busy () && strstr (combinebox_line (2), "Done: 64 x 48.") != NULL, "combined: what happened");
+    CHECK (stat (combinebox_output (), &sb) == 0 && strstr (combinebox_output (), "Layers/Combined.png"), "saved beside the first");
+    CHECK (history_has ("Combined Stars.jpg over Nebula.jpg into Combined.png"), "combined: in the Activity history");
+    nulls_until_idle ();
+    CHECK (browser_count () == 1 && browser_source ()->kind == SRC_LAST_IMPORT, "the result in the library, shown as the last import");
+    memset (b, 0, sizeof b);
+    b[2] = Button_Select; b[3] = COMBW; b[4] = 12;     /* Close */
+    app_event (Mouse_Click, b, 0);
+    memset (b, 0, sizeof b);
+    b[0] = 1000; b[2] = Button_Menu; b[3] = -2;        /* the icon bar menu, for what follows */
     app_event (Mouse_Click, b, 0);
   }
   /* User guide: no web browser, so it says so; with one, Filer_Run. */
