@@ -1,4 +1,4 @@
-Lumen 0.0.46 (1 Dec 2026, test build 3)
+Lumen 0.0.46 (3 Dec 2026, test build 4)
 ============================
 Copyright (c) 2026 Andrew Youll. Released under the MIT licence: see
 !Lumen.Licences.Lumen.
@@ -32,7 +32,8 @@ imported.
 FITS pictures (/fits, /fit, /fts) from astronomy cameras and programs
 such as Siril are read too: grey, RGB, or a camera's colour mosaic (when
 the header gives BAYERPAT), 8 to 32-bit integers or floating point.
-Linear pictures (a dark sky) are stretched for the screen, as Siril's
+Linear pictures (a dark sky, even one on an offset well up from black,
+as a DWARF's stacks are) are stretched for the screen, as Siril's
 auto-stretch does; the Info tab lists the FITS header's object, exposure,
 telescope, camera and so on. Compressed FITS (fpack) isn't read.
 

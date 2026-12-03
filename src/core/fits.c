@@ -23,7 +23,8 @@
    server, so a 3840 x 2160 RGB picture took 6,500 reads and as many
    seeks (most of a minute from a NAS). */
 #define READ_BLOCK (512 * 1024)
-#define BRIGHT_MEDIAN 0.2              /* a median above this: shown as it is */
+#define BRIGHT_MEDIAN 0.2              /* a median above this, */
+#define STRETCHED_MADN 0.004           /* and a spread wider than this: shown as it is */
 #define TARGET_BG 0.25                 /* the auto-stretch puts the sky here */
 #define SHADOWS_MADN (-2.8)            /* and clips this many (normalised) MADs below it */
 
@@ -380,7 +381,12 @@ int fits_stretch_params_ex (double med, double mad, double amount, double black,
   double madn = 1.4826 * mad, x0, target;
   *c0 = 0;
   *m = 0.5;
-  if (med > BRIGHT_MEDIAN || madn <= 0)
+  /* Already stretched: the sky bright and its noise wide. A linear stack
+     can have its sky well up the range too, on an offset (a DWARF's
+     sits at 0.3, its noise a few steps of 65535 wide, the nebula a few
+     dozen steps above): that's stretched, from its sky up. Bright and
+     with less than a step of 65535 of noise is a plain colour: as it is. */
+  if ((med > BRIGHT_MEDIAN && (madn > STRETCHED_MADN || madn < 1 / 65535.0)) || madn <= 0)
     return -1;
   if (amount < 0) amount = 0;
   if (amount > 1) amount = 1;

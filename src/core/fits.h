@@ -17,8 +17,11 @@
    detail is in the faintest levels. The reader stretches them for the
    screen as Siril's and PixInsight's auto-stretch does (a shadows clip and
    a midtones balance from each channel's median and its median absolute
-   deviation, each colour on its own so the sky comes out grey). A picture that is already bright (its median above a fifth
-   of the range) is shown as it is, scaled from its range.
+   deviation, each colour on its own so the sky comes out grey). A picture that is already
+   stretched (its median above a fifth of the range, and its sky's noise
+   more than 0.4% of it wide) is shown as it is, scaled from its range;
+   a linear stack on an offset (bright, but its noise a few steps wide)
+   is stretched.
 
    Rows: FITS puts the first row at the bottom. Lumen shows it so unless
    ROWORDER says TOP-DOWN. A colour mosaic's BAYERPAT (with XBAYROFF and

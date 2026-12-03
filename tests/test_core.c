@@ -2290,6 +2290,16 @@ static double moon_fn (int x, int y, int plane, void *ctx)
   return 300 + fits_noise (x, y) / 10.0;
 }
 
+/* A linear stack on an offset, as a DWARF saves it: the sky at 0.3 of
+   the range, its noise a few steps wide, and a faint nebula (25 steps
+   above it) in the middle. */
+static double offset_fn (int x, int y, int plane, void *ctx)
+{
+  int d2 = (x - 32) * (x - 32) + (y - 24) * (y - 24);
+  (void) plane; (void) ctx;
+  return 19700 + (fits_noise (x, y) & 7) + (d2 < 64 ? 25 : 0);
+}
+
 static double rgb_fn (int x, int y, int plane, void *ctx)
 {
   (void) x; (void) y; (void) ctx;
@@ -3083,6 +3093,16 @@ static void test_fits (void)
   CHECK (fits_decode (path, 1 << 30, &a, err, sizeof err) == 0 && a.w == 20 && a.h == 10 && a.rgb[0] == 204 && a.rgb[1] == 128
          && a.rgb[2] == 51, "fits: an RGB picture of floating point 0-1, bright, as it is");
   free (a.rgb);
+  /* Bright, but only because of an offset: still linear, so stretched. */
+  p (path, "Fits/offset.fits"); write_fits (path, 16, 64, 48, 3, NULL, offset_fn, NULL, 0, 0);
+  CHECK (fits_decode (path, 1 << 30, &a, err, sizeof err) == 0 && a.w == 64 && a.h == 48, "fits offset: read");
+  if (a.rgb)
+    {
+      const unsigned char *sky = a.rgb + (4 * 64 + 4) * 3, *neb = a.rgb + (24 * 64 + 32) * 3;
+      CHECK (sky[1] < 120 && neb[1] > sky[1] + 60,
+             "fits offset: a linear stack with its sky at 0.3 is stretched: the faint nebula shows");
+      free (a.rgb);
+    }
   /* 64-bit float, 8-bit, 32-bit integers */
   p (path, "Fits/rgb64.fits"); write_fits (path, -64, 20, 10, 3, NULL, rgb_fn, NULL, 0, 0);
   CHECK (fits_decode (path, 1 << 30, &a, err, sizeof err) == 0 && a.rgb[0] == 204 && a.rgb[2] == 51, "fits: 64-bit floating point");
@@ -3181,7 +3201,8 @@ static void test_fits (void)
     cat_source all = { SRC_ALL, 0, 0, "" };
     cat_origin o;
     int n, found = 0;
-    p (path, "Fits/d.fits"); remove (path);   /* 4 x 4 is fine, but keep the count simple */
+    p (path, "Fits/d.fits"); remove (path);
+    p (path, "Fits/offset.fits"); remove (path);   /* 4 x 4 is fine, but keep the count simple */
     p (path, "Fits/cut.fits"); remove (path);
     p (path, "Fits/packed.fz"); remove (path);
     /* Typed FITS, without an extension (as a RISC OS file can be) */

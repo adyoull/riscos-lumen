@@ -27,6 +27,13 @@
     can't reach in magenta. The title says "(soft proof)".
   - Export (and Choices) has ProPhoto RGB beside Adobe RGB and Display
     P3, with its profile; ProPhoto photos are read rightly too.
+- FITS stacks from a DWARF mini (and other cameras that add an offset)
+  are stretched again (found by Chris Terran with NGC 1333): their sky
+  sits nearly a third of the way up the range, so Lumen took them for
+  pictures already stretched and showed them as they were: a flat grey
+  (or green, for the camera's own colours), the nebula only a few dozen
+  steps of 65,535 above it. A picture is now shown as it is only when
+  its sky is bright and its noise wide, as a stretched one's is.
 - New adjustments:
   - Presence (after Enhance): Texture (fine detail, up or down, without
     sharpening edges or noise), Clarity (bigger shapes, mid-tones only)
