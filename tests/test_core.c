@@ -4214,6 +4214,92 @@ static int run_check (library *l, libcheck_report *out, int *steps)
   return 0;
 }
 
+/* Scribbles over len bytes of path at off, as a machine that froze part
+   way through writing might. */
+static void scribble (const char *path, long off, int len)
+{
+  FILE *f = fopen (path, "r+b");
+  int i;
+  if (!f)
+    return;
+  fseek (f, off, SEEK_SET);
+  for (i = 0; i < len; i++)
+    fputc (0xA5 ^ (i * 37), f);
+  fclose (f);
+}
+
+static void test_backup (void)
+{
+  library *l;
+  char err[600], root[1024], path[1100], b1[1100], b2[1100], dam[1100];
+  long long when;
+  int n;
+  cat_source all = { SRC_ALL, 0, 0, "" };
+  cat_item *items;
+  struct stat sb;
+
+  p (root, "BackupLib");
+  fsys_join (path, sizeof path, root, "Catalogue");
+  fsys_join (b1, sizeof b1, root, "Backup1");
+  fsys_join (b2, sizeof b2, root, "Backup2");
+  fsys_join (dam, sizeof dam, root, "Damaged");
+  CHECK (lib_open (&l, root, err, sizeof err) == 0, "backup: library");
+  CHECK (lib_backup_time (root, 1, &when) == 1 && when > 0 && !lib_backup_time (root, 2, &when),
+         "backup: a copy made as it opens, Backup1");
+  p (b1 + 0, "Xfer/Trip");                   /* (borrowed for the path) */
+  lib_import (l, b1);
+  drain (l);
+  fsys_join (b1, sizeof b1, root, "Backup1");
+  lib_close (l);
+  CHECK (lib_open (&l, root, err, sizeof err) == 0, "backup: opens again");
+  lib_close (l);
+  CHECK (lib_backup_time (root, 1, &when) == 1 && lib_backup_time (root, 2, &when) == 1,
+         "backup: the last copy kept as Backup2");
+  CHECK (stat (b1, &sb) == 0 && stat (b2, &sb) == 0, "(both there)");
+  {
+    char tmp[1200];
+    snprintf (tmp, sizeof tmp, "%s_new", b1);
+    CHECK (stat (tmp, &sb) != 0, "backup: no work file left");
+  }
+
+  /* Pages in the middle broken: SQLite's check finds it. */
+  stat (path, &sb);
+  CHECK (sb.st_size >= 4 * 4096, "backup: a catalogue of a few pages");
+  scribble (path, (long) (sb.st_size / 4096 / 2) * 4096, 3 * 4096);   /* three whole pages */
+  n = lib_open (&l, root, err, sizeof err);
+  CHECK (n == -2, "backup: a damaged catalogue: -2, not opened");
+  if (n == 0)
+    lib_close (l);
+  CHECK (strstr (err, "BackupLib") != NULL, err);
+  CHECK (lib_restore (root, 1, err, sizeof err) == 0, "backup: Backup1 put back");
+  CHECK (stat (dam, &sb) == 0, "backup: the damaged one kept as Damaged");
+  CHECK (lib_open (&l, root, err, sizeof err) == 0, "backup: opens with the copy put back");
+  if (l)
+    {
+      n = 0;
+      items = NULL;
+      cat_list (lib_cat (l), &all, &items, &n);
+      CHECK (n == 3, "backup: the photos that were in it are there");
+      free (items);
+      lib_close (l);
+    }
+
+  /* Not a database at all (its header gone). */
+  scribble (path, 0, 100);
+  CHECK (lib_open (&l, root, err, sizeof err) == -2, "backup: a catalogue that isn't one: -2");
+  CHECK (lib_restore (root, 2, err, sizeof err) == 0 && lib_open (&l, root, err, sizeof err) == 0,
+         "backup: Backup2 put back, and it opens");
+  if (l)
+    lib_close (l);
+
+  /* No copies: nothing to put back, -1 with a message. */
+  remove (b1);
+  remove (b2);
+  CHECK (lib_restore (root, 1, err, sizeof err) == -1 && strstr (err, "no copy"), "backup: no copy, says so");
+  /* Not damaged, only somewhere it can't be: -1, not -2. */
+  CHECK (lib_open (&l, "", err, sizeof err) == -1, "backup: a library it can't make: -1");
+}
+
 static void test_libcheck (void)
 {
   library *l;
@@ -5443,6 +5529,7 @@ int main (int argc, char **argv)
   test_presets ();
   test_libxfer ();
   test_libcheck ();
+  test_backup ();
   test_libxfer_more ();
   printf ("test_core: %d checks, %d failed\n", checks, fails);
   return fails != 0;

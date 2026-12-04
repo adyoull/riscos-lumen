@@ -158,10 +158,87 @@ static int upgrade (cat *c)
   return 0;
 }
 
+static int open_damaged;
+
+int cat_open_damaged (void)
+{
+  return open_damaged;
+}
+
+static int is_damage (int code)
+{
+  code &= 0xff;
+  return code == SQLITE_CORRUPT || code == SQLITE_NOTADB;
+}
+
+/* SQLite's quick check: 0 if it says "ok". */
+static int quick_check (cat *c)
+{
+  sqlite3_stmt *s = NULL;
+  int ok = -1;
+  if (sqlite3_prepare_v2 (c->db, "PRAGMA quick_check(1)", -1, &s, NULL) != SQLITE_OK)
+    return fail (c, "check");
+  if (sqlite3_step (s) == SQLITE_ROW)
+    {
+      const char *r = (const char *) sqlite3_column_text (s, 0);
+      if (r && !strcmp (r, "ok"))
+        ok = 0;
+      else
+        snprintf (c->err, sizeof c->err, "the catalogue is damaged (%s)", r ? r : "?");
+    }
+  else
+    fail (c, "check");
+  sqlite3_finalize (s);
+  return ok;
+}
+
+int cat_backup (cat *c, const char *dest, char *err, size_t errlen)
+{
+  char tmp[1100];
+  sqlite3 *to = NULL;
+  sqlite3_backup *b;
+  int rc;
+  snprintf (tmp, sizeof tmp, "%s_new", dest);
+  remove (tmp);
+  if (sqlite3_open_v2 (tmp, &to, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE, NULL) != SQLITE_OK)
+    {
+      snprintf (err, errlen, "Can't make a copy of the catalogue: %s", to ? sqlite3_errmsg (to) : "out of memory");
+      sqlite3_close (to);
+      remove (tmp);
+      return -1;
+    }
+  b = sqlite3_backup_init (to, "main", c->db, "main");
+  rc = b ? sqlite3_backup_step (b, -1) : sqlite3_errcode (to);
+  if (b)
+    sqlite3_backup_finish (b);
+  if (rc != SQLITE_DONE)
+    {
+      snprintf (err, errlen, "Can't make a copy of the catalogue: %s", sqlite3_errstr (rc));
+      sqlite3_close (to);
+      remove (tmp);
+      return -1;
+    }
+  if (sqlite3_close (to) != SQLITE_OK)
+    {
+      snprintf (err, errlen, "Can't make a copy of the catalogue (is the disc full?)");
+      remove (tmp);
+      return -1;
+    }
+  remove (dest);
+  if (rename (tmp, dest))
+    {
+      snprintf (err, errlen, "Can't make a copy of the catalogue (it can't be renamed)");
+      remove (tmp);
+      return -1;
+    }
+  return 0;
+}
+
 int cat_open (cat **out, const char *path, char *err, size_t errlen)
 {
   cat *c = calloc (1, sizeof *c);
   *out = NULL;
+  open_damaged = 0;
   if (!c)
     {
       snprintf (err, errlen, "Not enough memory");
@@ -174,12 +251,18 @@ int cat_open (cat **out, const char *path, char *err, size_t errlen)
       free (c);
       return -1;
     }
+  /* synchronous=FULL: each change is on the disc before Lumen goes on
+     (with a rollback journal, NORMAL can leave a catalogue damaged if the
+     machine stops at the wrong moment). */
   if (exec (c, "PRAGMA locking_mode=EXCLUSIVE; PRAGMA journal_mode=TRUNCATE;"
-               "PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON;")
+               "PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;")
+      || quick_check (c)
       || exec (c, schema)
       || exec (c, "INSERT OR IGNORE INTO meta VALUES ('schema', 1);")
       || upgrade (c))
     {
+      open_damaged = is_damage (sqlite3_errcode (c->db)) || strstr (c->err, "damaged") != NULL
+                     || strstr (c->err, "malformed") != NULL || strstr (c->err, "not a database") != NULL;
       snprintf (err, errlen, "%s", c->err);
       cat_close (c);
       return -1;

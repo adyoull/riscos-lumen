@@ -9,6 +9,7 @@
    Message_DataLoad (PRM p1005): +20 window, +24 icon, +28/+32 position,
    +36 size, +40 filetype, +44 pathname. Acknowledged with
    Message_DataLoadAck: the same block, action 4, your_ref = my_ref. */
+#include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -739,6 +740,54 @@ static void open_pending (void)
   pending_open[0] = '\0';
 }
 
+/* The library opened; if its catalogue is damaged (the machine froze or
+   lost power as it was written), Lumen offers the copy it made when it
+   last started, then the one before. 0, or -1 with a message. */
+static char restored[200];             /* for the Activity history, once it's there */
+
+static int open_library (const char *library_path, char *err, size_t n)
+{
+  int r = lib_open (&lib, library_path, err, n), k;
+  for (k = 1; r == -2 && k <= LIB_BACKUPS; k++)
+    {
+      long long when;
+      char msg[700], stamp[40], e2[300];
+      time_t t;
+      struct tm *tm;
+      if (!lib_backup_time (library_path, k, &when))
+        continue;
+      t = (time_t) when;
+      tm = localtime (&t);
+      if (!tm || !strftime (stamp, sizeof stamp, "%a %d %b %Y at %H:%M", tm))
+        snprintf (stamp, sizeof stamp, "earlier");
+      snprintf (msg, sizeof msg,
+                "%s catalogue is damaged: the computer probably stopped as it was being written. Lumen keeps a copy "
+                "from each time it starts; %s is from %s. Put it back? What was done in Lumen since then (imports, "
+                "ratings, adjustments) is lost; your photos aren't touched, and the damaged catalogue is kept as Damaged.",
+                k == 1 ? "The library's" : "That copy didn't work either: the", k == 1 ? "the last" : "the one before", stamp);
+      if (!app_confirm (msg, "Put it back"))
+        break;
+      if (lib_restore (library_path, k, e2, sizeof e2))
+        {
+          snprintf (err, n, "%s", e2);
+          return -1;
+        }
+      r = lib_open (&lib, library_path, err, n);
+      if (r == 0)
+        {
+          snprintf (restored, sizeof restored, "The library's catalogue was damaged: put back as it was on %s", stamp);
+        }
+    }
+  if (r == -2)
+    {
+      char e2[700];
+      snprintf (e2, sizeof e2, "%s. Lumen has no copy of it to put back. Check library (on the icon bar menu) can't "
+                "help while it won't open: to start again, move the Catalogue file out of the library directory.", err);
+      snprintf (err, n, "%s", e2);
+    }
+  return r ? -1 : 0;
+}
+
 int app_init (const char *library_path, const char *start_file)
 {
   static const int messages[] = { Message_DataLoad, Message_DataOpen, 2 /* DataSaveAck */, Message_ModeChange, Message_HelpRequest,
@@ -781,7 +830,7 @@ int app_init (const char *library_path, const char *start_file)
   ensure_sprites ();
   draw_init_mode ();
   thumbcache_init (64u << 20);
-  if (lib_open (&lib, library_path, err, sizeof err))
+  if (open_library (library_path, err, sizeof err))
     {
       app_report (err);
       close_down ();
@@ -791,6 +840,8 @@ int app_init (const char *library_path, const char *start_file)
     app_load_prefs ();
   cat_set_order (lib_cat (lib), the_prefs.sort_order, the_prefs.sort_reverse);
   activity_init ();
+  if (restored[0])
+    activity_log (ACT_PROBLEM, "%s", restored);
   looks_presets_dir ();
   if (create_iconbar_icon () || browser_create () || viewer_create () || exportbox_create () || mainwin_create ()
       || plugwin_create () || choicewin_create () || activitywin_create () || printbox_create ()

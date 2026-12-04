@@ -15,7 +15,17 @@ typedef struct cat cat;
 
 #define RATING_REJECT (-1)
 
+/* Opens (or makes) a catalogue, and checks it (SQLite's quick check:
+   every page and index in order, a fraction of a second). */
 int cat_open (cat **out, const char *path, char *err, size_t errlen);
+/* 1 if the last cat_open failed because the file is damaged (not a
+   database, or its pages or indexes broken: a machine that froze or lost
+   power as it was written), rather than for want of room or memory. */
+int cat_open_damaged (void);
+/* A copy of the whole catalogue, as it is now, in dest (written as
+   dest's name with "_new" on the end, then renamed, so a crash part way
+   leaves any copy already there as it was). 0, or -1 with a message. */
+int cat_backup (cat *c, const char *dest, char *err, size_t errlen);
 void cat_close (cat *c);
 const char *cat_error (cat *c);
 /* The SQLite connection, for libxfer's work across two catalogues. */

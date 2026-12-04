@@ -34,6 +34,13 @@
   (or green, for the camera's own colours), the nebula only a few dozen
   steps of 65,535 above it. A picture is now shown as it is only when
   its sky is bright and its noise wide, as a stretched one's is.
+- Each time it starts, Lumen checks its catalogue and keeps a copy of it
+  (Backup1, and the time before's as Backup2). If the computer freezes
+  or loses power as Lumen writes and leaves the catalogue damaged, Lumen
+  says so as it starts and offers to put the copy back, so only that
+  session's work is lost (Chris Terran lost his whole library to a
+  frozen 4te2). The catalogue is also written with SQLite's
+  synchronous=FULL now, so a change is on the disc before Lumen goes on.
 - Selection > Combine photos... lays one photo over another with a
   blend mode, Screen, Add or Lighten, as a paint program's layers do
   (asked for by Chris Terran, who takes the stars out of his DWARF's

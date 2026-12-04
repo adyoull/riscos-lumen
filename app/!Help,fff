@@ -1,4 +1,4 @@
-Lumen 0.0.46 (3 Dec 2026, test build 5)
+Lumen 0.0.46 (4 Dec 2026, test build 6)
 ============================
 Copyright (c) 2026 Andrew Youll. Released under the MIT licence: see
 !Lumen.Licences.Lumen.
@@ -772,6 +772,14 @@ opens the window):
                   after keeping a copy of the catalogue as
                   Catalogue-backup; photos that had lost their project
                   go into one called Recovered.
+
+Each time it starts, Lumen checks the catalogue and keeps a copy of it
+in the library as Backup1 (the time before's becomes Backup2). If the
+computer froze or lost power as Lumen was writing and the catalogue is
+damaged, Lumen says so as it starts and offers to put the copy back:
+only what was done since Lumen last started is lost, never the photos.
+The damaged catalogue is kept as Damaged. Don't delete the library to
+get going again: move just its Catalogue file out, if you must.
 
 Missing files
 -------------
