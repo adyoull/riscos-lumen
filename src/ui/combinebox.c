@@ -34,7 +34,7 @@
 #endif
 
 enum { B_L1, B_L2, B_L3, B_L4, B_SWAP, B_MODEL, B_SCREEN, B_ADD, B_LIGHTEN, B_HINT, B_NAMEL, B_NAME, B_CANCEL, B_GO, B_COUNT };
-#define WW 1240
+#define WW 1400
 #define WH 520
 
 static int win = -1, mode = BLEND_SCREEN, finished;
@@ -99,7 +99,7 @@ static void refresh (void)
 {
   int k, busy = combinebox_busy ();
   static const char *const hints[BLEND_MODES] = {
-    "Screen lightens, never past white: stars on a black sky go back in and the rest stays. The usual choice.",
+    "Screen lightens, never past white: the stars go back in, the rest stays. The usual choice.",
     "Add puts the two together, to white: brighter, with harder star cores.",
     "Lighten keeps the lighter of the two, colour by colour.",
   };
@@ -325,7 +325,7 @@ void combinebox_idle (unsigned deadline)
   combine_free (job);
   job = NULL;
   if (ow != w || oh != h)
-    snprintf (lines[2], LINE, "Done: %d x %d. The second (%d x %d) was a different size: it's centred on the first.", w, h, ow, oh);
+    snprintf (lines[2], LINE, "Done: %d x %d. The second photo (%d x %d) is centred on the first.", w, h, ow, oh);
   else
     snprintf (lines[2], LINE, "Done: %d x %d.", w, h);
   snprintf (lines[3], LINE, "%.80s is in the library: Last Import.", fsys_leaf (out_path));

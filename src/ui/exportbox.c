@@ -122,8 +122,8 @@ int exportbox_create (void)
   icon_at (ic + 8 * I_TIFF, 456, -252, 576, -208, T_RADIO | (1u << 16), "TIFF", v_radio, 5);
   icon_at (ic + 8 * I_SPRITE, 584, -252, 720, -208, T_RADIO | (1u << 16), "Sprite", v_radio, 7);
   icon_at (ic + 8 * I_FITS, 728, -252, 848, -208, T_RADIO | (1u << 16), "FITS", v_radio, 5);
-  icon_at (ic + 8 * I_QUALITY_LABEL, 856, -252, 958, -208, T_LABEL, "Quality", NULL, 8);
-  icon_at (ic + 8 * I_QUALITY, 970, -252, 1070, -208, T_WRITE, quality, v_num, (int) sizeof quality);
+  icon_at (ic + 8 * I_QUALITY_LABEL, 862, -252, 970, -208, T_LABEL, "Quality", NULL, 8);
+  icon_at (ic + 8 * I_QUALITY, 984, -252, 1076, -208, T_WRITE, quality, v_num, (int) sizeof quality);
   /* Size: full, a longer side, or fit inside a box */
   icon_at (ic + 8 * I_SIZE_LABEL, 24, -312, 176, -268, T_LABEL, "Size", NULL, 5);
   icon_at (ic + 8 * I_FULL, 196, -312, 316, -268, T_RADIO | (2u << 16) | (1u << 21), "Full", v_radio, 5);
@@ -132,7 +132,7 @@ int exportbox_create (void)
   icon_at (ic + 8 * I_1024, 598, -312, 718, -268, T_RADIO | (2u << 16), "1024", v_radio, 5);
   icon_at (ic + 8 * I_FIT, 196, -372, 330, -328, T_RADIO | (2u << 16), "Fit in", v_radio, 7);
   /* 16 bits a colour: TIFF and PNG only (shaded for the others). */
-  icon_at (ic + 8 * I_BITS16, 754, -312, 990, -268, 0x1700B113u, "16 bits", v_option, 8);
+  icon_at (ic + 8 * I_BITS16, 754, -312, 1076, -268, 0x1700B113u, "16 bits", v_option, 8);
   icon_at (ic + 8 * I_BOX_W, 344, -372, 454, -328, T_WRITE, box_w_text, v_num, (int) sizeof box_w_text);
   icon_at (ic + 8 * I_BOX_X, 454, -372, 494, -328, 0x17000119u, "\xD7", NULL, 2);   /* centred */
   icon_at (ic + 8 * I_BOX_H, 494, -372, 604, -328, T_WRITE, box_h_text, v_num, (int) sizeof box_h_text);
@@ -142,7 +142,7 @@ int exportbox_create (void)
   icon_at (ic + 8 * I_SRGB, 196, -432, 330, -388, T_RADIO | (3u << 16) | (1u << 21), "sRGB", v_radio, 5);
   icon_at (ic + 8 * I_ADOBE, 330, -432, 570, -388, T_RADIO | (3u << 16), "Adobe RGB", v_radio, 10);
   icon_at (ic + 8 * I_P3, 584, -432, 830, -388, T_RADIO | (3u << 16), "Display P3", v_radio, 11);
-  icon_at (ic + 8 * I_PROPHOTO, 840, -432, 990, -388, T_RADIO | (3u << 16), "ProPhoto", v_radio, 9);
+  icon_at (ic + 8 * I_PROPHOTO, 840, -432, 1076, -388, T_RADIO | (3u << 16), "ProPhoto", v_radio, 9);
   /* Sharpening for the output */
   icon_at (ic + 8 * I_SHARP_LABEL, 24, -492, 176, -448, T_LABEL, "Sharpen", NULL, 8);
   icon_at (ic + 8 * I_SH_NONE, 196, -492, 330, -448, T_RADIO | (4u << 16) | (1u << 21), "None", v_radio, 5);
