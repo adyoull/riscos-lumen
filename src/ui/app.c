@@ -747,27 +747,28 @@ static char restored[200];             /* for the Activity history, once it's th
 
 static int open_library (const char *library_path, char *err, size_t n)
 {
-  int r = lib_open (&lib, library_path, err, n), k;
-  for (k = 1; r == -2 && k <= LIB_BACKUPS; k++)
+  int r = lib_open (&lib, library_path, err, n);
+  long long when;
+  if (r == -2 && lib_backup_time (library_path, &when))
     {
-      long long when;
       char msg[700], stamp[40], e2[300];
       time_t t;
       struct tm *tm;
-      if (!lib_backup_time (library_path, k, &when))
-        continue;
       t = (time_t) when;
       tm = localtime (&t);
       if (!tm || !strftime (stamp, sizeof stamp, "%a %d %b %Y at %H:%M", tm))
         snprintf (stamp, sizeof stamp, "earlier");
       snprintf (msg, sizeof msg,
-                "%s catalogue is damaged: the computer probably stopped as it was being written. Lumen keeps a copy "
-                "from each time it starts; %s is from %s. Put it back? What was done in Lumen since then (imports, "
-                "ratings, adjustments) is lost; your photos aren't touched, and the damaged catalogue is kept as Damaged.",
-                k == 1 ? "The library's" : "That copy didn't work either: the", k == 1 ? "the last" : "the one before", stamp);
+                "The library's catalogue is damaged: the computer probably stopped as it was being written. Lumen "
+                "keeps a copy of the last catalogue it found sound, from %s. Put it back? What was done in Lumen since "
+                "then (imports, ratings, adjustments) is lost; your photos aren't touched, and the damaged catalogue "
+                "is kept as Damaged.", stamp);
       if (!app_confirm (msg, "Put it back"))
-        break;
-      if (lib_restore (library_path, k, e2, sizeof e2))
+        {
+          snprintf (err, n, "Lumen can't start with its catalogue damaged. Its copy is the Backup file in the library.");
+          return -1;
+        }
+      if (lib_restore (library_path, e2, sizeof e2))
         {
           snprintf (err, n, "%s", e2);
           return -1;
@@ -781,7 +782,7 @@ static int open_library (const char *library_path, char *err, size_t n)
   if (r == -2)
     {
       char e2[700];
-      snprintf (e2, sizeof e2, "%s. Lumen has no copy of it to put back. Check library (on the icon bar menu) can't "
+      snprintf (e2, sizeof e2, "%s. Lumen has no sound copy of it to put back. Check library (on the icon bar menu) can't "
                 "help while it won't open: to start again, move the Catalogue file out of the library directory.", err);
       snprintf (err, n, "%s", e2);
     }

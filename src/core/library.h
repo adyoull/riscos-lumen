@@ -7,8 +7,8 @@
      Catalogue   the SQLite catalogue (catalog.h)
      Thumbs      256-pixel JPEG thumbnails, in 256 subdirectories by id
      Previews    working-size copies of the originals (below), the same way
-     Backup1     a copy of the Catalogue as it was when Lumen last started
-     Backup2     and the time before (lib_open makes them)
+     Backup      a copy of the Catalogue as it was when Lumen last
+                 started and found it sound (lib_open makes it)
 
    Imports and thumbnail-making run as small steps: lib_work() does steps
    until the clock passes a deadline, then returns so the desktop stays
@@ -23,18 +23,17 @@
 typedef struct library library;
 
 /* 0; -1 with a message; or -2 if the catalogue is damaged (a machine
-   that froze as it was written): lib_restore can put a copy back. Once
-   it's open and checked, Backup1 becomes Backup2 and a new Backup1 is
-   made, so a crash loses only what was done since Lumen started. */
+   that froze as it was written): lib_restore can put the copy back.
+   Once it's open and checked sound, it's copied to Backup (replacing the
+   last), so Backup is always the last catalogue known to be sound, and a
+   crash loses only what was done since Lumen started. */
 int lib_open (library **out, const char *root, char *err, size_t errlen);
-#define LIB_BACKUPS 2
-/* Copy n (1 newest, 2 the one before) of root's catalogue: 1 and when
-   it was made (a time_t), or 0 if there isn't one. */
-int lib_backup_time (const char *root, int n, long long *when);
-/* Puts copy n back as root's catalogue; the damaged one is kept as
-   Damaged (any before it replaced), its journal with it. 0, or -1 with
-   a message. Then lib_open again. */
-int lib_restore (const char *root, int n, char *err, size_t errlen);
+/* root's Backup: 1 and when it was made (a time_t), or 0 if none. */
+int lib_backup_time (const char *root, long long *when);
+/* Puts Backup back as root's catalogue (Backup itself stays); the
+   damaged one is kept as Damaged (any before it replaced), its journal
+   with it. 0, or -1 with a message. Then lib_open again. */
+int lib_restore (const char *root, char *err, size_t errlen);
 void lib_close (library *l);
 cat *lib_cat (library *l);
 const char *lib_root (library *l);

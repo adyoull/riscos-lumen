@@ -116,18 +116,13 @@ int lib_open (library **out, const char *root, char *err, size_t errlen)
       lib_close (l);
       return damaged ? -2 : -1;
     }
-  /* A copy of the catalogue as it is now, checked; the last one kept too. */
+  /* The catalogue, just checked sound, copied to Backup (written beside
+     it and renamed, so the last one stays if this fails part way). */
   {
-    char b1[1100], b2[1100], e[300];
-    fsys_join (b1, sizeof b1, l->root, "Backup1");
-    fsys_join (b2, sizeof b2, l->root, "Backup2");
-    remove (b2);
-    rename (b1, b2);
-    if (cat_backup (l->db, b1, e, sizeof e))
-      {
-        rename (b2, b1);               /* the one there was, still the newest */
-        fprintf (stderr, "Lumen: %s\n", e);
-      }
+    char b[1100], e[300];
+    fsys_join (b, sizeof b, l->root, "Backup");
+    if (cat_backup (l->db, b, e, sizeof e))
+      fprintf (stderr, "Lumen: %s\n", e);
   }
   libx_rehome (l->db, l->root);      /* moved, with originals inside it */
   l->thumbs_pending = -1;
@@ -141,15 +136,12 @@ int lib_open (library **out, const char *root, char *err, size_t errlen)
   return 0;
 }
 
-int lib_backup_time (const char *root, int n, long long *when)
+int lib_backup_time (const char *root, long long *when)
 {
-  char path[1100], leaf[16];
+  char path[1100];
   fsys_entry e;
   *when = 0;
-  if (n < 1 || n > LIB_BACKUPS)
-    return 0;
-  snprintf (leaf, sizeof leaf, "Backup%d", n);
-  fsys_join (path, sizeof path, root, leaf);
+  fsys_join (path, sizeof path, root, "Backup");
   if (fsys_stat (path, &e) != 0 || e.is_dir || e.size <= 0)
     return 0;
   *when = e.mtime / 100 - 2208988800LL;  /* centiseconds since 1900 */
@@ -186,17 +178,16 @@ static int copy_file (const char *from, const char *to)
   return bad ? -1 : 0;
 }
 
-int lib_restore (const char *root, int n, char *err, size_t errlen)
+int lib_restore (const char *root, char *err, size_t errlen)
 {
-  char cat_path[1100], dam[1100], from[1100], j1[1120], j2[1120], leaf[16];
+  char cat_path[1100], dam[1100], from[1100], j1[1120], j2[1120];
   long long when;
-  if (!lib_backup_time (root, n, &when))
+  if (!lib_backup_time (root, &when))
     {
       snprintf (err, errlen, "There's no copy of the catalogue to put back");
       return -1;
     }
-  snprintf (leaf, sizeof leaf, "Backup%d", n);
-  fsys_join (from, sizeof from, root, leaf);
+  fsys_join (from, sizeof from, root, "Backup");
   fsys_join (cat_path, sizeof cat_path, root, "Catalogue");
   fsys_join (dam, sizeof dam, root, "Damaged");
   /* The damaged one kept, in case it's wanted; its journal (which must
@@ -212,7 +203,7 @@ int lib_restore (const char *root, int n, char *err, size_t errlen)
     {
       rename (dam, cat_path);
       rename (j2, j1);
-      snprintf (err, errlen, "Can't copy %s back (is the disc full?)", leaf);
+      snprintf (err, errlen, "Can't copy Backup back (is the disc full?)");
       return -1;
     }
   return 0;

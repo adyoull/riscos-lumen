@@ -773,8 +773,8 @@ opens the window):
                   Catalogue-backup; photos that had lost their project
                   go into one called Recovered.
 
-Each time it starts, Lumen checks the catalogue and keeps a copy of it
-in the library as Backup1 (the time before's becomes Backup2). If the
+Each time it starts, Lumen checks the catalogue and, if it's sound,
+keeps a copy of it in the library as Backup (replacing the last). If the
 computer froze or lost power as Lumen was writing and the catalogue is
 damaged, Lumen says so as it starts and offers to put the copy back:
 only what was done since Lumen last started is lost, never the photos.
