@@ -77,6 +77,7 @@ static const char *const exportbox[40] = {
   "the file). Lumen's colours come through sRGB, so it adds none of its own.",
   "16 bits a colour for TIFF and PNG files: 65,536 levels rather than 256, for editing further (a stretched astronomy "
   "picture, a photo to be pushed hard) without banding. Twice the size.",
+  "Saves FITS files: RGB, 32-bit floating point, the photo as Lumen shows it, for Siril and other astronomy programs.",
 };
 
 static const char *main_part (int part)
@@ -140,7 +141,7 @@ const char *help_text (int window, int icon, int x, int y)
     switch (icon)
       {
       case 1: return "Where the library is kept, from the next start. Empty: the usual place. Drag a directory here to use it.";
-      case 4: case 5: case 31: case 45: return "The format the Export box starts with.";
+      case 4: case 5: case 31: case 45: case 57: return "The format the Export box starts with.";
       case 7: return "The JPEG quality the Export box starts with, 1-100.";
       case 9: case 10: case 11: case 12: return "The size the Export box starts with.";
       case 14: case 15: case 16: return "The thumbnail size Lumen starts with.";

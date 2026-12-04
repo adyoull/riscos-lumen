@@ -24,6 +24,7 @@
 #include "thumbgen.h"
 #include "tiffmeta.h"
 #include "sprite.h"
+#include "fits.h"
 
 #define BAND 16                        /* rows rendered at a time */
 
@@ -72,6 +73,8 @@ struct exporter
   /* TIFF */
   tiff_writer *tw;
   sprite_writer *sw;
+  fits_writer *fw;                     /* FITS: 32-bit floating point */
+  float *rowf;
   /* EXIF */
   unsigned char *src_tiff;             /* the original's, copied; NULL if none */
   size_t src_tiff_len;
@@ -248,7 +251,7 @@ exporter *export_start (const char *src, int src_w, int src_h, int orientation,
     decode_side = 1 << 30;
   rawjob_set_raw_noise ((int) r->v[P_NOISE_RAW]);   /* a raw photo's own noise reduction, in the plug-in */
   thumbgen_set_fits_stretch (r->v[P_FITS_AMOUNT], r->v[P_FITS_BLACK]);   /* a FITS picture's stretch */
-  e->out16 = e->o.bits16 && (e->o.format == EXPORT_TIFF || e->o.format == EXPORT_PNG);
+  e->out16 = (e->o.bits16 && (e->o.format == EXPORT_TIFF || e->o.format == EXPORT_PNG)) || e->o.format == EXPORT_FITS;
   e->tg = thumbgen_start_ex (src, NULL, decode_side, orientation, THUMBGEN_DEEP, err, errlen);
   thumbgen_set_fits_stretch (100, 0);
   rawjob_set_raw_noise (0);
@@ -274,7 +277,34 @@ static size_t make_exif (exporter *e, unsigned char *exif)
 static int open_output (exporter *e)
 {
   static unsigned char exif[6 + EXIFOUT_MAX];
-  size_t exif_len = make_exif (e, exif + 6);
+  size_t exif_len;
+  if (e->o.format == EXPORT_FITS)
+    {
+      /* RGB, floating point, the values as seen (sRGB, 0-1): what Siril
+         and other astronomy programs read without losing anything. */
+      static char sw[80], cs[80];
+      const char *cards[4];
+      int n = 0;
+      if (e->o.software[0])
+        {
+          snprintf (sw, sizeof sw, "CREATOR = '%.60s'", e->o.software);
+          cards[n++] = sw;
+        }
+      snprintf (cs, sizeof cs, "COLORSPC= '%s'", colour_name (e->o.colour));
+      cards[n++] = cs;
+      cards[n] = NULL;
+      e->fw = fits_writer_open (e->dst, e->g.ow, e->g.oh, 3, -32, cards, e->err, sizeof e->err);
+      e->rowf = malloc ((size_t) e->g.ow * 3 * sizeof *e->rowf);
+      if (!e->fw || !e->rowf)
+        {
+          if (!e->err[0])
+            snprintf (e->err, sizeof e->err, "Not enough memory");
+          return -1;
+        }
+      e->created = 1;
+      return 0;
+    }
+  exif_len = make_exif (e, exif + 6);
   memcpy (exif, "Exif\0\0", 6);
   e->f = fopen (e->dst, "wb");
   if (!e->f)
@@ -455,7 +485,17 @@ static int write_rows16 (exporter *e, int y0, int y1, const uint16_t *band)
     {
       memcpy (e->row16, band + (size_t) (y - y0) * e->g.ow * 3, (size_t) e->g.ow * 3 * sizeof *e->row16);
       colour_row16_from_srgb (e->o.colour, e->row16, e->g.ow);
-      if (e->o.format == EXPORT_TIFF)
+      if (e->o.format == EXPORT_FITS)
+        {
+          for (x = 0; x < e->g.ow * 3; x++)
+            e->rowf[x] = e->row16[x] * (1.0f / 65535);
+          if (fits_writer_row (e->fw, y, e->rowf))
+            {
+              snprintf (e->err, sizeof e->err, "Can't write %s (is the disc full?)", e->dst);
+              return -1;
+            }
+        }
+      else if (e->o.format == EXPORT_TIFF)
         {
           if (tiff_write_row16 (e->tw, e->row16))
             {
@@ -484,6 +524,18 @@ static int write_rows16 (exporter *e, int y0, int y1, const uint16_t *band)
 static int finish_output (exporter *e)
 {
   int bad = 0;
+  if (e->o.format == EXPORT_FITS)
+    {
+      fits_writer *fw = e->fw;
+      e->fw = NULL;
+      if (fits_writer_close (fw))
+        {
+          snprintf (e->err, sizeof e->err, "Can't write %s (is the disc full?)", e->dst);
+          return -1;
+        }
+      fsys_settype (e->dst, FT_FITS);
+      return 0;
+    }
   if (e->o.format == EXPORT_JPEG)
     {
       if (setjmp (e->je.jb))
@@ -748,6 +800,9 @@ void export_free (exporter *e)
     png_destroy_write_struct (&e->png, &e->pinfo);
   tiff_write_free (e->tw);
   sprite_write_free (e->sw);
+  if (e->fw)
+    fits_writer_close (e->fw);         /* (removed below, unfinished) */
+  free (e->rowf);
   if (e->f)
     fclose (e->f);
   if (e->done != 1 && e->created)

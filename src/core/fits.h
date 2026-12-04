@@ -97,6 +97,14 @@ void fits_reader_stats (const fits_reader *r, fits_stats *st);
 int fits_stretch_lut (const fits_stats *st, double amount, double black, unsigned char lut[3][65536]);
 /* The same to 16-bit values (as seen, 0-65535), for the 16-bit pipeline. */
 int fits_stretch_lut16 (const fits_stats *st, double amount, double black, uint16_t lut[3][65536]);
+/* The stretch worked on the values themselves (0-1 of the range, as
+   fits_reader_row_linear gives them), not through 65536 steps: what the
+   16-bit pipeline uses. */
+typedef struct { int on; float c0[3], inv[3], a[3], b[3], m[3]; } fits_stretch;
+/* 1 if it stretches, 0 if the picture is shown as it is. */
+int fits_stretch_make (const fits_stats *st, double amount, double black, fits_stretch *s);
+/* n pixels (three values each) to 16 bits as seen, 0-65535. */
+void fits_stretch_rowf (const fits_stretch *s, const float *in, uint16_t *out, size_t n);
 /* How many times the file has been read from (rows are read a block at
    a time). */
 long fits_reader_reads (const fits_reader *r);

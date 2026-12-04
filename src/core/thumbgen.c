@@ -38,6 +38,8 @@ typedef struct
      out, each value added shifted right by shift so the sums fit. */
   uint16_t *out16;
   int shift;
+  /* Floats (a FITS picture at full precision): outf, summed in sumf. */
+  float *outf, *sumf;
 } scaler;
 
 static int scaler_init (scaler *s, int sw, int sh, int max_side)
@@ -97,12 +99,32 @@ static void scaler_flush16 (scaler *s)
   s->cur++;
 }
 
+static void scaler_flushf (scaler *s)
+{
+  int x, k;
+  float *o = s->outf + (size_t) s->cur * s->tw * 3;
+  for (x = 0; x < s->tw; x++)
+    {
+      float m = 1.0f / (s->cnt[x] ? s->cnt[x] : 1);
+      for (k = 0; k < 3; k++)
+        o[3 * x + k] = s->sumf[3 * x + k] * m;
+    }
+  memset (s->sumf, 0, (size_t) s->tw * 3 * sizeof *s->sumf);
+  memset (s->cnt, 0, (size_t) s->tw * sizeof *s->cnt);
+  s->cur++;
+}
+
 static void scaler_flush (scaler *s)
 {
   int x;
   unsigned char *o;
   if (s->cur >= s->th)
     return;
+  if (s->outf)
+    {
+      scaler_flushf (s);
+      return;
+    }
   if (s->out16)
     {
       scaler_flush16 (s);
@@ -203,6 +225,40 @@ static void scaler_row16 (scaler *s, int y, const uint16_t *row)
     }
 }
 
+/* The scaler for float rows (scaler_rowf) instead: outf. */
+static int scaler_usef (scaler *s)
+{
+  s->outf = malloc ((size_t) s->tw * s->th * 3 * sizeof *s->outf);
+  s->sumf = calloc ((size_t) s->tw * 3, sizeof *s->sumf);
+  free (s->out);
+  s->out = NULL;
+  return s->outf && s->sumf ? 0 : -1;
+}
+
+static void scaler_rowf (scaler *s, int y, const float *row)
+{
+  int ty = (int) ((long long) y * s->th / s->sh), x;
+  const int *col = s->col;
+  float *sum = s->sumf;
+  unsigned *cnt = s->cnt;
+  while (s->cur < ty)
+    scaler_flush (s);
+  if (s->tw == s->sw && s->th == s->sh)
+    {
+      memcpy (s->outf + (size_t) y * s->tw * 3, row, (size_t) s->tw * 3 * sizeof *row);
+      s->cur = y + 1;
+      return;
+    }
+  for (x = 0; x < s->sw; x++, row += 3)
+    {
+      float *p = sum + 3 * col[x];
+      p[0] += row[0];
+      p[1] += row[1];
+      p[2] += row[2];
+      cnt[col[x]]++;
+    }
+}
+
 static void scaler_finish (scaler *s)
 {
   while (s->cur < s->th)
@@ -217,7 +273,10 @@ static void scaler_free (scaler *s)
   free (s->col);
   free (s->inv);
   free (s->out16);
+  free (s->outf);
+  free (s->sumf);
   s->sum = NULL; s->cnt = NULL; s->out = NULL; s->col = NULL; s->inv = NULL; s->out16 = NULL;
+  s->outf = s->sumf = NULL;
 }
 
 /* --- libjpeg error handling */
@@ -294,7 +353,10 @@ struct thumbgen
   int want_deep, deep, ppm16;
   uint16_t *drow;                      /* one row at 16 bits (RGBA, or RGB) */
   uint16_t *deep_out;                  /* finished, turned: as seen, 0-65535 */
-  uint16_t (*flut)[65536];             /* a big FITS picture's stretch to 16 bits, as read */
+  uint16_t (*flut)[65536];             /* a big integer FITS picture's stretch to 16 bits, as read */
+  float *rowfl;                        /* a FITS row at full precision (THUMBGEN_DEEP) */
+  fits_stretch fst;                    /* its stretch */
+  int fbig;                            /* a big one at full size: stretched as read */
 };
 
 /* The scaler kept at 16 bits; one row at 16 bits (RGBA). */
@@ -1213,14 +1275,35 @@ static int start_fits (thumbgen *t, const char *src)
       seterr (t, "Not enough memory for the thumbnail");
       return -1;
     }
-  if (t->sc.tw == w && t->sc.th == hh && (long long) w * hh > FITS_LINEAR_MAX && t->want_deep)
+  if (t->want_deep && (h.bitpix == 8 || h.bitpix == 16))
     {
-      /* The same at 16 bits: each row stretched to 16 bits as it's read. */
+      /* Integers of 16 bits or fewer: their values are exact at 16 bits,
+         and quicker so. A big picture at its full size is stretched as
+         it's read (through a table); otherwise made smaller as linear
+         16-bit values and stretched when done. */
       t->row16 = malloc ((size_t) w * 3 * sizeof *t->row16);
-      t->flut = malloc (sizeof *t->flut * 3);
-      ok = t->row16 && t->flut && go_deep (t) == 0;
-      if (ok)
-        fits_stretch_lut16 (&t->fstats, fits_amount / 100.0, fits_black / 100.0, t->flut);
+      if (t->sc.tw == w && t->sc.th == hh && (long long) w * hh > FITS_LINEAR_MAX)
+        {
+          t->flut = malloc (sizeof *t->flut * 3);
+          ok = t->row16 && t->flut && go_deep (t) == 0;
+          if (ok)
+            fits_stretch_lut16 (&t->fstats, fits_amount / 100.0, fits_black / 100.0, t->flut);
+        }
+      else
+        ok = t->row16 && scaler_use16 (&t->sc) == 0;
+      t->deep = 1;
+    }
+  else if (t->want_deep)
+    {
+      /* Floating point and 32-bit integers, at full precision: each row read as floats. A big picture at its
+         full size is stretched as it's read (to 16 bits); otherwise it's
+         made smaller as floats and stretched when done, the floats kept
+         (thumbgen_take_fits) to stretch again. */
+      t->rowfl = malloc ((size_t) w * 3 * sizeof *t->rowfl);
+      fits_stretch_make (&t->fstats, fits_amount / 100.0, fits_black / 100.0, &t->fst);
+      t->fbig = t->sc.tw == w && t->sc.th == hh && (long long) w * hh > FITS_LINEAR_MAX;
+      ok = t->rowfl && (t->fbig ? go_deep (t) == 0 : scaler_usef (&t->sc) == 0);
+      t->deep = 1;
     }
   else if (t->sc.tw == w && t->sc.th == hh && (long long) w * hh > FITS_LINEAR_MAX)
     {
@@ -1248,6 +1331,22 @@ static int step_fits (thumbgen *t, int rows)
 {
   while (rows-- > 0 && t->y < t->sc.sh)
     {
+      if (t->rowfl)
+        {
+          if (fits_reader_row_linear (t->fits, t->y, t->rowfl))
+            {
+              seterr (t, "This FITS file can't be read (cut short?)");
+              return -1;
+            }
+          if (t->fbig)
+            {
+              fits_stretch_rowf (&t->fst, t->rowfl, t->drow, (size_t) t->sc.sw);
+              scaler_row16 (&t->sc, t->y++, t->drow);
+            }
+          else
+            scaler_rowf (&t->sc, t->y++, t->rowfl);
+          continue;
+        }
       if (t->row16 ? fits_reader_row16 (t->fits, t->y, t->row16) : fits_reader_row (t->fits, t->y, t->row))
         {
           seterr (t, "This FITS file can't be read (cut short?)");
@@ -1293,28 +1392,15 @@ static int fits_stretch_into (const fits_stats *st, float amount, float black, c
 
 int thumbgen_fits_render16 (const fits_linear *fl, float amount, float black, rgb16_image *img)
 {
-  uint16_t (*lut)[65536] = malloc (sizeof *lut * 3);
-  size_t i, n = (size_t) fl->w * fl->h;
-  const uint16_t *px = fl->px;
-  uint16_t *o;
+  fits_stretch st;
+  size_t n = (size_t) fl->w * fl->h;
   img->w = fl->w;
   img->h = fl->h;
   img->rgb = malloc (n * 3 * sizeof *img->rgb);
-  if (!lut || !img->rgb)
-    {
-      free (lut);
-      free (img->rgb);
-      img->rgb = NULL;
-      return -1;
-    }
-  fits_stretch_lut16 (&fl->st, amount / 100.0, black / 100.0, lut);
-  for (i = 0, o = img->rgb; i < n; i++, px += 3, o += 3)
-    {
-      o[0] = lut[0][px[0]];
-      o[1] = lut[1][px[1]];
-      o[2] = lut[2][px[2]];
-    }
-  free (lut);
+  if (!img->rgb)
+    return -1;
+  fits_stretch_make (&fl->st, amount / 100.0, black / 100.0, &st);
+  fits_stretch_rowf (&st, fl->px, img->rgb, n);
   if (img_orient16 (img, fl->orientation))
     {
       free (img->rgb);
@@ -1326,29 +1412,44 @@ int thumbgen_fits_render16 (const fits_linear *fl, float amount, float black, rg
 
 int thumbgen_take_fits (thumbgen *t, fits_linear *fl)
 {
-  if (!t || t->done != 1 || t->format != IMG_FITS || !t->sc.out16)
+  if (!t || t->done != 1 || t->format != IMG_FITS || (!t->sc.out16 && !t->sc.outf))
     return -1;
   fl->w = t->sc.tw;
   fl->h = t->sc.th;
   fl->orientation = t->orientation;
   fl->st = t->fstats;
-  fl->px = t->sc.out16;
-  t->sc.out16 = NULL;                  /* the caller frees it now */
+  if (t->sc.outf)
+    {
+      fl->px = t->sc.outf;
+      t->sc.outf = NULL;               /* the caller frees it now */
+    }
+  else
+    {
+      size_t i, n = (size_t) fl->w * fl->h * 3;
+      if (!(fl->px = malloc (n * sizeof *fl->px)))
+        return -1;
+      for (i = 0; i < n; i++)
+        fl->px[i] = t->sc.out16[i] * (1.0f / 65535);
+    }
   return 0;
 }
 
 int thumbgen_fits_render (const fits_linear *fl, float amount, float black, rgb_image *img)
 {
-  img->w = fl->w;
-  img->h = fl->h;
-  img->rgb = malloc ((size_t) fl->w * fl->h * 3);
-  if (!img->rgb || fits_stretch_into (&fl->st, amount, black, fl->px, (size_t) fl->w * fl->h, img->rgb)
-      || img_orient (img, fl->orientation))
+  rgb16_image i16;
+  size_t n = (size_t) fl->w * fl->h;
+  if (thumbgen_fits_render16 (fl, amount, black, &i16))
+    return -1;
+  img->w = i16.w;
+  img->h = i16.h;
+  img->rgb = malloc (n * 3);
+  if (!img->rgb)
     {
-      free (img->rgb);
-      img->rgb = NULL;
+      free (i16.rgb);
       return -1;
     }
+  img_16_to_8 (i16.rgb, img->rgb, n);
+  free (i16.rgb);
   return 0;
 }
 
@@ -1518,8 +1619,20 @@ static int finish_deep (thumbgen *t)
   size_t n = (size_t) t->sc.tw * t->sc.th, i;
   im.w = t->sc.tw;
   im.h = t->sc.th;
-  if (t->format == IMG_FITS && !t->flut)
+  (void) i;
+  if (t->format == IMG_FITS && t->sc.outf)
     {
+      im.rgb = malloc (n * 3 * sizeof *im.rgb);
+      if (!im.rgb)
+        {
+          seterr (t, "Not enough memory to stretch the FITS picture");
+          return -1;
+        }
+      fits_stretch_rowf (&t->fst, t->sc.outf, im.rgb, n);
+    }
+  else if (t->format == IMG_FITS && !t->flut)
+    {
+      /* Linear 16-bit values (kept for thumbgen_take_fits), through the table. */
       uint16_t (*lut)[65536] = malloc (sizeof *lut * 3);
       im.rgb = malloc (n * 3 * sizeof *im.rgb);
       if (!lut || !im.rgb)
@@ -1721,6 +1834,7 @@ void thumbgen_free (thumbgen *t)
   free (t->drow);
   free (t->deep_out);
   free (t->flut);
+  free (t->rowfl);
   free (t);
 }
 

@@ -26,6 +26,7 @@
 #include "../src/core/library.h"
 #include "../src/core/recipe.h"
 #include "../src/core/thumbgen.h"
+#include "../src/core/fits.h"
 #include "../src/core/styles.h"
 #include "../src/core/naming.h"
 #include "../src/core/colour.h"
@@ -3091,6 +3092,32 @@ static void test_simd (void)
     img_16_to_8 (lin, e2, (size_t) W * H);
     same8 = !memcmp (e1, e2, sizeof e1);
     CHECK (same8, "16 bits to 8: NEON gives the plain code's bytes");
+    /* The FITS stretch from floats: within a step of 65536 (NEON divides
+       by a refined reciprocal estimate). */
+    {
+      static float fl[W * H * 3];
+      fits_stats st;
+      fits_stretch fs;
+      int worst = 0;
+      memset (&st, 0, sizeof st);
+      st.nch = 3;
+      for (k = 0; k < 3; k++)
+        st.med[k] = 0.01 + 0.002 * k, st.mad[k] = 0.0004;
+      for (i = 0; i < W * H * 3; i++)
+        {
+          seed = seed * 1103515245u + 12345u;
+          fl[i] = (float) ((seed >> 8) & 0xFFFF) / 65535.0f * 0.2f;
+        }
+      fits_stretch_make (&st, 1, 0, &fs);
+      simd_force (0);
+      fits_stretch_rowf (&fs, fl, o1, (size_t) W * H);
+      simd_force (1);
+      fits_stretch_rowf (&fs, fl, o2, (size_t) W * H);
+      for (i = 0; i < W * H * 3; i++)
+        if (abs (o1[i] - o2[i]) > worst)
+          worst = abs (o1[i] - o2[i]);
+      CHECK (fs.on && worst <= 1, "FITS stretch from floats: NEON within a step of the plain code");
+    }
   }
   /* Layers: every slider, the shapes and a brush, inverted, on 16-bit and
      8-bit pictures, at widths four doesn't divide. */
@@ -3524,6 +3551,35 @@ static void test_bits16 (const char *work)
           CHECK (back[0] < back[(W - 1) * 3] && back[(W - 1) * 3] - back[0] > 12000, "16 bits: ... and stretched across the range");
         free (back);
       }
+    /* As FITS: 32-bit floating point, RGB, read back the same. */
+    {
+      export_opts o;
+      exporter *e;
+      FILE *f;
+      fits_hdr fh;
+      char ferr[200];
+      memset (&o, 0, sizeof o);
+      o.format = EXPORT_FITS;
+      snprintf (out, sizeof out, "%s/ramp-out.fits", work);
+      e = export_start (path, W, H, 1, &rc, out, &o, err, sizeof err);
+      while (e && (r = export_step (e, 64)) == 0)
+        ;
+      CHECK (e && r == 1, "FITS export: written");
+      export_free (e);
+      f = fopen (out, "rb");
+      CHECK (f && fits_read_header (f, &fh, ferr, sizeof ferr) == 0 && fh.bitpix == -32 && fh.planes == 3 && fh.w == W
+             && fh.h == H, "FITS export: 32-bit floating point, RGB, the size");
+      if (f)
+        {
+          fits_reader *fr = fits_reader_open (f, &fh, 0, ferr, sizeof ferr);
+          static float row[W * 3];
+          int ok = fr && fits_reader_row_linear (fr, 0, row) == 0;
+          CHECK (ok && row[0] < row[(W - 1) * 3] && row[(W - 1) * 3] - row[0] > 0.18f,
+                 "FITS export: the ramp reads back, stretched as it was shown");
+          fits_reader_free (fr);
+          fclose (f);
+        }
+    }
     /* At 8 bits out, from the 16-bit picture: many levels, not two. */
     {
       export_opts o;

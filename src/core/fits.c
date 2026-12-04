@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include "simd.h"
 #include "fits.h"
 
 #define BLOCK 2880
@@ -447,6 +448,10 @@ struct fits_reader
   int cached[3];              /* the display row in each, or -1 */
   uint16_t *planes;           /* an RGB row's three planes, normalised */
   uint16_t *row3;             /* a row read, three values a pixel */
+  /* The same at full precision (fits_reader_row_linear): made when first wanted */
+  float *cachef[3];
+  int cachedf[3];
+  float *planesf;
   const uint16_t *dark;       /* a master dark taken away (planes x h x w), or NULL */
   unsigned char lut[3][65536];
   int cfa[2][2];              /* the mosaic's colours (0 R, 1 G, 2 B) at the parities of the row and column */
@@ -641,7 +646,7 @@ void fits_reader_set_dark (fits_reader *r, const uint16_t *dark)
   int k;
   r->dark = dark;
   for (k = 0; k < 3; k++)
-    r->cached[k] = -1;                 /* rows read before are without it */
+    r->cached[k] = r->cachedf[k] = -1; /* rows read before are without it */
 }
 
 void fits_reader_range (const fits_reader *r, double *lo, double *hi)
@@ -659,7 +664,7 @@ void fits_reader_set_range (fits_reader *r, double lo, double hi)
   r->inv = 1 / (hi - lo);
   r->lut16_ok = 0;
   for (k = 0; k < 3; k++)
-    r->cached[k] = -1;
+    r->cached[k] = r->cachedf[k] = -1;
 }
 
 /* Display row y (mirrored at the edges, keeping the mosaic's parity) of
@@ -694,6 +699,42 @@ static int cmp_d (const void *a, const void *b)
 {
   double x = *(const double *) a, y = *(const double *) b;
   return x < y ? -1 : x > y;
+}
+
+/* The k-th smallest of v[0..n-1] (reordering them): Hoare's selection,
+   in linear time on the whole. */
+static double nth (double *v, size_t n, size_t k)
+{
+  size_t lo = 0, hi = n - 1;
+  while (lo < hi)
+    {
+      double pivot = v[lo + (hi - lo) / 2];
+      size_t i = lo, j = hi;
+      while (i <= j)
+        {
+          while (v[i] < pivot)
+            i++;
+          while (v[j] > pivot)
+            j--;
+          if (i <= j)
+            {
+              double t = v[i];
+              v[i] = v[j];
+              v[j] = t;
+              i++;
+              if (j == 0)
+                break;
+              j--;
+            }
+        }
+      if (k <= j)
+        hi = j;
+      else if (k >= i)
+        lo = i;
+      else
+        break;
+    }
+  return v[k];
 }
 
 /* The median and MAD of a 0-65535 histogram, as 0-1. */
@@ -819,10 +860,19 @@ static int measure (fits_reader *r, char *err, size_t en)
         lo = 0, hi = 1;
       else
         {
-          /* The 99.99th percentile, not the brightest pixel (a hot one). */
-          qsort (vals, n, sizeof *vals, cmp_d);
+          /* The 99.99th percentile, not the brightest pixel (a hot one):
+             from a copy (each value's channel is beside it in chan). */
+          double *sorted = malloc (n * sizeof *sorted);
           lo = mn < 0 ? mn : 0;
-          hi = vals[(size_t) ((n - 1) * 0.9999)];
+          if (sorted)
+            {
+              memcpy (sorted, vals, n * sizeof *sorted);
+              qsort (sorted, n, sizeof *sorted, cmp_d);
+              hi = sorted[(size_t) ((n - 1) * 0.9999)];
+              free (sorted);
+            }
+          else
+            hi = mx;
           if (hi <= lo)
             hi = mx > lo ? mx : lo + 1;
         }
@@ -838,6 +888,34 @@ static int measure (fits_reader *r, char *err, size_t en)
     }
   for (c = 0; c < nch; c++)
     hist_stats (hist + (size_t) c * 65536, tot[c] ? tot[c] : 1, &med[c], &mad[c]);
+  /* And from the values themselves, not rounded to 65536 steps: a
+     floating-point stack's sky can be only a few of those steps wide.
+     (Where more than half are at the median, the histogram's spread
+     stands: see hist_stats.) */
+  {
+    double *cv = malloc (n * sizeof *cv);
+    for (c = 0; cv && c < nch; c++)
+      {
+        size_t k = 0, j;
+        double md, dv;
+        for (i = 0; i < n; i++)
+          if (chan[i] == c)
+            {
+              double v = (vals[i] - r->lo) * r->inv;
+              cv[k++] = v < 0 ? 0 : v > 1 ? 1 : v;
+            }
+        if (!k)
+          continue;
+        md = nth (cv, k, (k - 1) / 2);
+        for (j = 0; j < k; j++)
+          cv[j] = fabs (cv[j] - md);
+        dv = nth (cv, k, (k - 1) / 2);
+        med[c] = md;
+        if (dv > 0)
+          mad[c] = dv;
+      }
+    free (cv);
+  }
   free (vals);
   free (chan);
   free (hist);
@@ -904,6 +982,100 @@ int fits_stretch_lut16 (const fits_stats *st, double amount, double black, uint1
   return stretch;
 }
 
+int fits_stretch_make (const fits_stats *st, double amount, double black, fits_stretch *s)
+{
+  double c0[3], m[3];
+  int c;
+  memset (s, 0, sizeof *s);
+  s->on = 1;
+  for (c = 0; c < st->nch; c++)
+    if (fits_stretch_params_ex (st->med[c], st->mad[c], amount, black, &c0[c], &m[c]))
+      s->on = 0;
+  for (c = 0; c < 3; c++)
+    {
+      int cc = c < st->nch ? c : 0;
+      if (!s->on)
+        break;
+      s->c0[c] = (float) c0[cc];
+      s->inv[c] = (float) (1 / (1 - c0[cc]));
+      s->m[c] = (float) m[cc];
+      s->a[c] = (float) (m[cc] - 1);
+      s->b[c] = (float) (2 * m[cc] - 1);
+    }
+  return s->on;
+}
+
+/* One value: (m - 1) v / ((2m - 1) v - m), v from the black point. */
+static inline uint16_t stretch1 (const fits_stretch *s, int c, float x)
+{
+  float v = (x - s->c0[c]) * s->inv[c], y;
+  if (!(v > 0))
+    return 0;
+  if (v >= 1)
+    return 65535;
+  y = s->a[c] * v / (s->b[c] * v - s->m[c]);
+  y = y * 65535 + 0.5f;
+  return (uint16_t) (y <= 0 ? 0 : y >= 65535 ? 65535 : y);
+}
+
+#if defined(__arm__)
+#pragma GCC push_options
+#pragma GCC target ("fpu=neon")
+#include <arm_neon.h>
+/* Four pixels at a time; the division by a reciprocal estimate refined
+   twice (within a step of 65536 of the plain code). How many done. */
+static size_t stretch_neon (const fits_stretch *s, const float *in, uint16_t *out, size_t n)
+{
+  size_t i = 0;
+  int c;
+  float32x4_t zero = vdupq_n_f32 (0), one = vdupq_n_f32 (1), top = vdupq_n_f32 (65535), half = vdupq_n_f32 (0.5f);
+  for (; i + 4 <= n; i += 4)
+    {
+      float32x4x3_t px = vld3q_f32 (in + 3 * i);
+      uint16x4x3_t o;
+      for (c = 0; c < 3; c++)
+        {
+          float32x4_t v = vmulq_n_f32 (vsubq_f32 (px.val[c], vdupq_n_f32 (s->c0[c])), s->inv[c]);
+          float32x4_t vc = vminq_f32 (vmaxq_f32 (v, zero), one);
+          float32x4_t den = vsubq_f32 (vmulq_n_f32 (vc, s->b[c]), vdupq_n_f32 (s->m[c]));
+          float32x4_t r = vrecpeq_f32 (den), y;
+          r = vmulq_f32 (r, vrecpsq_f32 (den, r));
+          r = vmulq_f32 (r, vrecpsq_f32 (den, r));
+          y = vmulq_f32 (vmulq_n_f32 (vc, s->a[c]), r);
+          y = vminq_f32 (vmaxq_f32 (vaddq_f32 (vmulq_f32 (y, top), half), zero), top);
+          o.val[c] = vmovn_u32 (vcvtq_u32_f32 (y));
+        }
+      vst3_u16 (out + 3 * i, o);
+    }
+  return i;
+}
+#pragma GCC pop_options
+#endif
+
+void fits_stretch_rowf (const fits_stretch *s, const float *in, uint16_t *out, size_t n)
+{
+  size_t i = 0;
+  if (!s->on)
+    {
+      for (i = 0; i < n * 3; i++)
+        {
+          float y = in[i] * 65535 + 0.5f;
+          out[i] = (uint16_t) (y <= 0 ? 0 : y >= 65535 ? 65535 : y);
+        }
+      return;
+    }
+#if defined(__arm__)
+  if (simd_neon ())
+    i = stretch_neon (s, in, out, n);
+#endif
+  for (; i < n; i++)
+    {
+      out[3 * i] = stretch1 (s, 0, in[3 * i]);
+      out[3 * i + 1] = stretch1 (s, 1, in[3 * i + 1]);
+      out[3 * i + 2] = stretch1 (s, 2, in[3 * i + 2]);
+    }
+}
+
 void fits_reader_stats (const fits_reader *r, fits_stats *st)
 {
   int c;
@@ -957,7 +1129,7 @@ fits_reader *fits_reader_open (FILE *f, const fits_hdr *h, int half, char *err, 
   for (k = 0; k < 3; k++)
     {
       r->cache[k] = malloc ((size_t) w * sizeof (uint16_t));
-      r->cached[k] = -1;
+      r->cached[k] = r->cachedf[k] = -1;
     }
   r->planes = malloc ((size_t) w * 3 * sizeof (uint16_t));
   r->row3 = malloc ((size_t) w * 3 * sizeof (uint16_t));
@@ -1118,14 +1290,167 @@ int fits_reader_row16 (fits_reader *r, int y, uint16_t *o)
   return row16 (r, y, o);
 }
 
+/* --- at full precision: as read_norm, row_of and row16, in floats (no
+   rounding to 65536 steps: a floating-point stack's faint sky keeps all
+   its levels) */
+
+/* Display row y of plane p, 0-1 of the range (clamped). */
+static int read_normf (fits_reader *r, int plane, int y, float *out)
+{
+  int x, w = r->h.w;
+  const unsigned char *p;
+  if (read_raw (r, plane, file_row (r, y)))
+    return -1;
+  p = r->raw;
+  if (r->h.bitpix == -32)
+    {
+      float a = (float) (r->h.bscale * r->inv), b = (float) ((r->h.bzero - r->lo) * r->inv);
+      for (x = 0; x < w; x++, p += 4)
+        {
+          uint32_t u = (uint32_t) p[0] << 24 | (uint32_t) p[1] << 16 | (uint32_t) p[2] << 8 | p[3];
+          float f;
+          memcpy (&f, &u, 4);
+          f = f * a + b;
+          out[x] = f != f || f <= 0 ? 0 : f >= 1 ? 1 : f;
+        }
+    }
+  else
+    for (x = 0; x < w; x++, p += r->bpp)
+      {
+        double v = (r->h.bzero + r->h.bscale * sample (r, p) - r->lo) * r->inv;
+        out[x] = v != v || v <= 0 ? 0 : v >= 1 ? 1 : (float) v;
+      }
+  if (r->dark)
+    {
+      const uint16_t *d = r->dark + ((size_t) plane * r->h.h + (size_t) y) * w;
+      for (x = 0; x < w; x++)
+        {
+          float v = out[x] - (d[x] - FITS_DARK_PEDESTAL) * (1.0f / 65535);
+          out[x] = v < 0 ? 0 : v > 1 ? 1 : v;
+        }
+    }
+  return 0;
+}
+
+static const float *row_off (fits_reader *r, int y, int centre)
+{
+  int k, far = 0, farthest = -1;
+  if (y < 0)
+    y = -y;
+  if (y >= r->h.h)
+    y = 2 * r->h.h - 2 - y;
+  if (y < 0)
+    y = 0;
+  for (k = 0; k < 3; k++)
+    if (r->cachedf[k] == y)
+      return r->cachef[k];
+  for (k = 0; k < 3; k++)
+    {
+      int d = r->cachedf[k] < 0 ? 1 << 30 : abs (r->cachedf[k] - centre);
+      if (d > farthest)
+        farthest = d, far = k;
+    }
+  r->cachedf[far] = -1;
+  if (read_normf (r, 0, y, r->cachef[far]))
+    return NULL;
+  r->cachedf[far] = y;
+  return r->cachef[far];
+}
+
+static int rowf (fits_reader *r, int y, float *o)
+{
+  int x, w = r->h.w, k;
+  if (!r->cachef[0])
+    {
+      for (k = 0; k < 3; k++)
+        if (!(r->cachef[k] = malloc ((size_t) w * sizeof (float))))
+          return -1;
+      if (!(r->planesf = malloc ((size_t) w * 3 * sizeof (float))))
+        return -1;
+    }
+  if (r->h.planes == 3)
+    {
+      int p;
+      for (p = 0; p < 3; p++)
+        if (read_normf (r, p, y, r->planesf + (size_t) p * w))
+          return -1;
+      for (x = 0; x < w; x++, o += 3)
+        {
+          o[0] = r->planesf[x];
+          o[1] = r->planesf[w + x];
+          o[2] = r->planesf[2 * w + x];
+        }
+      return 0;
+    }
+  if (!r->h.bayer[0])
+    {
+      const float *s = row_off (r, y, y);
+      if (!s)
+        return -1;
+      for (x = 0; x < w; x++, o += 3)
+        o[0] = o[1] = o[2] = s[x];
+      return 0;
+    }
+  if (r->half)
+    {
+      const float *a = row_off (r, 2 * y, 2 * y), *b = a ? row_off (r, 2 * y + 1, 2 * y) : NULL;
+      if (!b)
+        return -1;
+      for (x = 0; x < r->ow; x++, o += 3)
+        {
+          float v[3] = { 0, 0, 0 };
+          int n[3] = { 0, 0, 0 }, dy, dx, c;
+          for (dy = 0; dy < 2; dy++)
+            for (dx = 0; dx < 2; dx++)
+              {
+                c = r->cfa[dy][dx];
+                v[c] += (dy ? b : a)[2 * x + dx];
+                n[c]++;
+              }
+          for (c = 0; c < 3; c++)
+            o[c] = n[c] ? v[c] / n[c] : 0;
+        }
+      return 0;
+    }
+  {
+    const float *rows[3];
+    int py = y & 1;
+    rows[0] = row_off (r, y - 1, y);
+    rows[1] = row_off (r, y, y);
+    rows[2] = row_off (r, y + 1, y);
+    if (!rows[0] || !rows[1] || !rows[2])
+      return -1;
+    for (x = 0; x < w; x++, o += 3)
+      {
+        int px = x & 1, ch;
+        for (ch = 0; ch < 3; ch++)
+          {
+            if (r->cfa[py][px] == ch)
+              o[ch] = rows[1][x];
+            else
+              {
+                int nn = r->nn[py][px][ch];
+                float sum = 0;
+                for (k = 0; k < nn; k++)
+                  {
+                    int xx = x + r->nb[py][px][ch][k][1];
+                    if (xx < 0)
+                      xx = 1;
+                    else if (xx >= w)
+                      xx = w - 2;
+                    sum += rows[1 + r->nb[py][px][ch][k][0]][xx];
+                  }
+                o[ch] = nn ? sum / nn : 0;
+              }
+          }
+      }
+  }
+  return 0;
+}
+
 int fits_reader_row_linear (fits_reader *r, int y, float *o)
 {
-  int x;
-  if (row16 (r, y, r->row3))
-    return -1;
-  for (x = 0; x < 3 * r->ow; x++)
-    o[x] = r->row3[x] * (1.0f / 65535);
-  return 0;
+  return rowf (r, y, o);
 }
 
 void fits_reader_free (fits_reader *r)
@@ -1138,7 +1463,8 @@ void fits_reader_free (fits_reader *r)
   free (r->teed);
   free (r->lut16);
   for (k = 0; k < 3; k++)
-    free (r->cache[k]);
+    free (r->cache[k]), free (r->cachef[k]);
+  free (r->planesf);
   free (r->planes);
   free (r->row3);
   free (r);

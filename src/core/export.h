@@ -19,7 +19,7 @@
 #include "exif.h"
 
 /* A Sprite is a 32-bit RISC OS sprite (sprite.h): sRGB, no metadata. */
-enum { EXPORT_JPEG, EXPORT_PNG, EXPORT_TIFF, EXPORT_SPRITE };
+enum { EXPORT_JPEG, EXPORT_PNG, EXPORT_TIFF, EXPORT_SPRITE, EXPORT_FITS };
 
 /* Sharpening for the output, after any in the recipe: none, then for
    screens (low), for most uses (standard) and for print (high). */
@@ -27,7 +27,8 @@ enum { EXPORT_SHARP_NONE, EXPORT_SHARP_LOW, EXPORT_SHARP_STANDARD, EXPORT_SHARP_
 
 typedef struct
 {
-  int format;                          /* EXPORT_JPEG, EXPORT_PNG, EXPORT_TIFF or EXPORT_SPRITE */
+  int format;                          /* EXPORT_JPEG, EXPORT_PNG, EXPORT_TIFF, EXPORT_SPRITE or EXPORT_FITS
+                                          (32-bit floating point, 0-1 as seen: for astronomy programs) */
   int quality;                         /* JPEG, 1-100 */
   int max_side;                        /* longer side in pixels; 0 = full size */
   char software[32];                   /* EXIF Software, "" for none */

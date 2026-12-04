@@ -45,6 +45,16 @@
   writer, PPM reading), giving the plain code's results exactly. Asked
   for by Chris Terran, whose curves on a DWARF's faint nebula lost all
   detail.
+- FITS pictures of floating point and 32-bit integers are read and
+  stretched at full precision (floats, made smaller as floats, the
+  stretch worked on the values, with NEON); their median and spread are
+  measured from the values, not 65536 steps. 8 and 16-bit integer FITS
+  (a DWARF's) are exact at 16 bits and stay on the quicker 16-bit path.
+  Also fixed: a floating-point FITS without DATAMIN/DATAMAX whose values
+  weren't 0-1 had its channels' samples muddled when the range was
+  found (the stretch was worked out from the wrong colours).
+- Exports can be FITS: RGB, 32-bit floating point, the picture as
+  shown, for Siril and other astronomy programs.
 - LumenRaw 1.6: develops raws at 16 bits a colour for Lumen 0.0.46 and
   later (a ninth argument, DEPTH 16, to decode; older Lumens get 8).
 - Each time it starts, Lumen checks its catalogue and, if it's sound,

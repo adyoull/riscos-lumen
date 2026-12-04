@@ -92,11 +92,12 @@ void img_16_to_8 (const uint16_t *in, unsigned char *out, size_t n);
 
 
 /* A FITS picture as read, before its stretch: made smaller, linear
-   0-65535 values, three a pixel, not yet turned (orientation). */
+   values (0-1 of the data's range, at full precision), three a pixel,
+   not yet turned (orientation). */
 typedef struct
 {
   int w, h, orientation;
-  uint16_t *px;
+  float *px;
   fits_stats st;
 } fits_linear;
 /* Once a FITS picture is finished: hands over its linear pixels too, so

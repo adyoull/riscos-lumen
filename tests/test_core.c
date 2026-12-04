@@ -2430,6 +2430,14 @@ static double moon_fn (int x, int y, int plane, void *ctx)
   return 300 + fits_noise (x, y) / 10.0;
 }
 
+/* A floating-point stack's faint sky: 0.001 of the range with a ramp
+   0.0002 across (13 steps of 65536) and a little noise. */
+static double faint_fn (int x, int y, int plane, void *ctx)
+{
+  (void) plane; (void) ctx;
+  return 0.0010 + 0.0002 * x / 199.0 + 0.000004 * (fits_noise (x, y) & 7);
+}
+
 /* A linear stack on an offset, as a DWARF saves it: the sky at 0.3 of
    the range, its noise a few steps wide, and a faint nebula (25 steps
    above it) in the middle. */
@@ -3243,6 +3251,35 @@ static void test_fits (void)
              "fits offset: a linear stack with its sky at 0.3 is stretched: the faint nebula shows");
       free (a.rgb);
     }
+  /* Floating point, faint: stretched from the floats themselves, the ramp
+     smooth (not 13 steps). */
+  p (path, "Fits/faint.fits"); write_fits (path, -32, 200, 40, 1, NULL, faint_fn, NULL, 0, 0);
+  {
+    thumbgen *t = thumbgen_start_ex (path, NULL, 1 << 30, 1, THUMBGEN_DEEP, err, sizeof err);
+    rgb16_image i16;
+    int r, x, n = 0;
+    static unsigned char seen[65536];
+    while (t && (r = thumbgen_step (t, 64)) == 0)
+      ;
+    CHECK (t && thumbgen_deep (t) && thumbgen_take16 (t, &i16) == 0, "fits faint: read at 16 bits");
+    if (t && i16.rgb)
+      {
+        /* The ramp along a row, averaged down the picture (the noise out). */
+        long sum[200];
+        int y;
+        memset (sum, 0, sizeof sum);
+        memset (seen, 0, sizeof seen);
+        for (y = 0; y < 40; y++)
+          for (x = 0; x < 200; x++)
+            sum[x] += i16.rgb[(y * 200 + x) * 3];
+        for (x = 0; x < 200; x++)
+          if (!seen[sum[x] / 40]++)
+            n++;
+        CHECK (n > 150 && sum[199] > sum[0] + 40 * 8000, "fits faint: stretched from the floats, the ramp in many levels, not 13");
+        free (i16.rgb);
+      }
+    thumbgen_free (t);
+  }
   /* 64-bit float, 8-bit, 32-bit integers */
   p (path, "Fits/rgb64.fits"); write_fits (path, -64, 20, 10, 3, NULL, rgb_fn, NULL, 0, 0);
   CHECK (fits_decode (path, 1 << 30, &a, err, sizeof err) == 0 && a.rgb[0] == 204 && a.rgb[2] == 51, "fits: 64-bit floating point");
@@ -3342,7 +3379,8 @@ static void test_fits (void)
     cat_origin o;
     int n, found = 0;
     p (path, "Fits/d.fits"); remove (path);
-    p (path, "Fits/offset.fits"); remove (path);   /* 4 x 4 is fine, but keep the count simple */
+    p (path, "Fits/offset.fits"); remove (path);
+    p (path, "Fits/faint.fits"); remove (path);   /* 4 x 4 is fine, but keep the count simple */
     p (path, "Fits/cut.fits"); remove (path);
     p (path, "Fits/packed.fz"); remove (path);
     /* Typed FITS, without an extension (as a RISC OS file can be) */

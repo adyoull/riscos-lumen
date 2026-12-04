@@ -1,4 +1,4 @@
-Lumen 0.0.46 (4 Dec 2026, test build 7)
+Lumen 0.0.46 (4 Dec 2026, test build 8)
 ============================
 Copyright (c) 2026 Andrew Youll. Released under the MIT licence: see
 !Lumen.Licences.Lumen.
@@ -35,7 +35,9 @@ the header gives BAYERPAT), 8 to 32-bit integers or floating point.
 16 bits a colour: 16-bit PNGs and TIFFs, FITS pictures and raws from
 LumenRaw 1.6 are worked on at 16 bits (65,536 levels, not 256), so a
 faint nebula stretched hard stays smooth. Export as PNG or TIFF with 16
-bits ticked to keep them in the file.
+bits ticked to keep them in the file, or as FITS (32-bit floating
+point) for Siril and other astronomy programs. Floating-point FITS
+pictures are read and stretched as floats, at full precision.
 
 Linear pictures (a dark sky, even one on an offset well up from black,
 as a DWARF's stacks are) are stretched for the screen, as Siril's
