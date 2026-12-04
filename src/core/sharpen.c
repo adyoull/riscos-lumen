@@ -203,3 +203,140 @@ int sharpen32 (uint32_t *px, int w, int h, int amount, double sigma)
   free (blur);
   return 0;
 }
+
+/* sharpen48's two blur passes: luminance (16 bits) across, then down,
+   each sum (at most 65535 << WSHIFT) rounded back to 16 bits. The plain
+   versions and NEON's (eight at a time) give the same. */
+static void across16_c (const uint16_t *l, uint16_t *t, int w, int m, const int *wt, int x0, int x1)
+{
+  int x, k;
+  for (x = x0; x < x1; x++)
+    {
+      uint32_t acc = 0;
+      for (k = -m; k <= m; k++)
+        {
+          int xx = x + k < 0 ? 0 : x + k >= w ? w - 1 : x + k;
+          acc += (uint32_t) wt[k + m] * l[xx];
+        }
+      t[x] = (uint16_t) ((acc + (1u << (WSHIFT - 1))) >> WSHIFT);
+    }
+}
+
+static void down16_c (const uint16_t *tmp, int w, int h, int y, int m, const int *wt, uint16_t *out, int x0)
+{
+  int x, k;
+  for (x = x0; x < w; x++)
+    {
+      uint32_t acc = 0;
+      for (k = -m; k <= m; k++)
+        {
+          int yy = y + k < 0 ? 0 : y + k >= h ? h - 1 : y + k;
+          acc += (uint32_t) wt[k + m] * tmp[(size_t) yy * w + x];
+        }
+      out[x] = (uint16_t) ((acc + (1u << (WSHIFT - 1))) >> WSHIFT);
+    }
+}
+
+#if defined(__arm__)
+#pragma GCC push_options
+#pragma GCC target ("fpu=neon")
+static void across16_neon (const uint16_t *l, uint16_t *t, int w, int m, const int *wt)
+{
+  int x = m, k;
+  across16_c (l, t, w, m, wt, 0, m < w ? m : w);
+  for (; x + 8 <= w - m; x += 8)
+    {
+      uint32x4_t lo = vdupq_n_u32 (0), hi = vdupq_n_u32 (0);
+      for (k = -m; k <= m; k++)
+        {
+          uint16x8_t v = vld1q_u16 (l + x + k);
+          lo = vmlal_n_u16 (lo, vget_low_u16 (v), (uint16_t) wt[k + m]);
+          hi = vmlal_n_u16 (hi, vget_high_u16 (v), (uint16_t) wt[k + m]);
+        }
+      vst1q_u16 (t + x, vcombine_u16 (vrshrn_n_u32 (lo, WSHIFT), vrshrn_n_u32 (hi, WSHIFT)));
+    }
+  across16_c (l, t, w, m, wt, x < m ? m : x, w);
+}
+
+static void down16_neon (const uint16_t *tmp, int w, int h, int y, int m, const int *wt, uint16_t *out)
+{
+  int x = 0, k;
+  for (; x + 8 <= w; x += 8)
+    {
+      uint32x4_t lo = vdupq_n_u32 (0), hi = vdupq_n_u32 (0);
+      for (k = -m; k <= m; k++)
+        {
+          int yy = y + k < 0 ? 0 : y + k >= h ? h - 1 : y + k;
+          uint16x8_t v = vld1q_u16 (tmp + (size_t) yy * w + x);
+          lo = vmlal_n_u16 (lo, vget_low_u16 (v), (uint16_t) wt[k + m]);
+          hi = vmlal_n_u16 (hi, vget_high_u16 (v), (uint16_t) wt[k + m]);
+        }
+      vst1q_u16 (out + x, vcombine_u16 (vrshrn_n_u32 (lo, WSHIFT), vrshrn_n_u32 (hi, WSHIFT)));
+    }
+  down16_c (tmp, w, h, y, m, wt, out, x);
+}
+#pragma GCC pop_options
+#endif
+
+int sharpen48 (uint16_t *rgb, int w, int h, int amount, double sigma)
+{
+  int m = sharpen_margin (sigma), k, x, y, neon = 0;
+  int wt[2 * KMAX + 1];
+  uint16_t *lum, *tmp, *blur;
+  if (amount <= 0 || w <= 0 || h <= 0)
+    return 0;
+  lum = malloc ((size_t) w * h * sizeof *lum);
+  tmp = malloc ((size_t) w * h * sizeof *tmp);
+  blur = malloc ((size_t) w * sizeof *blur);
+  if (!lum || !tmp || !blur)
+    {
+      free (lum); free (tmp); free (blur);
+      return -1;
+    }
+#if defined(__arm__)
+  neon = simd_neon ();
+#endif
+  (void) neon;
+  kernel (m, sigma, wt);
+  for (k = 0; k < w * h; k++)
+    {
+      const uint16_t *p = rgb + (size_t) k * 3;
+      lum[k] = (uint16_t) (((uint32_t) p[0] * 54 + (uint32_t) p[1] * 183 + (uint32_t) p[2] * 19) >> 8);
+    }
+  for (y = 0; y < h; y++)
+    {
+#if defined(__arm__)
+      if (neon)
+        across16_neon (lum + (size_t) y * w, tmp + (size_t) y * w, w, m, wt);
+      else
+#endif
+        across16_c (lum + (size_t) y * w, tmp + (size_t) y * w, w, m, wt, 0, w);
+    }
+  for (y = 0; y < h; y++)
+    {
+#if defined(__arm__)
+      if (neon)
+        down16_neon (tmp, w, h, y, m, wt, blur);
+      else
+#endif
+        down16_c (tmp, w, h, y, m, wt, blur, 0);
+      for (x = 0; x < w; x++)
+        {
+          /* As sharpen32, in 16-bit steps: a level is 257 of them. */
+          int d = (int) lum[(size_t) y * w + x] - (int) blur[x], c, adj;
+          uint16_t *p = rgb + ((size_t) y * w + x) * 3;
+          if (d >= -257 && d <= 257)
+            continue;
+          adj = (int) ((long long) d * amount / 100);
+          for (c = 0; c < 3; c++)
+            {
+              int v = p[c] + adj;
+              p[c] = (uint16_t) (v < 0 ? 0 : v > 65535 ? 65535 : v);
+            }
+        }
+    }
+  free (lum);
+  free (tmp);
+  free (blur);
+  return 0;
+}

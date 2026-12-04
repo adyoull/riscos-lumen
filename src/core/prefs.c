@@ -84,6 +84,8 @@ int prefs_load (const char *path, prefs *p)
             p->export_colour = n == 4 ? 4 : clamp ((int) n, 0, 2);   /* 4: ProPhoto RGB */
           else if (!strcmp (line, "export_sharpen"))
             p->export_sharpen = clamp ((int) n, 0, 3);
+          else if (!strcmp (line, "export_bits16"))
+            p->export_bits16 = n != 0;
           else if (!strcmp (line, "thumb_size"))
             p->thumb_size = clamp ((int) n, 0, 2);
           else if (!strcmp (line, "sort_order"))
@@ -155,8 +157,8 @@ int prefs_save (const char *path, const prefs *p)
     fprintf (f, "proof_profile %s\n", p->proof_profile);
   fprintf (f, "proof_intent %d\ngamut_warning %d\n", p->proof_intent, p->gamut_warning);
   fprintf (f, "sort_order %d\nsort_reverse %d\n", p->sort_order, p->sort_reverse);
-  fprintf (f, "export_box_w %d\nexport_box_h %d\nexport_colour %d\nexport_sharpen %d\n", p->export_box_w,
-           p->export_box_h, p->export_colour, p->export_sharpen);
+  fprintf (f, "export_box_w %d\nexport_box_h %d\nexport_colour %d\nexport_sharpen %d\nexport_bits16 %d\n", p->export_box_w,
+           p->export_box_h, p->export_colour, p->export_sharpen, p->export_bits16);
   if (p->export_names[0])
     fprintf (f, "export_names %s\n", p->export_names);
   if (p->open_mode >= 0)

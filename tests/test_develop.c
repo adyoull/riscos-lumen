@@ -3033,6 +3033,65 @@ static void test_simd (void)
     free (dv);
     CHECK (same, "develop_rows: NEON gives the plain code's pixels and histogram, adjustment by adjustment");
   }
+  /* The 16-bit ways: develop_rows16, sharpen48 and 16 bits to 8. */
+  {
+    static uint16_t lin[W * H * 3], o1[W * H * 3], o2[W * H * 3];
+    static unsigned char e1[W * H * 3], e2[W * H * 3];
+    static const struct { int p; float v; } steps[] = {
+      { P_EV, 0.4f }, { P_CONTRAST, 25 }, { P_SATURATION, 35 }, { P_VIBRANCE, 45 }, { P_VIG_AMOUNT, -40 },
+      { P_SHADOWS, 60 }, { P_GLOW_AMOUNT, 40 },
+    };
+    develop *dv = malloc (sizeof *dv);
+    recipe rr;
+    dev_lummap map;
+    int widths[] = { W, 201, 6, 1 }, wi, same16 = 1, samesh = 1, same8 = 1;
+    for (i = 0; i < W * H * 3; i++)
+      {
+        seed = seed * 1103515245u + 12345u;
+        lin[i] = (uint16_t) (seed >> 16);
+      }
+    recipe_default (&rr);
+    for (k = 0; dv && k < (int) (sizeof steps / sizeof steps[0]); k++)
+      {
+        recipe_set (&rr, steps[k].p, steps[k].v);
+        develop_prepare (dv, &rr);
+        if (develop_needs_mask (dv))
+          {
+            dev_lummap_lin (&map, lin, W, H);
+            develop_mask (dv, &map, NULL, W, H);
+          }
+        for (wi = 0; wi < 4; wi++)
+          {
+            int ww = widths[wi], hh = W * H / ww > H ? H : W * H / ww;
+            simd_force (0);
+            develop_rows16 (dv, lin, ww, 0, hh, o1);
+            simd_force (1);
+            develop_rows16 (dv, lin, ww, 0, hh, o2);
+            if (memcmp (o1, o2, sizeof (uint16_t) * (size_t) ww * hh * 3))
+              same16 = 0;
+          }
+      }
+    free (dv);
+    CHECK (same16, "develop_rows16: NEON gives the plain code's pixels, adjustment by adjustment");
+    for (k = 0; k < 4; k++)
+      {
+        memcpy (o1, lin, sizeof lin);
+        memcpy (o2, lin, sizeof lin);
+        simd_force (0);
+        sharpen48 (o1, W, H, 120, sig[k]);
+        simd_force (1);
+        sharpen48 (o2, W, H, 120, sig[k]);
+        if (memcmp (o1, o2, sizeof lin))
+          samesh = 0;
+      }
+    CHECK (samesh, "sharpen48: NEON gives the plain code's pixels at every radius");
+    simd_force (0);
+    img_16_to_8 (lin, e1, (size_t) W * H);
+    simd_force (1);
+    img_16_to_8 (lin, e2, (size_t) W * H);
+    same8 = !memcmp (e1, e2, sizeof e1);
+    CHECK (same8, "16 bits to 8: NEON gives the plain code's bytes");
+  }
   /* Layers: every slider, the shapes and a brush, inverted, on 16-bit and
      8-bit pictures, at widths four doesn't divide. */
   {
@@ -3333,6 +3392,174 @@ static void test_lens_correction (void)
   free (out);
 }
 
+/* --- 16 bits: read, adjusted and written at 16 bits */
+static void png16_write (const char *path, int w, int h, const uint16_t *rgb)
+{
+  FILE *f = fopen (path, "wb");
+  png_structp p = png_create_write_struct (PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
+  png_infop i = png_create_info_struct (p);
+  unsigned char *row = malloc ((size_t) w * 6);
+  int x, y;
+  png_init_io (p, f);
+  png_set_IHDR (p, i, (png_uint_32) w, (png_uint_32) h, 16, PNG_COLOR_TYPE_RGB, PNG_INTERLACE_NONE,
+                PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
+  png_write_info (p, i);
+  for (y = 0; y < h; y++)
+    {
+      for (x = 0; x < w * 3; x++)
+        {
+          uint16_t v = rgb[(size_t) y * w * 3 + x];
+          row[2 * x] = (unsigned char) (v >> 8);
+          row[2 * x + 1] = (unsigned char) v;
+        }
+      png_write_row (p, row);
+    }
+  png_write_end (p, i);
+  png_destroy_write_struct (&p, &i);
+  fclose (f);
+  free (row);
+}
+
+/* A picture read whole at 16 bits (thumbgen, THUMBGEN_DEEP); NULL if not. */
+static uint16_t *read16 (const char *path, int *w, int *h)
+{
+  char err[200];
+  thumbgen *t = thumbgen_start_ex (path, NULL, 1 << 30, 1, THUMBGEN_DEEP, err, sizeof err);
+  rgb16_image im;
+  int r;
+  if (!t)
+    return NULL;
+  while ((r = thumbgen_step (t, 64)) == 0)
+    ;
+  if (r < 0 || thumbgen_take16 (t, &im))
+    {
+      thumbgen_free (t);
+      return NULL;
+    }
+  thumbgen_free (t);
+  *w = im.w;
+  *h = im.h;
+  return im.rgb;
+}
+
+static int distinct16 (const uint16_t *v, size_t n, int step)
+{
+  static unsigned char seen[65536];
+  size_t i;
+  int k = 0;
+  memset (seen, 0, sizeof seen);
+  for (i = 0; i < n; i += (size_t) step)
+    if (!seen[v[i]])
+      {
+        seen[v[i]] = 1;
+        k++;
+      }
+  return k;
+}
+
+static void test_bits16 (const char *work)
+{
+  enum { W = 300, H = 40 };
+  static uint16_t src[W * H * 3];
+  char path[700], out[700], err[200];
+  int x, y, w = 0, h = 0, r, k;
+  uint16_t *back;
+  /* A faint ramp, as a stretched nebula's: 300 steps of 65536 wide. */
+  for (y = 0; y < H; y++)
+    for (x = 0; x < W; x++)
+      for (k = 0; k < 3; k++)
+        src[((size_t) y * W + x) * 3 + k] = (uint16_t) (20000 + x);
+  snprintf (path, sizeof path, "%s/ramp16.png", work);
+  png16_write (path, W, H, src);
+  back = read16 (path, &w, &h);
+  CHECK (back && w == W && h == H && !memcmp (back, src, sizeof src), "16 bits: a 16-bit PNG read at 16 bits, exactly");
+  free (back);
+  {
+    thumbgen *t = thumbgen_start (path, NULL, 1 << 30, 1, err, sizeof err);
+    rgb_image im;
+    while (t && (r = thumbgen_step (t, 64)) == 0)
+      ;
+    CHECK (t && !thumbgen_deep (t) && thumbgen_take (t, &im) == 0 && im.rgb[0] == 78 && im.rgb[(W - 1) * 3] == 79,
+           "16 bits: without asking, 8 (the ramp two levels of 256)");
+    if (t)
+      {
+        free (im.rgb);
+        thumbgen_free (t);
+      }
+  }
+  /* Stretched hard (Levels), exported at 16 bits: the ramp stays smooth. */
+  {
+    static const int fmts[2] = { EXPORT_PNG, EXPORT_TIFF };
+    recipe rc;
+    recipe_default (&rc);
+    {
+      /* A steep curve: its ends moved in, 0.30 of the range to black,
+         0.32 to white (the ramp is 0.305 to 0.31). */
+      recipe_curve *c = &rc.curve[CURVE_RGB];
+      recipe_curve_move (c, 1, 0.32f, 1.0f);
+      recipe_curve_move (c, 0, 0.30f, 0.0f);
+    }
+    for (k = 0; k < 2; k++)
+      {
+        export_opts o;
+        exporter *e;
+        char what[120];
+        memset (&o, 0, sizeof o);
+        o.format = fmts[k];
+        o.bits16 = 1;
+        snprintf (out, sizeof out, "%s/ramp-out16.%s", work, k ? "tif" : "png");
+        e = export_start (path, W, H, 1, &rc, out, &o, err, sizeof err);
+        while (e && (r = export_step (e, 64)) == 0)
+          ;
+        snprintf (what, sizeof what, "16 bits: exported as a 16-bit %s", k ? "TIFF" : "PNG");
+        CHECK (e && r == 1, what);
+        export_free (e);
+        back = read16 (out, &w, &h);
+        snprintf (what, sizeof what, "16 bits: the %s reads back at 16 bits, the ramp smooth (%d levels)", k ? "TIFF" : "PNG",
+                  back ? distinct16 (back, (size_t) W * 3, 3) : 0);
+        CHECK (back && w == W && h == H && distinct16 (back, (size_t) W * 3, 3) > 120, what);
+        if (back)
+        if (back)
+        if (back)
+          CHECK (back[0] < back[(W - 1) * 3] && back[(W - 1) * 3] - back[0] > 12000, "16 bits: ... and stretched across the range");
+        free (back);
+      }
+    /* At 8 bits out, from the 16-bit picture: many levels, not two. */
+    {
+      export_opts o;
+      exporter *e;
+      memset (&o, 0, sizeof o);
+      o.format = EXPORT_PNG;
+      snprintf (out, sizeof out, "%s/ramp-out8.png", work);
+      e = export_start (path, W, H, 1, &rc, out, &o, err, sizeof err);
+      while (e && (r = export_step (e, 64)) == 0)
+        ;
+      export_free (e);
+      back = read16 (out, &w, &h);    /* (an 8-bit PNG isn't kept at 16: NULL) */
+      CHECK (!back, "16 bits: an 8-bit PNG isn't read at 16 bits");
+      free (back);
+      {
+        thumbgen *t = thumbgen_start (out, NULL, 1 << 30, 1, err, sizeof err);
+        rgb_image im;
+        static unsigned char seen[256];
+        int n = 0;
+        while (t && (r = thumbgen_step (t, 64)) == 0)
+          ;
+        if (t && thumbgen_take (t, &im) == 0)
+          {
+            memset (seen, 0, sizeof seen);
+            for (x = 0; x < W; x++)
+              if (!seen[im.rgb[x * 3]]++)
+                n++;
+            free (im.rgb);
+          }
+        thumbgen_free (t);
+        CHECK (n > 50, "16 bits: adjusted at 16 bits and saved at 8, the ramp has every level it spans (not two)");
+      }
+    }
+  }
+}
+
 int main (int argc, char **argv)
 {
   bus_trap_install ();
@@ -3363,6 +3590,7 @@ int main (int argc, char **argv)
   test_presence ();
   test_export_exif (argv[1]);
   test_tiff (argv[1]);
+  test_bits16 (argv[1]);
   printf ("test_develop: %d checks, %d failed\n", checks, fails);
   return fails != 0;
 }

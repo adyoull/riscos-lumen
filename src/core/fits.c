@@ -878,6 +878,32 @@ int fits_stretch_lut (const fits_stats *st, double amount, double black, unsigne
   return stretch;
 }
 
+int fits_stretch_lut16 (const fits_stats *st, double amount, double black, uint16_t lut[3][65536])
+{
+  double c0[3], m[3];
+  int c, stretch = 1;
+  for (c = 0; c < st->nch; c++)
+    if (fits_stretch_params_ex (st->med[c], st->mad[c], amount, black, &c0[c], &m[c]))
+      stretch = 0;
+  for (c = 0; c < 3; c++)
+    {
+      int cc = c < st->nch ? c : 0, k;
+      if (c >= st->nch && c > 0)
+        {
+          memcpy (lut[c], lut[0], 65536 * sizeof lut[0][0]);
+          continue;
+        }
+      for (k = 0; k < 65536; k++)
+        {
+          double v = k / 65535.0;
+          if (stretch)
+            v = v <= c0[cc] ? 0 : fits_mtf (m[cc], (v - c0[cc]) / (1 - c0[cc]));
+          lut[c][k] = (uint16_t) (v * 65535 + 0.5);
+        }
+    }
+  return stretch;
+}
+
 void fits_reader_stats (const fits_reader *r, fits_stats *st)
 {
   int c;

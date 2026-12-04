@@ -51,5 +51,8 @@ int cms_profile_describe (const char *path, char *desc, size_t dn, char *space, 
    8-bit RGB converted in place. */
 void cms_srgb_to_prophoto (unsigned char *rgb, size_t n);
 void cms_prophoto_to_srgb (unsigned char *rgb, size_t n);
+/* The same at 16 bits a sample. */
+void cms_srgb16_to_prophoto (uint16_t *rgb, size_t n);
+void cms_prophoto16_to_srgb (uint16_t *rgb, size_t n);
 
 #endif

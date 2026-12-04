@@ -55,6 +55,12 @@ struct exporter
   uint16_t *lin;                       /* BAND rows after geometry */
   uint32_t *px;                        /* BAND rows developed */
   unsigned char *row;                  /* one RGB row for the encoder */
+  /* 16 bits: a picture read at 16 bits is kept so (linear), and adjusted
+     from that; written at 16 bits (TIFF and PNG) from px16. */
+  uint16_t *src16;                     /* the picture, linear, when it came at 16 bits */
+  int out16;                           /* writing 16 bits a sample */
+  uint16_t *px16;                      /* BAND rows developed, as seen */
+  uint16_t *row16;                     /* one row for the encoder */
   FILE *f;
   /* JPEG */
   struct jpeg_compress_struct jc;
@@ -242,7 +248,8 @@ exporter *export_start (const char *src, int src_w, int src_h, int orientation,
     decode_side = 1 << 30;
   rawjob_set_raw_noise ((int) r->v[P_NOISE_RAW]);   /* a raw photo's own noise reduction, in the plug-in */
   thumbgen_set_fits_stretch (r->v[P_FITS_AMOUNT], r->v[P_FITS_BLACK]);   /* a FITS picture's stretch */
-  e->tg = thumbgen_start (src, NULL, decode_side, orientation, err, errlen);
+  e->out16 = e->o.bits16 && (e->o.format == EXPORT_TIFF || e->o.format == EXPORT_PNG);
+  e->tg = thumbgen_start_ex (src, NULL, decode_side, orientation, THUMBGEN_DEEP, err, errlen);
   thumbgen_set_fits_stretch (100, 0);
   rawjob_set_raw_noise (0);
   if (!e->tg)
@@ -334,7 +341,7 @@ static int open_output (exporter *e)
     }
   else if (e->o.format == EXPORT_TIFF)
     {
-      e->tw = tiff_write_start (e->f, e->g.ow, e->g.oh, e->err, sizeof e->err);
+      e->tw = tiff_write_start_bits (e->f, e->g.ow, e->g.oh, e->out16 ? 16 : 8, e->err, sizeof e->err);
       if (!e->tw)
         return -1;
       {
@@ -356,7 +363,7 @@ static int open_output (exporter *e)
       if (setjmp (png_jmpbuf (e->png)))
         return -1;
       png_init_io (e->png, e->f);
-      png_set_IHDR (e->png, e->pinfo, (png_uint_32) e->g.ow, (png_uint_32) e->g.oh, 8, PNG_COLOR_TYPE_RGB,
+      png_set_IHDR (e->png, e->pinfo, (png_uint_32) e->g.ow, (png_uint_32) e->g.oh, e->out16 ? 16 : 8, PNG_COLOR_TYPE_RGB,
                     PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
       if (colour_has_profile (e->o.colour))
         {
@@ -439,6 +446,41 @@ static int write_rows (exporter *e, int y0, int y1, const uint32_t *band)
   return 0;
 }
 
+/* The same at 16 bits (TIFF and PNG). */
+static int write_rows16 (exporter *e, int y0, int y1, const uint16_t *band)
+{
+  volatile int y;
+  int x;
+  for (y = y0; y < y1; y++)
+    {
+      memcpy (e->row16, band + (size_t) (y - y0) * e->g.ow * 3, (size_t) e->g.ow * 3 * sizeof *e->row16);
+      colour_row16_from_srgb (e->o.colour, e->row16, e->g.ow);
+      if (e->o.format == EXPORT_TIFF)
+        {
+          if (tiff_write_row16 (e->tw, e->row16))
+            {
+              snprintf (e->err, sizeof e->err, "%s", tiff_write_error (e->tw));
+              return -1;
+            }
+        }
+      else
+        {
+          /* PNG's samples are big-endian. */
+          unsigned char *b = (unsigned char *) e->row16;
+          for (x = 0; x < e->g.ow * 3; x++)
+            {
+              uint16_t v = e->row16[x];
+              b[2 * x] = (unsigned char) (v >> 8);
+              b[2 * x + 1] = (unsigned char) v;
+            }
+          if (setjmp (png_jmpbuf (e->png)))
+            return -1;
+          png_write_row (e->png, b);
+        }
+    }
+  return 0;
+}
+
 static int finish_output (exporter *e)
 {
   int bad = 0;
@@ -498,16 +540,29 @@ int export_step (exporter *e, int rows)
   if (e->tg)
     {
       int r = thumbgen_step (e->tg, rows);
+      rgb16_image i16;
       if (r == 0)
         return 0;
-      if (r < 0 || thumbgen_take (e->tg, &e->img))
+      if (r > 0 && thumbgen_deep (e->tg) && thumbgen_take16 (e->tg, &i16) == 0)
+        {
+          /* Read at 16 bits: kept so, linear, and adjusted from that. */
+          dev16_to_linear (i16.rgb, i16.rgb, (size_t) i16.w * i16.h);
+          e->src16 = i16.rgb;
+          e->img.w = i16.w;
+          e->img.h = i16.h;
+          e->img.rgb = NULL;
+        }
+      else if (r < 0 || thumbgen_take (e->tg, &e->img))
         {
           snprintf (e->err, sizeof e->err, "%s", thumbgen_error (e->tg));
           thumbgen_free (e->tg);
           e->tg = NULL;
           return e->done = -1;
         }
-      retouch_rgb8 (e->img.rgb, e->img.w, e->img.h, &e->r);   /* spots, on the photo upright */
+      if (e->src16)
+        retouch_lin (e->src16, e->img.w, e->img.h, &e->r);
+      else
+        retouch_rgb8 (e->img.rgb, e->img.w, e->img.h, &e->r);   /* spots, on the photo upright */
       if (e->full_w <= 0 || e->full_h <= 0)
         {
           /* The original's size wasn't known: decoded whole, so this is it
@@ -530,7 +585,10 @@ int export_step (exporter *e, int rows)
                 snprintf (e->err, sizeof e->err, "Not enough memory");
                 return e->done = -1;
               }
-            dev_lummap_rgb8 (m, e->img.rgb, e->img.w, e->img.h);
+            if (e->src16)
+              dev_lummap_lin (m, e->src16, e->img.w, e->img.h);
+            else
+              dev_lummap_rgb8 (m, e->img.rgb, e->img.w, e->img.h);
             develop_mask (e->dev, m, &e->g, e->img.w, e->img.h);
             free (m);
           }
@@ -574,9 +632,17 @@ int export_step (exporter *e, int rows)
         }
       }
       e->lin = malloc ((size_t) e->g.ow * (e->band + 2 * e->margin) * 6);
-      e->px = malloc ((size_t) e->g.ow * (e->band + 2 * e->margin) * 4);
-      e->row = malloc ((size_t) e->g.ow * 3);
-      if (!e->lin || !e->px || !e->row)
+      if (e->out16)
+        {
+          e->px16 = malloc ((size_t) e->g.ow * (e->band + 2 * e->margin) * 6);
+          e->row16 = malloc ((size_t) e->g.ow * 6);
+        }
+      else
+        {
+          e->px = malloc ((size_t) e->g.ow * (e->band + 2 * e->margin) * 4);
+          e->row = malloc ((size_t) e->g.ow * 3);
+        }
+      if (!e->lin || (e->out16 ? !e->px16 || !e->row16 : !e->px || !e->row))
         {
           snprintf (e->err, sizeof e->err, "Not enough memory");
           return e->done = -1;
@@ -592,8 +658,31 @@ int export_step (exporter *e, int rows)
          below (as far as the picture goes), sharpened, and its middle written. */
       int a = e->y - e->margin < 0 ? 0 : e->y - e->margin;
       int b = y1 + e->margin > e->g.oh ? e->g.oh : y1 + e->margin;
-      geom_rows_rgb8 (&e->g, e->img.rgb, dev_srgb_to_linear (), e->lin, a, b, a);
+      if (e->src16)
+        geom_region16 (&e->g, e->src16, e->lin, 0, a, e->g.ow, b - a);
+      else
+        geom_rows_rgb8 (&e->g, e->img.rgb, dev_srgb_to_linear (), e->lin, a, b, a);
       develop_region (e->dev, e->g.ow, e->g.oh, 0, a);
+      if (e->out16)
+        {
+          develop_rows16 (e->dev, e->lin, e->g.ow, 0, b - a, e->px16);
+          if ((e->nlum > 0 || e->ncol > 0) && denoise48 (e->px16, e->g.ow, b - a, e->nlum, e->ncol, e->nscale))
+            {
+              snprintf (e->err, sizeof e->err, "Not enough memory");
+              return e->done = -1;
+            }
+          if ((e->sharp > 0 && sharpen48 (e->px16, e->g.ow, b - a, e->sharp, e->sigma))
+              || (e->osharp > 0 && sharpen48 (e->px16, e->g.ow, b - a, e->osharp, e->osigma)))
+            {
+              snprintf (e->err, sizeof e->err, "Not enough memory");
+              return e->done = -1;
+            }
+          if (write_rows16 (e, e->y, y1, e->px16 + (size_t) (e->y - a) * e->g.ow * 3))
+            return e->done = -1;
+          rows -= y1 - e->y;
+          e->y = y1;
+          continue;
+        }
       develop_rows (e->dev, e->lin, e->g.ow, 0, b - a, e->px, NULL);
       if ((e->nlum > 0 || e->ncol > 0) && denoise32 (e->px, e->g.ow, b - a, e->nlum, e->ncol, e->nscale))
         {
@@ -664,6 +753,9 @@ void export_free (exporter *e)
   if (e->done != 1 && e->created)
     remove (e->dst);
   free (e->img.rgb);
+  free (e->src16);
+  free (e->px16);
+  free (e->row16);
   free (e->lin);
   free (e->px);
   free (e->row);

@@ -290,7 +290,84 @@ struct thumbgen
   long long tee_size;
   /* A sprite: read whole (sprite.c), then given to the scaler a row at a time */
   rgb_image spr;
+  /* 16 bits a sample (THUMBGEN_DEEP): kept so through the scaler (out16) */
+  int want_deep, deep, ppm16;
+  uint16_t *drow;                      /* one row at 16 bits (RGBA, or RGB) */
+  uint16_t *deep_out;                  /* finished, turned: as seen, 0-65535 */
+  uint16_t (*flut)[65536];             /* a big FITS picture's stretch to 16 bits, as read */
 };
+
+/* The scaler kept at 16 bits; one row at 16 bits (RGBA). */
+static int go_deep (thumbgen *t)
+{
+  if (scaler_use16 (&t->sc))
+    return -1;
+  free (t->sc.out);
+  t->sc.out = NULL;
+  t->drow = malloc ((size_t) t->sc.sw * 4 * sizeof *t->drow);
+  if (!t->drow)
+    return -1;
+  t->deep = 1;
+  return 0;
+}
+
+/* RGBA to RGB over Lumen's dark grey, at 16 bits (in place). */
+static void flatten16 (uint16_t *row, int w)
+{
+  int x;
+  for (x = 0; x < w; x++)
+    {
+      uint32_t a = row[4 * x + 3], bg = 0x3C3C, na = 65535 - a;
+      row[3 * x] = (uint16_t) (((uint64_t) row[4 * x] * a + (uint64_t) bg * na + 32767) / 65535);
+      row[3 * x + 1] = (uint16_t) (((uint64_t) row[4 * x + 1] * a + (uint64_t) bg * na + 32767) / 65535);
+      row[3 * x + 2] = (uint16_t) (((uint64_t) row[4 * x + 2] * a + (uint64_t) bg * na + 32767) / 65535);
+    }
+}
+
+#if defined(__arm__)
+#pragma GCC push_options
+#pragma GCC target ("fpu=neon")
+#include <arm_neon.h>
+/* (v * 255 + 32767) / 65535 eight at a time: with x that, x / 65535 is
+   exactly (x + (x >> 16) + 1) >> 16 for every 16-bit v. How many done. */
+static size_t to8_neon (const uint16_t *in, unsigned char *out, size_t n)
+{
+  size_t i = 0;
+  const uint32x4_t half = vdupq_n_u32 (32768);   /* 32767 + the 1 */
+  for (; i + 8 <= n; i += 8)
+    {
+      uint16x8_t v = vld1q_u16 (in + i);
+      uint32x4_t lo = vmlal_n_u16 (vdupq_n_u32 (32767), vget_low_u16 (v), 255);
+      uint32x4_t hi = vmlal_n_u16 (vdupq_n_u32 (32767), vget_high_u16 (v), 255);
+      lo = vshrq_n_u32 (vaddq_u32 (vaddq_u32 (lo, vshrq_n_u32 (lo, 16)), vdupq_n_u32 (1)), 16);
+      hi = vshrq_n_u32 (vaddq_u32 (vaddq_u32 (hi, vshrq_n_u32 (hi, 16)), vdupq_n_u32 (1)), 16);
+      vst1_u8 (out + i, vmovn_u16 (vcombine_u16 (vmovn_u32 (lo), vmovn_u32 (hi))));
+    }
+  (void) half;
+  return i;
+}
+
+/* A 16-bit PPM row's bytes (big-endian) to samples, eight at a time. */
+static int ppm_swap_neon (const unsigned char *b, uint16_t *o, int n)
+{
+  int i = 0;
+  for (; i + 8 <= n; i += 8)
+    vst1q_u16 (o + i, vreinterpretq_u16_u8 (vrev16q_u8 (vld1q_u8 (b + 2 * i))));
+  return i;
+}
+#pragma GCC pop_options
+#endif
+
+void img_16_to_8 (const uint16_t *in, unsigned char *out, size_t n)
+{
+  size_t i = 0;
+#if defined(__arm__)
+  if (simd_neon ())
+    i = to8_neon (in, out, n * 3);
+#endif
+  for (; i < n * 3; i++)
+    out[i] = (unsigned char) ((in[i] * 255u + 32767u) / 65535u);
+}
 
 /* The copy in the scratch cache: finished (kept if whole) or thrown away. */
 static void fits_tee_end (thumbgen *t, int read_all)
@@ -599,12 +676,47 @@ static int start_tiff (thumbgen *t, const char *src)
         }
     }
   t->row = malloc ((size_t) w * 4);
-  if (!t->row || scaler_init (&t->sc, (int) w, (int) h, t->max_side))
+  if (!t->row || scaler_init (&t->sc, (int) w, (int) h, t->max_side)
+      || (t->want_deep && t->tif_simple && bps == 16 && photo != PHOTOMETRIC_PALETTE && go_deep (t)))
     {
       seterr (t, "Not enough memory for the thumbnail");
       return -1;
     }
   return 0;
+}
+
+/* A 16-bit line (RGB or grey, perhaps with alpha) to RGB at 16 bits in t->drow. */
+static void tiff_line_to_rgb16 (thumbgen *t)
+{
+  int x, w = t->sc.sw, spp = t->tif_spp, k;
+  int colours = t->tif_photo == PHOTOMETRIC_RGB ? 3 : 1;
+  const uint16_t *b16 = (const uint16_t *) (const void *) t->tif_line;
+  uint16_t *o = t->drow;
+  for (x = 0; x < w; x++)
+    {
+      uint32_t v[4], a = 65535;
+      for (k = 0; k < colours + t->tif_alpha && k < 4; k++)
+        v[k] = b16[(size_t) x * spp + k];
+      if (t->tif_alpha)
+        a = v[colours];
+      if (colours == 1)
+        {
+          if (t->tif_photo == PHOTOMETRIC_MINISWHITE)
+            v[0] = 65535 - v[0];
+          v[1] = v[2] = v[0];
+        }
+      if (t->tif_assoc && a > 0 && a < 65535)
+        for (k = 0; k < 3; k++)
+          {
+            uint32_t c = (uint32_t) (((uint64_t) v[k] * 65535 + a / 2) / a);
+            v[k] = c > 65535 ? 65535 : c;
+          }
+      o[4 * x] = (uint16_t) v[0];
+      o[4 * x + 1] = (uint16_t) v[1];
+      o[4 * x + 2] = (uint16_t) v[2];
+      o[4 * x + 3] = (uint16_t) a;
+    }
+  flatten16 (o, w);
 }
 
 /* Opaque RGB or grey, 8 or 16 bits: straight to RGB, with NEON where the
@@ -745,6 +857,13 @@ static int step_tiff (thumbgen *t, int rows)
               tiff_seterr (t, "This TIFF file is damaged");
               return -1;
             }
+          if (t->deep)
+            {
+              tiff_line_to_rgb16 (t);
+              colour_row16_to_srgb (t->cs, t->drow, w);
+              scaler_row16 (&t->sc, t->y++, t->drow);
+              continue;
+            }
           if (!tiff_line_to_rgb (t))
             {
               tiff_line_to_rgba (t);
@@ -841,13 +960,15 @@ static int start_ppm (thumbgen *t)
   w = ppm_number (t);
   h = ppm_number (t);
   maxval = ppm_number (t);
-  if (w <= 0 || h <= 0 || maxval != 255)
+  if (w <= 0 || h <= 0 || (maxval != 255 && maxval != 65535))
     {
       seterr (t, "Not a picture the raw plug-in made");
       return -1;
     }
-  t->row = malloc ((size_t) w * 3);
-  if (!t->row || scaler_init (&t->sc, w, h, t->max_side))
+  t->ppm16 = maxval == 65535;          /* 16 bits a sample, big-endian (LumenRaw 1.6) */
+  t->row = malloc ((size_t) w * 3 * (t->ppm16 ? 2 : 1));
+  if (!t->row || scaler_init (&t->sc, w, h, t->max_side)
+      || (t->ppm16 && (t->want_deep ? go_deep (t) : !(t->drow = malloc ((size_t) w * 4 * sizeof *t->drow)))))
     {
       seterr (t, "Not enough memory for the thumbnail");
       return -1;
@@ -855,10 +976,48 @@ static int start_ppm (thumbgen *t)
   return 0;
 }
 
+/* A 16-bit PPM row (big-endian) at bytes into t->drow, then to the scaler
+   at 16 bits, or narrowed to 8. */
+static void ppm_row16 (thumbgen *t, const unsigned char *b)
+{
+  int i = 0, n = t->sc.sw * 3;
+#if defined(__arm__)
+  if (simd_neon ())
+    i = ppm_swap_neon (b, t->drow, n);
+#endif
+  for (; i < n; i++)
+    t->drow[i] = (uint16_t) (b[2 * i] << 8 | b[2 * i + 1]);
+  if (t->deep)
+    scaler_row16 (&t->sc, t->y++, t->drow);
+  else
+    {
+      img_16_to_8 (t->drow, t->row, (size_t) t->sc.sw);
+      scaler_row (&t->sc, t->y++, t->row);
+    }
+}
+
 static int step_ppm (thumbgen *t, int rows)
 {
   while (rows-- > 0 && t->y < t->sc.sh)
     {
+      if (t->ppm16)
+        {
+          size_t n = (size_t) t->sc.sw * 6;
+          if (t->mem && t->mem_len - t->mem_pos >= n)
+            {
+              ppm_row16 (t, t->mem + t->mem_pos);
+              t->mem_pos += n;
+              continue;
+            }
+          /* (t->row is big enough for a 16-bit row's bytes) */
+          if (ppm_read (t, t->row, n))
+            {
+              seterr (t, "The raw plug-in's picture is cut short");
+              return -1;
+            }
+          ppm_row16 (t, t->row);       /* (all read into drow before t->row is written) */
+          continue;
+        }
       if (t->mem && t->mem_len - t->mem_pos >= (size_t) t->sc.sw * 3)
         {
           /* straight from the plug-in's memory, no copy */
@@ -951,16 +1110,24 @@ static int start_png (thumbgen *t)
   }
 #endif
   png_set_expand (t->png);
-  png_set_strip_16 (t->png);
+  if (t->want_deep && depth == 16)
+    {
+      static const int one = 1;
+      t->deep = 1;                     /* (go_deep below, once the scaler is made) */
+      if (*(const char *) &one)
+        png_set_swap (t->png);         /* PNG is big-endian */
+    }
+  else
+    png_set_strip_16 (t->png);
   png_set_gray_to_rgb (t->png);
   if (!(ctype & PNG_COLOR_MASK_ALPHA) && !png_get_valid (t->png, t->pinfo, PNG_INFO_tRNS))
-    png_set_filler (t->png, 0xFF, PNG_FILLER_AFTER);
+    png_set_filler (t->png, t->deep ? 0xFFFF : 0xFF, PNG_FILLER_AFTER);
   t->interlaced = ilace != PNG_INTERLACE_NONE;
   if (t->interlaced)
     png_set_interlace_handling (t->png);
   png_read_update_info (t->png, t->pinfo);
   t->row = malloc ((size_t) w * 4);
-  if (!t->row || scaler_init (&t->sc, (int) w, (int) h, t->max_side))
+  if (!t->row || scaler_init (&t->sc, (int) w, (int) h, t->max_side) || (t->deep && go_deep (t)))
     {
       seterr (t, "Not enough memory for the thumbnail");
       return -1;
@@ -1046,7 +1213,16 @@ static int start_fits (thumbgen *t, const char *src)
       seterr (t, "Not enough memory for the thumbnail");
       return -1;
     }
-  if (t->sc.tw == w && t->sc.th == hh && (long long) w * hh > FITS_LINEAR_MAX)
+  if (t->sc.tw == w && t->sc.th == hh && (long long) w * hh > FITS_LINEAR_MAX && t->want_deep)
+    {
+      /* The same at 16 bits: each row stretched to 16 bits as it's read. */
+      t->row16 = malloc ((size_t) w * 3 * sizeof *t->row16);
+      t->flut = malloc (sizeof *t->flut * 3);
+      ok = t->row16 && t->flut && go_deep (t) == 0;
+      if (ok)
+        fits_stretch_lut16 (&t->fstats, fits_amount / 100.0, fits_black / 100.0, t->flut);
+    }
+  else if (t->sc.tw == w && t->sc.th == hh && (long long) w * hh > FITS_LINEAR_MAX)
     {
       /* A big picture at its full size (100%, export): stretched as it is
          read, without a second copy at 16 bits. */
@@ -1058,6 +1234,7 @@ static int start_fits (thumbgen *t, const char *src)
     {
       t->row16 = malloc ((size_t) w * 3 * sizeof *t->row16);
       ok = t->row16 && scaler_use16 (&t->sc) == 0;
+      t->deep = t->want_deep;          /* stretched to 16 bits when it's done */
     }
   if (!ok)
     {
@@ -1076,7 +1253,18 @@ static int step_fits (thumbgen *t, int rows)
           seterr (t, "This FITS file can't be read (cut short?)");
           return -1;
         }
-      if (t->row16)
+      if (t->flut)
+        {
+          int i, n = t->sc.sw;
+          for (i = 0; i < n; i++)
+            {
+              t->drow[3 * i] = t->flut[0][t->row16[3 * i]];
+              t->drow[3 * i + 1] = t->flut[1][t->row16[3 * i + 1]];
+              t->drow[3 * i + 2] = t->flut[2][t->row16[3 * i + 2]];
+            }
+          scaler_row16 (&t->sc, t->y++, t->drow);
+        }
+      else if (t->row16)
         scaler_row16 (&t->sc, t->y++, t->row16);
       else
         scaler_row (&t->sc, t->y++, t->row);
@@ -1100,6 +1288,39 @@ static int fits_stretch_into (const fits_stats *st, float amount, float black, c
       rgb[2] = lut[2][px[2]];
     }
   free (lut);
+  return 0;
+}
+
+int thumbgen_fits_render16 (const fits_linear *fl, float amount, float black, rgb16_image *img)
+{
+  uint16_t (*lut)[65536] = malloc (sizeof *lut * 3);
+  size_t i, n = (size_t) fl->w * fl->h;
+  const uint16_t *px = fl->px;
+  uint16_t *o;
+  img->w = fl->w;
+  img->h = fl->h;
+  img->rgb = malloc (n * 3 * sizeof *img->rgb);
+  if (!lut || !img->rgb)
+    {
+      free (lut);
+      free (img->rgb);
+      img->rgb = NULL;
+      return -1;
+    }
+  fits_stretch_lut16 (&fl->st, amount / 100.0, black / 100.0, lut);
+  for (i = 0, o = img->rgb; i < n; i++, px += 3, o += 3)
+    {
+      o[0] = lut[0][px[0]];
+      o[1] = lut[1][px[1]];
+      o[2] = lut[2][px[2]];
+    }
+  free (lut);
+  if (img_orient16 (img, fl->orientation))
+    {
+      free (img->rgb);
+      img->rgb = NULL;
+      return -1;
+    }
   return 0;
 }
 
@@ -1173,7 +1394,7 @@ static int step_png (thumbgen *t, int rows_in)
   if (t->interlaced)
     {
       /* Interlaced: read it whole in one step (rare for photos). */
-      size_t stride = (size_t) t->sc.sw * 4;
+      size_t stride = (size_t) t->sc.sw * 4 * (t->deep ? 2 : 1);
       unsigned char *all = malloc (stride * t->sc.sh);
       png_bytep *ptrs = malloc (sizeof *ptrs * t->sc.sh);
       int y;
@@ -1187,11 +1408,19 @@ static int step_png (thumbgen *t, int rows_in)
         ptrs[y] = all + stride * y;
       png_read_image (t->png, ptrs);
       for (y = 0; y < t->sc.sh; y++)
-        {
-          flatten (ptrs[y], t->sc.sw);
-          colour_row_to_srgb (t->cs, ptrs[y], t->sc.sw);
-          scaler_row (&t->sc, y, ptrs[y]);
-        }
+        if (t->deep)
+          {
+            uint16_t *r16 = (uint16_t *) (void *) ptrs[y];
+            flatten16 (r16, t->sc.sw);
+            colour_row16_to_srgb (t->cs, r16, t->sc.sw);
+            scaler_row16 (&t->sc, y, r16);
+          }
+        else
+          {
+            flatten (ptrs[y], t->sc.sw);
+            colour_row_to_srgb (t->cs, ptrs[y], t->sc.sw);
+            scaler_row (&t->sc, y, ptrs[y]);
+          }
       free (all);
       free (ptrs);
       t->y = t->sc.sh;
@@ -1199,6 +1428,14 @@ static int step_png (thumbgen *t, int rows_in)
   else
     while (rows-- > 0 && t->y < t->sc.sh)
       {
+        if (t->deep)
+          {
+            png_read_row (t->png, (png_bytep) t->drow, NULL);
+            flatten16 (t->drow, t->sc.sw);
+            colour_row16_to_srgb (t->cs, t->drow, t->sc.sw);
+            scaler_row16 (&t->sc, t->y++, t->drow);
+            continue;
+          }
         png_read_row (t->png, t->row, NULL);
         flatten (t->row, t->sc.sw);
         colour_row_to_srgb (t->cs, t->row, t->sc.sw);
@@ -1210,6 +1447,12 @@ static int step_png (thumbgen *t, int rows_in)
 thumbgen *thumbgen_start (const char *src, const char *dst, int max_side,
                           int orientation, char *err, size_t errlen)
 {
+  return thumbgen_start_ex (src, dst, max_side, orientation, 0, err, errlen);
+}
+
+thumbgen *thumbgen_start_ex (const char *src, const char *dst, int max_side, int orientation, int flags,
+                             char *err, size_t errlen)
+{
   unsigned char head[64];              /* enough for every fingerprint (a sprite file's is 56 bytes) */
   size_t got;
   thumbgen *t = calloc (1, sizeof *t);
@@ -1220,6 +1463,7 @@ thumbgen *thumbgen_start (const char *src, const char *dst, int max_side,
     }
   t->max_side = max_side;
   t->orientation = orientation;
+  t->want_deep = (flags & THUMBGEN_DEEP) != 0;
   snprintf (t->dst, sizeof t->dst, "%s", dst ? dst : "");
   t->f = fopen (src, "rb");
   if (!t->f)
@@ -1265,6 +1509,70 @@ thumbgen *thumbgen_start (const char *src, const char *dst, int max_side,
   return NULL;
 }
 
+/* Finished at 16 bits: stretched (a FITS picture kept linear, so it can
+   be stretched again: thumbgen_take_fits), turned, and the thumbnail
+   written if one was wanted. 1, or -1. */
+static int finish_deep (thumbgen *t)
+{
+  rgb16_image im;
+  size_t n = (size_t) t->sc.tw * t->sc.th, i;
+  im.w = t->sc.tw;
+  im.h = t->sc.th;
+  if (t->format == IMG_FITS && !t->flut)
+    {
+      uint16_t (*lut)[65536] = malloc (sizeof *lut * 3);
+      im.rgb = malloc (n * 3 * sizeof *im.rgb);
+      if (!lut || !im.rgb)
+        {
+          free (lut);
+          free (im.rgb);
+          seterr (t, "Not enough memory to stretch the FITS picture");
+          return -1;
+        }
+      fits_stretch_lut16 (&t->fstats, t->famount / 100.0, t->fblack / 100.0, lut);
+      for (i = 0; i < n; i++)
+        {
+          im.rgb[3 * i] = lut[0][t->sc.out16[3 * i]];
+          im.rgb[3 * i + 1] = lut[1][t->sc.out16[3 * i + 1]];
+          im.rgb[3 * i + 2] = lut[2][t->sc.out16[3 * i + 2]];
+        }
+      free (lut);
+    }
+  else
+    {
+      im.rgb = t->sc.out16;
+      t->sc.out16 = NULL;
+    }
+  if (img_orient16 (&im, t->orientation))
+    {
+      free (im.rgb);
+      seterr (t, "Not enough memory to rotate the picture");
+      return -1;
+    }
+  t->deep_out = im.rgb;
+  t->out_w = im.w;
+  t->out_h = im.h;
+  if (t->dst[0])
+    {
+      rgb_image i8;
+      int bad;
+      i8.w = im.w;
+      i8.h = im.h;
+      i8.rgb = malloc (n * 3);
+      if (!i8.rgb)
+        {
+          seterr (t, "Not enough memory for the thumbnail");
+          return -1;
+        }
+      img_16_to_8 (im.rgb, i8.rgb, n);
+      bad = img_save_jpeg (&i8, t->dst, 85, t->err, sizeof t->err);
+      free (i8.rgb);
+      if (bad)
+        return -1;
+    }
+  return 1;
+}
+
 int thumbgen_step (thumbgen *t, int rows)
 {
   int r;
@@ -1295,6 +1603,8 @@ int thumbgen_step (thumbgen *t, int rows)
   scaler_finish (&t->sc);
   if (t->format == IMG_FITS)
     fits_tee_end (t, 1);
+  if (t->deep)
+    return t->done = finish_deep (t);
   if (t->format == IMG_FITS && t->sc.out16
       && fits_stretch_into (&t->fstats, t->famount, t->fblack, t->sc.out16, (size_t) t->sc.tw * t->sc.th, t->sc.out))
     {
@@ -1324,8 +1634,37 @@ const char *thumbgen_error (const thumbgen *t)
   return t->err;
 }
 
+int thumbgen_deep (const thumbgen *t)
+{
+  return t && t->done == 1 && t->deep_out != NULL;
+}
+
+int thumbgen_take16 (thumbgen *t, rgb16_image *img)
+{
+  if (!thumbgen_deep (t))
+    return -1;
+  img->w = t->out_w;
+  img->h = t->out_h;
+  img->rgb = t->deep_out;
+  t->deep_out = NULL;
+  return 0;
+}
+
 int thumbgen_take (thumbgen *t, rgb_image *img)
 {
+  if (t->done == 1 && t->deep_out)
+    {
+      size_t n = (size_t) t->out_w * t->out_h;
+      img->rgb = malloc (n * 3);
+      if (!img->rgb)
+        return -1;
+      img_16_to_8 (t->deep_out, img->rgb, n);
+      img->w = t->out_w;
+      img->h = t->out_h;
+      free (t->deep_out);
+      t->deep_out = NULL;
+      return 0;
+    }
   if (t->done != 1 || !t->sc.out)
     return -1;
   img->w = t->out_w;
@@ -1379,7 +1718,44 @@ void thumbgen_free (thumbgen *t)
   free (t->row);
   free (t->row16);
   free (t->spr.rgb);
+  free (t->drow);
+  free (t->deep_out);
+  free (t->flut);
   free (t);
+}
+
+int img_orient16 (rgb16_image *img, int o)
+{
+  int w = img->w, h = img->h, x, y, nw, nh;
+  uint16_t *out;
+  if (o <= 1 || o > 8)
+    return 0;
+  nw = (o >= 5) ? h : w;
+  nh = (o >= 5) ? w : h;
+  out = malloc ((size_t) w * h * 3 * sizeof *out);
+  if (!out)
+    return -1;
+  for (y = 0; y < h; y++)
+    for (x = 0; x < w; x++)
+      {
+        int dx, dy;
+        switch (o)
+          {
+          case 2: dx = w - 1 - x; dy = y; break;
+          case 3: dx = w - 1 - x; dy = h - 1 - y; break;
+          case 4: dx = x; dy = h - 1 - y; break;
+          case 5: dx = y; dy = x; break;
+          case 6: dx = h - 1 - y; dy = x; break;
+          case 7: dx = h - 1 - y; dy = w - 1 - x; break;
+          default: dx = y; dy = w - 1 - x; break;
+          }
+        memcpy (out + ((size_t) dy * nw + dx) * 3, img->rgb + ((size_t) y * w + x) * 3, 3 * sizeof *out);
+      }
+  free (img->rgb);
+  img->rgb = out;
+  img->w = nw;
+  img->h = nh;
+  return 0;
 }
 
 int img_orient (rgb_image *img, int o)
@@ -1414,6 +1790,77 @@ int img_orient (rgb_image *img, int o)
   img->rgb = out;
   img->w = nw;
   img->h = nh;
+  return 0;
+}
+
+static void png16_err (png_structp p, png_const_charp msg)
+{
+  char *e = png_get_error_ptr (p);
+  snprintf (e, 200, "PNG: %s", msg);
+  png_longjmp (p, 1);
+}
+
+int img_save_png16 (const rgb16_image *img, const char *path, char *err, size_t errlen)
+{
+  FILE *volatile f = fopen (path, "wb");
+  png_structp p;
+  png_infop info;
+  unsigned char *volatile row;
+  char e[200] = "";
+  int y, x, bad;
+  if (!f)
+    {
+      snprintf (err, errlen, "Can't write %s", path);
+      return -1;
+    }
+  row = malloc ((size_t) img->w * 6);
+  p = png_create_write_struct (PNG_LIBPNG_VER_STRING, e, png16_err, NULL);
+  info = p ? png_create_info_struct (p) : NULL;
+  if (!row || !info)
+    {
+      if (p)
+        png_destroy_write_struct (&p, info ? &info : NULL);
+      free (row);
+      fclose (f);
+      remove (path);
+      snprintf (err, errlen, "Not enough memory");
+      return -1;
+    }
+  if (setjmp (png_jmpbuf (p)))
+    {
+      png_destroy_write_struct (&p, &info);
+      free (row);
+      fclose (f);
+      remove (path);
+      snprintf (err, errlen, "%s", e[0] ? e : "PNG: can't write it");
+      return -1;
+    }
+  png_init_io (p, f);
+  png_set_IHDR (p, info, (png_uint_32) img->w, (png_uint_32) img->h, 16, PNG_COLOR_TYPE_RGB, PNG_INTERLACE_NONE,
+                PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
+  png_set_sRGB_gAMA_and_cHRM (p, info, PNG_sRGB_INTENT_PERCEPTUAL);
+  png_set_compression_level (p, 3);    /* quick: these are working copies */
+  png_write_info (p, info);
+  for (y = 0; y < img->h; y++)
+    {
+      const uint16_t *r = img->rgb + (size_t) y * img->w * 3;
+      for (x = 0; x < img->w * 3; x++)
+        {
+          row[2 * x] = (unsigned char) (r[x] >> 8);
+          row[2 * x + 1] = (unsigned char) r[x];
+        }
+      png_write_row (p, row);
+    }
+  png_write_end (p, info);
+  png_destroy_write_struct (&p, &info);
+  free (row);
+  bad = fclose (f) != 0;
+  if (bad)
+    {
+      remove (path);
+      snprintf (err, errlen, "Can't write %s (is the disc full?)", path);
+      return -1;
+    }
   return 0;
 }
 

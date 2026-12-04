@@ -1179,7 +1179,15 @@ static void remove_previews_of_gone (library *l, const cat_id *originals, int n)
     }
 }
 
+static int save_origin_any (library *l, const cat_origin *o, int noise, const rgb_image *img, const rgb16_image *i16);
+
 static int save_origin_noise (library *l, const cat_origin *o, int noise, const rgb_image *img)
+{
+  return save_origin_any (l, o, noise, img, NULL);
+}
+
+/* img (8 bits, a JPEG) or i16 (16 bits, a PNG: a photo that has them). */
+static int save_origin_any (library *l, const cat_origin *o, int noise, const rgb_image *img, const rgb16_image *i16)
 {
   char dir[1100], leaf[40], keep[40], path[1300], tmp[1300], e[200];
   preview_dir (l, o->id, dir, sizeof dir);
@@ -1195,7 +1203,7 @@ static int save_origin_noise (library *l, const cat_origin *o, int noise, const 
   /* Written under another name, then renamed: a preview half written (a
      power cut) is never taken for a whole one. */
   remove (tmp);
-  if (img_save_jpeg (img, tmp, PREVIEW_QUALITY, e, sizeof e))
+  if (i16 ? img_save_png16 (i16, tmp, e, sizeof e) : img_save_jpeg (img, tmp, PREVIEW_QUALITY, e, sizeof e))
     {
       snprintf (l->err, sizeof l->err, "Preview: %s", e);
       remove (tmp);
@@ -1208,7 +1216,7 @@ static int save_origin_noise (library *l, const cat_origin *o, int noise, const 
       remove (tmp);
       return -1;
     }
-  fsys_settype (path, FT_JPEG);
+  fsys_settype (path, i16 ? FT_PNG : FT_JPEG);
   remove_others (o->id, dir, keep);    /* out of date ones (other noise levels of this one are kept) */
   return 1;
 }
@@ -1221,6 +1229,14 @@ static int save_origin (library *l, const cat_origin *o, const rgb_image *img)
 int lib_preview_save (library *l, cat_id original, const rgb_image *img)
 {
   return lib_preview_save_noise (l, original, 0, img);
+}
+
+int lib_preview_save16_noise (library *l, cat_id original, int noise, const rgb16_image *img)
+{
+  cat_origin o;
+  if (cat_origin_of (l->db, original, &o) != 1 || !lib_preview_wanted (l, o.format, o.path))
+    return 0;
+  return save_origin_any (l, &o, noise, NULL, img);
 }
 
 int lib_preview_save_noise (library *l, cat_id original, int noise, const rgb_image *img)
@@ -1238,10 +1254,17 @@ static int preview_step (library *l)
     {
       int r = thumbgen_step (l->pv_tg, ROWS_PER_STEP * 2);
       rgb_image img;
+      rgb16_image i16;
       cat_origin o;
       if (r == 0)
         return 0;
-      if (r > 0 && thumbgen_take (l->pv_tg, &img) == 0)
+      if (r > 0 && thumbgen_deep (l->pv_tg) && thumbgen_take16 (l->pv_tg, &i16) == 0)
+        {
+          if (cat_origin_of (l->db, l->pv_original, &o) == 1)
+            r = save_origin_any (l, &o, 0, NULL, &i16);
+          free (i16.rgb);
+        }
+      else if (r > 0 && thumbgen_take (l->pv_tg, &img) == 0)
         {
           /* Kept only if the original is still as it was when started. */
           if (cat_origin_of (l->db, l->pv_original, &o) == 1)
@@ -1272,7 +1295,7 @@ static int preview_step (library *l)
           continue;
         /* Upright as the Viewer shows it: a raw's orientation comes from the
            plug-in, as the catalogue has it after its thumbnail. */
-        l->pv_tg = thumbgen_start (o.path, NULL, PREVIEW_SIDE, o.orientation, e, sizeof e);
+        l->pv_tg = thumbgen_start_ex (o.path, NULL, PREVIEW_SIDE, o.orientation, THUMBGEN_DEEP, e, sizeof e);
         if (!l->pv_tg)
           {
             snprintf (l->err, sizeof l->err, "Preview of %s: %s", fsys_leaf (o.path), e);

@@ -31,6 +31,8 @@ int denoise_margin (int lum, int col, double scale);
 /* In place on w x h 32bpp pixels (&00BBGGRR). 0, or -1 if out of memory
    (the pixels are then unchanged). */
 int denoise32 (uint32_t *px, int w, int h, int lum, int col, double scale);
+/* The same on 16-bit RGB (as seen, three a pixel), at 14 bits. */
+int denoise48 (uint16_t *rgb, int w, int h, int lum, int col, double scale);
 /* The amounts (0-100) for the noise in w x h 32bpp pixels at scale. */
 void denoise_estimate (const uint32_t *px, int w, int h, double scale, int *lum, int *col);
 

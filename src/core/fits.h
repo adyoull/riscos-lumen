@@ -95,6 +95,8 @@ void fits_reader_stats (const fits_reader *r, fits_stats *st);
    each colour (fits_stretch_params_ex's amount and black). 1 if it is
    stretched, 0 if shown as it is (already bright). */
 int fits_stretch_lut (const fits_stats *st, double amount, double black, unsigned char lut[3][65536]);
+/* The same to 16-bit values (as seen, 0-65535), for the 16-bit pipeline. */
+int fits_stretch_lut16 (const fits_stats *st, double amount, double black, uint16_t lut[3][65536]);
 /* How many times the file has been read from (rows are read a block at
    a time). */
 long fits_reader_reads (const fits_reader *r);

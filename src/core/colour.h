@@ -17,6 +17,7 @@
 #ifndef LUMEN_COLOUR_H
 #define LUMEN_COLOUR_H
 #include <stddef.h>
+#include <stdint.h>
 
 /* CS_PROPHOTO: ProPhoto RGB (ROMM), converted through cms.h. */
 enum { CS_SRGB, CS_ADOBE, CS_P3, CS_OTHER, CS_PROPHOTO };
@@ -38,6 +39,9 @@ const char *colour_name (int cs);      /* "sRGB", "Adobe RGB (1998)", ... */
 void colour_row_to_srgb (int cs, unsigned char *rgb, int w);
 /* The other way, for exports: w pixels of 8-bit sRGB to cs. */
 void colour_row_from_srgb (int cs, unsigned char *rgb, int w);
+/* The same at 16 bits a sample (encoded, 0-65535). */
+void colour_row16_to_srgb (int cs, uint16_t *rgb, int w);
+void colour_row16_from_srgb (int cs, uint16_t *rgb, int w);
 /* An ICC profile for cs (CS_SRGB, CS_ADOBE or CS_P3) in out; its length,
    or 0 if cap is too small. COLOUR_ICC_MAX is always enough. */
 #define COLOUR_ICC_MAX 3072

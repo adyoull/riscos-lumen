@@ -13,6 +13,7 @@
 
 static uint16_t s2l[256];
 static uint8_t l2s[65536];
+static uint16_t *s2l16, *l2s16;        /* 16-bit, made when first wanted */
 static int recip[256];                 /* 65536 / (i + 1): vibrancy's relative spread without dividing */
 static uint32_t inv_span[256];         /* 2^32 / i rounded up: n / i as (n * inv_span[i]) >> 32, exactly, for n below 2^24 */
 static int tables_made;
@@ -44,6 +45,33 @@ static void make_tables (void)
 }
 
 const uint16_t *dev_srgb_to_linear (void) { make_tables (); return s2l; }
+
+static void make_tables16 (void)
+{
+  int i;
+  if (s2l16)
+    return;
+  s2l16 = malloc (65536 * sizeof *s2l16);
+  l2s16 = malloc (65536 * sizeof *l2s16);
+  if (!s2l16 || !l2s16)
+    abort ();                          /* 256 KB, at start: nothing can go on without */
+  for (i = 0; i < 65536; i++)
+    {
+      s2l16[i] = (uint16_t) lround (srgb_decode (i / 65535.0) * 65535);
+      l2s16[i] = (uint16_t) lround (srgb_encode (i / 65535.0) * 65535);
+    }
+}
+
+const uint16_t *dev_srgb16_to_linear (void) { make_tables16 (); return s2l16; }
+const uint16_t *dev_linear_to_srgb16 (void) { make_tables16 (); return l2s16; }
+
+void dev16_to_linear (const uint16_t *enc, uint16_t *lin, size_t pixels)
+{
+  size_t i;
+  make_tables16 ();
+  for (i = 0; i < pixels * 3; i++)
+    lin[i] = s2l16[enc[i]];
+}
 const uint8_t *dev_linear_to_srgb (void) { make_tables (); return l2s; }
 
 void dev_to_linear (const unsigned char *rgb, uint16_t *lin, size_t pixels)
@@ -105,11 +133,15 @@ void develop_prepare (develop *d, const recipe *r)
       curve_has[c] = has[c];
   }
   for (c = 0; c < 3; c++)
-    for (i = 0; i < DEV_LUT_SIZE; i++)
+    for (i = 0; i <= DEV_LUT_SIZE; i++)
       {
-        /* Each entry is sampled at the start of its range, so black (0)
-           and white (the last entry) are exact. */
-        double x = (double) i / (DEV_LUT_SIZE - 1), p;
+        /* Entry i is the value for 16 * i (read between entries, so the
+           tones are smooth at 16 bits, the faint end of a stretched
+           astronomy picture too); black (0) is exact, and the last is for
+           white. */
+        double x = i * 16.0 / 65535.0, p;
+        if (x > 1)
+          x = 1;
         x *= mul[c] * gain;
         p = srgb_encode (clamp01 (x));
         p = clamp01 ((p - black) / (white - black));
@@ -302,11 +334,19 @@ static inline void hsl_step (const develop *d, int *pr, int *pg, int *pb)
   *pb = B < 0 ? 0 : B > 65535 ? 65535 : B;
 }
 
+/* The tone table at v (0-65535): between the entries either side. */
+static inline __attribute__ ((always_inline)) int tone_at (const uint16_t *t, unsigned v)
+{
+  unsigned i = v >> 4, f = v & 15;
+  int a = t[i];
+  return a + (((int) t[i + 1] - a) * (int) f >> 4);
+}
+
 static inline __attribute__ ((always_inline)) void pixel (const develop *d, const uint16_t *s, int *r, int *g, int *b)
 {
-  int R = d->tone[0][s[0] >> (16 - DEV_LUT_BITS)];
-  int G = d->tone[1][s[1] >> (16 - DEV_LUT_BITS)];
-  int B = d->tone[2][s[2] >> (16 - DEV_LUT_BITS)];
+  int R = tone_at (d->tone[0], s[0]);
+  int G = tone_at (d->tone[1], s[1]);
+  int B = tone_at (d->tone[2], s[2]);
   if (d->sat != 65536 || d->vib != 0)
     {
       /* Rec. 709 luminance; unsigned: 65535 * 65536 only just fits 32 bits. */
@@ -748,7 +788,7 @@ static float row_ny2 (int fh, int y)
    the vignette's parts (vx NULL: none). */
 static inline __attribute__ ((always_inline))
 void row_pixel (const develop *d, const uint16_t *s, int x, int w, const unsigned *hsg, const unsigned *glw,
-                const int *vx, int vy, uint32_t *o, dev_hist *hist)
+                const int *vx, int vy, uint32_t *o, uint16_t *o16, dev_hist *hist)
 {
   int R, G, B;
   unsigned r, g, b;
@@ -775,6 +815,13 @@ void row_pixel (const develop *d, const uint16_t *s, int x, int w, const unsigne
     }
   if (vx)
     vignette_q (d, vx[x], vy, &R, &G, &B);
+  if (o16)
+    {
+      o16[3 * x] = l2s16[R];
+      o16[3 * x + 1] = l2s16[G];
+      o16[3 * x + 2] = l2s16[B];
+      return;
+    }
   r = l2s[R]; g = l2s[G]; b = l2s[B];
   o[x] = r | g << 8 | b << 16;
   if (hist)
@@ -797,7 +844,7 @@ void row_pixel (const develop *d, const uint16_t *s, int x, int w, const unsigne
    toning (row_pixel does those). Exactly the plain way's pixels. How many
    pixels it did. */
 static int row_neon (const develop *d, const uint16_t *s, int w, const unsigned *hsg, const unsigned *glw,
-                     const int *vx, int vy, uint32_t *o, dev_hist *hist)
+                     const int *vx, int vy, uint32_t *o, uint16_t *o16, dev_hist *hist)
 {
   int x, k, c, satvib = d->sat != 65536 || d->vib != 0;
   const uint32x4_t top = vdupq_n_u32 (65535);
@@ -807,20 +854,33 @@ static int row_neon (const develop *d, const uint16_t *s, int w, const unsigned 
     {
       uint16x4x3_t px = vld3_u16 (s);
       uint32_t idx[3][4] __attribute__ ((aligned (16))), lv[3][4] __attribute__ ((aligned (16)));
+      int32_t ta[3][4] __attribute__ ((aligned (16))), tb[3][4] __attribute__ ((aligned (16)));
       int32x4_t R, G, B;
       for (c = 0; c < 3; c++)
         {
           uint32x4_t v = vmovl_u16 (px.val[c]);
           if (hsg)
             v = vminq_u32 (vshrq_n_u32 (vmulq_u32 (v, vld1q_u32 (hsg + x)), 12), top);
-          vst1q_u32 (idx[c], vshrq_n_u32 (v, 16 - DEV_LUT_BITS));
+          vst1q_u32 (idx[c], v);
         }
+      /* The tone tables: the two entries either side looked up a lane at
+         a time (NEON has no gather), the step between them in the lanes. */
       for (c = 0; c < 3; c++)
         for (k = 0; k < 4; k++)
-          lv[c][k] = d->tone[c][idx[c][k]];
-      R = vreinterpretq_s32_u32 (vld1q_u32 (lv[0]));
-      G = vreinterpretq_s32_u32 (vld1q_u32 (lv[1]));
-      B = vreinterpretq_s32_u32 (vld1q_u32 (lv[2]));
+          {
+            const uint16_t *t = d->tone[c] + (idx[c][k] >> 4);
+            ta[c][k] = t[0];
+            tb[c][k] = t[1];
+          }
+      {
+        int32x4_t tone[3];
+        for (c = 0; c < 3; c++)
+          {
+            int32x4_t a = vld1q_s32 (ta[c]), f = vreinterpretq_s32_u32 (vandq_u32 (vld1q_u32 (idx[c]), vdupq_n_u32 (15)));
+            tone[c] = vaddq_s32 (a, vshrq_n_s32 (vmulq_s32 (vsubq_s32 (vld1q_s32 (tb[c]), a), f), 4));
+          }
+        R = tone[0]; G = tone[1]; B = tone[2];
+      }
       if (satvib)
         {
           uint32x4_t Yu = vmulq_n_u32 (vreinterpretq_u32_s32 (R), 13933u);
@@ -869,6 +929,16 @@ static int row_neon (const develop *d, const uint16_t *s, int w, const unsigned 
       vst1q_s32 ((int32_t *) lv[0], R);
       vst1q_s32 ((int32_t *) lv[1], G);
       vst1q_s32 ((int32_t *) lv[2], B);
+      if (o16)
+        {
+          for (k = 0; k < 4; k++)
+            {
+              o16[3 * (x + k)] = l2s16[lv[0][k]];
+              o16[3 * (x + k) + 1] = l2s16[lv[1][k]];
+              o16[3 * (x + k) + 2] = l2s16[lv[2][k]];
+            }
+          continue;
+        }
       for (k = 0; k < 4; k++)
         {
           unsigned r = l2s[lv[0][k]], g = l2s[lv[1][k]], b = l2s[lv[2][k]];
@@ -887,8 +957,8 @@ static int row_neon (const develop *d, const uint16_t *s, int w, const unsigned 
 #pragma GCC pop_options
 #endif
 
-void develop_rows (const develop *d, const uint16_t *src, int w, int y0, int y1,
-                   uint32_t *dst, dev_hist *hist)
+static void rows_impl (const develop *d, const uint16_t *src, int w, int y0, int y1,
+                       uint32_t *dst, uint16_t *dst16, dev_hist *hist)
 {
   int y, x, glow = d->glow && d->ggw;
   static unsigned *rowbuf;             /* a row's H&S gains, then the glow's red, green and blue */
@@ -927,11 +997,18 @@ void develop_rows (const develop *d, const uint16_t *src, int w, int y0, int y1,
   for (y = y0; y < y1; y++)
     {
       const uint16_t *s = src + (size_t) y * w * 3;
-      uint32_t *o = dst + (size_t) y * w;
+      uint32_t *o = dst ? dst + (size_t) y * w : NULL;
+      uint16_t *o16 = dst16 ? dst16 + (size_t) y * w * 3 : NULL;
       float ny2 = d->vig ? row_ny2 (d->fh, y + d->ry) : 0;
       int vrow = ny2 * 128 * 65536 > 300 * 65536.0f ? 300 * 65536 : (int) (ny2 * 128 * 65536);
       const unsigned *hsg = NULL, *glw = NULL;
       const int *vx = d->vig ? vcol : NULL;
+      if (d->identity && o16)
+        {
+          for (x = 0; x < w * 3; x++)
+            o16[x] = l2s16[s[x]];
+          continue;
+        }
       if (d->identity)
         {
           for (x = 0; x < w; x++, s += 3)
@@ -998,11 +1075,23 @@ void develop_rows (const develop *d, const uint16_t *src, int w, int y0, int y1,
       x = 0;
 #if defined(__arm__)
       if (simd_neon () && !d->hsl && !d->bw && !d->toning)
-        x = row_neon (d, s, w, hsg, glw, vx, vrow, o, hist);
+        x = row_neon (d, s, w, hsg, glw, vx, vrow, o, o16, hist);
 #endif
       for (; x < w; x++)
-        row_pixel (d, s + (size_t) x * 3, x, w, hsg, glw, vx, vrow, o, hist);
+        row_pixel (d, s + (size_t) x * 3, x, w, hsg, glw, vx, vrow, o, o16, hist);
     }
+}
+
+void develop_rows (const develop *d, const uint16_t *src, int w, int y0, int y1,
+                   uint32_t *dst, dev_hist *hist)
+{
+  rows_impl (d, src, w, y0, y1, dst, NULL, hist);
+}
+
+void develop_rows16 (const develop *d, const uint16_t *src, int w, int y0, int y1, uint16_t *dst)
+{
+  make_tables16 ();
+  rows_impl (d, src, w, y0, y1, NULL, dst, NULL);
 }
 
 int develop_image (const recipe *r, rgb_image *img)

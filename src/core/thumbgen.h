@@ -25,6 +25,12 @@ typedef struct thumbgen thumbgen;
    dst NULL: nothing is written; take the pixels with thumbgen_take. */
 thumbgen *thumbgen_start (const char *src, const char *dst, int max_side,
                           int orientation, char *err, size_t errlen);
+/* As thumbgen_start; flags THUMBGEN_DEEP: a picture with more than 8 bits
+   a sample (a 16-bit PNG, TIFF or PPM, or a FITS picture, stretched) is
+   kept at 16 bits, for thumbgen_take16 (thumbgen_take still gives 8). */
+#define THUMBGEN_DEEP 1
+thumbgen *thumbgen_start_ex (const char *src, const char *dst, int max_side, int orientation, int flags,
+                             char *err, size_t errlen);
 /* Decodes up to rows source rows. 0: more to do; 1: finished, dst written;
    -1: failed (message from thumbgen_error). */
 int thumbgen_step (thumbgen *t, int rows);
@@ -72,6 +78,19 @@ int thumbgen_take (thumbgen *t, rgb_image *img);
 /* An 8-bit RGB image, rows top-down, 3 bytes a pixel, no padding. */
 struct rgb_image { int w, h; unsigned char *rgb; };
 
+/* A 16-bit one: sRGB-encoded 0-65535, three a pixel. */
+typedef struct { int w, h; uint16_t *rgb; } rgb16_image;
+/* Once finished with THUMBGEN_DEEP: 1 if it was kept at 16 bits. */
+int thumbgen_deep (const thumbgen *t);
+/* Then hands it over (free img->rgb): 0, or -1 if it wasn't kept so (take
+   the 8-bit picture instead). Either this or thumbgen_take, not both. */
+int thumbgen_take16 (thumbgen *t, rgb16_image *img);
+/* As img_orient, at 16 bits. */
+int img_orient16 (rgb16_image *img, int orientation);
+/* 16 bits to 8, rounded: n pixels into out (n * 3 bytes). */
+void img_16_to_8 (const uint16_t *in, unsigned char *out, size_t n);
+
+
 /* A FITS picture as read, before its stretch: made smaller, linear
    0-65535 values, three a pixel, not yet turned (orientation). */
 typedef struct
@@ -88,12 +107,16 @@ int thumbgen_take_fits (thumbgen *t, fits_linear *fl);
    thumbgen_take would have given it read so: img->rgb to free. 0, or -1. */
 int thumbgen_fits_render (const fits_linear *fl, float amount, float black, rgb_image *img);
 void fits_linear_free (fits_linear *fl);
+/* thumbgen_fits_render at 16 bits (as seen, 0-65535). */
+int thumbgen_fits_render16 (const fits_linear *fl, float amount, float black, rgb16_image *img);
 
 /* Loads a (small) JPEG whole, e.g. a thumbnail for display. 0 on success;
    free img->rgb when done. */
 int img_load_jpeg (const char *path, rgb_image *img, char *err, size_t errlen);
 /* Writes img as a JPEG. 0 on success. */
 int img_save_jpeg (const rgb_image *img, const char *path, int quality, char *err, size_t errlen);
+/* Writes img as a 16-bit PNG (sRGB). 0 on success. */
+int img_save_png16 (const rgb16_image *img, const char *path, char *err, size_t errlen);
 /* Applies EXIF orientation 1-8 in place (may swap w and h). 0 on success. */
 int img_orient (rgb_image *img, int orientation);
 

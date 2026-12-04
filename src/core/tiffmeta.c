@@ -494,6 +494,7 @@ struct tiff_writer
 {
   FILE *f;
   int w, h, rows_per_strip, nstrips, y;
+  int bytes;                           /* a sample: 1, or 2 (16 bits) */
   unsigned long *offsets, *counts;
   unsigned char *strip;                /* this strip's rows, predicted */
   size_t strip_used;
@@ -614,6 +615,11 @@ static int write_at_end (tiff_writer *t, const unsigned char *p, size_t n)
 
 tiff_writer *tiff_write_start (FILE *f, int w, int h, char *err, size_t errlen)
 {
+  return tiff_write_start_bits (f, w, h, 8, err, errlen);
+}
+
+tiff_writer *tiff_write_start_bits (FILE *f, int w, int h, int bits, char *err, size_t errlen)
+{
   tiff_writer *t = calloc (1, sizeof *t);
   static const unsigned char hdr[8] = { 'I', 'I', 42, 0, 0, 0, 0, 0 };
   if (!t || w <= 0 || h <= 0)
@@ -625,7 +631,8 @@ tiff_writer *tiff_write_start (FILE *f, int w, int h, char *err, size_t errlen)
   t->f = f;
   t->w = w;
   t->h = h;
-  t->rows_per_strip = (int) (65536 / ((long) w * 3));
+  t->bytes = bits == 16 ? 2 : 1;
+  t->rows_per_strip = (int) (65536 / ((long) w * 3 * t->bytes));
   if (t->rows_per_strip < 1)
     t->rows_per_strip = 1;
   if (t->rows_per_strip > h)
@@ -633,7 +640,7 @@ tiff_writer *tiff_write_start (FILE *f, int w, int h, char *err, size_t errlen)
   t->nstrips = (h + t->rows_per_strip - 1) / t->rows_per_strip;
   t->offsets = calloc ((size_t) t->nstrips, sizeof *t->offsets);
   t->counts = calloc ((size_t) t->nstrips, sizeof *t->counts);
-  t->strip = malloc ((size_t) w * 3 * (size_t) t->rows_per_strip);
+  t->strip = malloc ((size_t) w * 3 * t->bytes * (size_t) t->rows_per_strip);
   if (!t->offsets || !t->counts || !t->strip)
     {
       tiff_write_free (t);
@@ -730,6 +737,54 @@ int tiff_write_row (tiff_writer *t, const unsigned char *rgb)
   return 0;
 }
 
+#if defined(__arm__)
+#pragma GCC push_options
+#pragma GCC target ("fpu=neon")
+#include <arm_neon.h>
+/* The 16-bit predictor eight samples at a time (from 3), stored
+   little-endian as ARM is. How far it got. */
+static int predict16_neon (const uint16_t *rgb, unsigned char *row, int n)
+{
+  int x = 3;
+  for (; x + 8 <= n; x += 8)
+    vst1q_u8 (row + 2 * x, vreinterpretq_u8_u16 (vsubq_u16 (vld1q_u16 (rgb + x), vld1q_u16 (rgb + x - 3))));
+  return x;
+}
+#pragma GCC pop_options
+#endif
+
+int tiff_write_row16 (tiff_writer *t, const uint16_t *rgb)
+{
+  unsigned char *row;
+  int x = 0, n = t->w * 3;
+  if (t->failed || t->y >= t->h || t->bytes != 2)
+    return -1;
+  row = t->strip + t->strip_used;
+  /* The horizontal predictor on 16-bit samples, stored little-endian. */
+#if defined(__arm__)
+  if (simd_neon () && n > 3)
+    {
+      for (x = 0; x < 3; x++)
+        {
+          row[2 * x] = (unsigned char) rgb[x];
+          row[2 * x + 1] = (unsigned char) (rgb[x] >> 8);
+        }
+      x = predict16_neon (rgb, row, n);
+    }
+#endif
+  for (; x < n; x++)
+    {
+      unsigned v = x < 3 ? rgb[x] : (unsigned) (uint16_t) (rgb[x] - rgb[x - 3]);
+      row[2 * x] = (unsigned char) v;
+      row[2 * x + 1] = (unsigned char) (v >> 8);
+    }
+  t->strip_used += (size_t) n * 2;
+  t->y++;
+  if (t->y % t->rows_per_strip == 0 || t->y == t->h)
+    return flush_strip (t);
+  return 0;
+}
+
 static entry *set (node *n, unsigned tag, unsigned type, unsigned long count, const void *data, size_t len)
 {
   entry *e;
@@ -816,7 +871,7 @@ int tiff_write_finish (tiff_writer *t)
     }
   set_long (n, TAG_WIDTH, (unsigned long) t->w);
   set_long (n, TAG_HEIGHT, (unsigned long) t->h);
-  put16 (bits, 8); put16 (bits + 2, 8); put16 (bits + 4, 8);
+  put16 (bits, 8 * t->bytes); put16 (bits + 2, 8 * t->bytes); put16 (bits + 4, 8 * t->bytes);
   set (n, TAG_BITS, 3, 3, bits, 6);
   set_short (n, TAG_COMPRESSION, 5);
   set_short (n, TAG_PHOTOMETRIC, 2);

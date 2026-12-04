@@ -14,6 +14,7 @@
 #define LUMEN_TIFFMETA_H
 #include <stddef.h>
 #include <stdio.h>
+#include <stdint.h>
 
 typedef struct
 {
@@ -52,6 +53,9 @@ void tiff_encoding (const tiff_meta *m, char *out, size_t n);
    icc, xmp and exif (an EXIF block's TIFF data) may be NULL. */
 typedef struct tiff_writer tiff_writer;
 tiff_writer *tiff_write_start (FILE *f, int w, int h, char *err, size_t errlen);
+/* bits 16: rows given with tiff_write_row16 (RGB, 16 bits a sample). */
+tiff_writer *tiff_write_start_bits (FILE *f, int w, int h, int bits, char *err, size_t errlen);
+int tiff_write_row16 (tiff_writer *t, const uint16_t *rgb);
 void tiff_write_extras (tiff_writer *t, const unsigned char *icc, size_t icc_len, const unsigned char *xmp,
                         size_t xmp_len, const unsigned char *exif, size_t exif_len);
 /* One row of 8-bit RGB, top first. 0, or -1 if it can't be written. */

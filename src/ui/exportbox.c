@@ -48,7 +48,7 @@ enum
   I_FIT, I_BOX_W, I_BOX_X, I_BOX_H, I_BOX_PX,
   I_COLOUR_LABEL, I_SRGB, I_ADOBE, I_P3,
   I_SHARP_LABEL, I_SH_NONE, I_SH_LOW, I_SH_STD, I_SH_HIGH,
-  I_NAMES_LABEL, I_NAMES, I_NAMES_HINT, I_TIFF, I_SPRITE, I_PROPHOTO, I_COUNT
+  I_NAMES_LABEL, I_NAMES, I_NAMES_HINT, I_TIFF, I_SPRITE, I_PROPHOTO, I_BITS16, I_COUNT
 };
 static const int size_choice[4] = { 0, 3840, 2048, 1024 };
 
@@ -59,7 +59,7 @@ static int win = -1, is_open;
 static char name[256] = "Photo", quality[4] = "90", sprite_name[16] = "file_c85";
 static char box_w_text[6] = "1920", box_h_text[6] = "1080", names[128] = "{name}";
 static int fit_on;                     /* Size: Fit in the box */
-static export_opts opts = { EXPORT_JPEG, 90, 0, APP_NAME " " LUMEN_VERSION, 0, 0, CS_SRGB, EXPORT_SHARP_NONE };
+static export_opts opts = { EXPORT_JPEG, 90, 0, APP_NAME " " LUMEN_VERSION, 0, 0, CS_SRGB, EXPORT_SHARP_NONE, 0 };
 static cat_id *box_ids;                /* the photos the box was opened for */
 static int box_n;
 static int dragging, save_ref;
@@ -94,7 +94,7 @@ static void icon_at (int *ic, int x0, int y0, int x1, int y1, unsigned flags,
 int exportbox_create (void)
 {
   static const char v_radio[] = "Sradiooff,radioon", v_name[] = "Pptr_write", v_num[] = "A0-9;Pptr_write";
-  static const char v_save[] = "R6,3", v_cancel[] = "R5,3";
+  static const char v_save[] = "R6,3", v_cancel[] = "R5,3", v_option[] = "Soptoff,opton";
   int b[22 + 8 * I_COUNT];
   int *ic = &b[22];
   memset (b, 0, sizeof b);
@@ -130,6 +130,8 @@ int exportbox_create (void)
   icon_at (ic + 8 * I_2048, 464, -312, 584, -268, T_RADIO | (2u << 16), "2048", v_radio, 5);
   icon_at (ic + 8 * I_1024, 598, -312, 718, -268, T_RADIO | (2u << 16), "1024", v_radio, 5);
   icon_at (ic + 8 * I_FIT, 196, -372, 330, -328, T_RADIO | (2u << 16), "Fit in", v_radio, 7);
+  /* 16 bits a colour: TIFF and PNG only (shaded for the others). */
+  icon_at (ic + 8 * I_BITS16, 754, -312, 990, -268, 0x1700B113u, "16 bits", v_option, 8);
   icon_at (ic + 8 * I_BOX_W, 344, -372, 454, -328, T_WRITE, box_w_text, v_num, (int) sizeof box_w_text);
   icon_at (ic + 8 * I_BOX_X, 454, -372, 494, -328, 0x17000119u, "\xD7", NULL, 2);   /* centred */
   icon_at (ic + 8 * I_BOX_H, 494, -372, 604, -328, T_WRITE, box_h_text, v_num, (int) sizeof box_h_text);
@@ -562,10 +564,10 @@ void exportbox_click (int *b)
     return;
   switch (i)
     {
-    case I_JPEG: opts.format = EXPORT_JPEG; update_sprite (); break;
-    case I_PNG: opts.format = EXPORT_PNG; update_sprite (); break;
-    case I_TIFF: opts.format = EXPORT_TIFF; update_sprite (); break;
-    case I_SPRITE: opts.format = EXPORT_SPRITE; update_sprite (); break;
+    case I_JPEG: opts.format = EXPORT_JPEG; update_sprite (); show_options (); break;
+    case I_PNG: opts.format = EXPORT_PNG; update_sprite (); show_options (); break;
+    case I_TIFF: opts.format = EXPORT_TIFF; update_sprite (); show_options (); break;
+    case I_SPRITE: opts.format = EXPORT_SPRITE; update_sprite (); show_options (); break;
     case I_FULL: case I_3840: case I_2048: case I_1024:
       opts.max_side = size_choice[i - I_FULL];
       fit_on = 0;
@@ -584,6 +586,7 @@ void exportbox_click (int *b)
     case I_P3: opts.colour = CS_P3; break;
     case I_PROPHOTO: opts.colour = CS_PROPHOTO; break;
     case I_SH_NONE: case I_SH_LOW: case I_SH_STD: case I_SH_HIGH: opts.out_sharpen = i - I_SH_NONE; break;
+    case I_BITS16: opts.bits16 = !opts.bits16; show_options (); break;
     case I_CANCEL: close_box (); break;
     case I_SAVE: save_clicked (); break;
     case I_FILE:
@@ -696,6 +699,14 @@ static void show_options (void)
       st[3] = 1 << 21;
       _swix (Wimp_SetIconState, _IN (1), st);
     }
+  {
+    /* 16 bits: ticked if chosen, shaded unless TIFF or PNG. */
+    int st[4], can = opts.format == EXPORT_TIFF || opts.format == EXPORT_PNG;
+    st[0] = win; st[1] = I_BITS16;
+    st[2] = (opts.bits16 ? 1 << 21 : 0) | (can ? 0 : 1 << 22);
+    st[3] = (1 << 21) | (1 << 22);
+    _swix (Wimp_SetIconState, _IN (1), st);
+  }
 }
 
 /* The Choices' starting settings (what was used last). */
@@ -708,6 +719,7 @@ void exportbox_use_prefs (const prefs *p)
   opts.quality = p->export_quality;
   opts.colour = colour_has_profile (p->export_colour) ? p->export_colour : CS_SRGB;
   opts.out_sharpen = p->export_sharpen >= 0 && p->export_sharpen <= 3 ? p->export_sharpen : 0;
+  opts.bits16 = p->export_bits16 != 0;
   snprintf (quality, sizeof quality, "%d", p->export_quality);
   snprintf (box_w_text, sizeof box_w_text, "%d", p->export_box_w > 0 ? p->export_box_w : 1920);
   snprintf (box_h_text, sizeof box_h_text, "%d", p->export_box_h > 0 ? p->export_box_h : 1080);
@@ -736,6 +748,7 @@ static void save_as_prefs (void)
   p.export_box_h = atoi (box_h_text);
   p.export_colour = opts.colour;
   p.export_sharpen = opts.out_sharpen;
+  p.export_bits16 = opts.bits16;
   snprintf (p.export_names, sizeof p.export_names, "%s", names);
   if (memcmp (&p, app_prefs (), sizeof p))
     app_keep_prefs (&p);

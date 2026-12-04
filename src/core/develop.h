@@ -58,7 +58,8 @@ typedef struct
 
 typedef struct
 {
-  uint16_t tone[3][DEV_LUT_SIZE];      /* linear in (top 12 bits) to linear out, per channel */
+  uint16_t tone[3][DEV_LUT_SIZE + 1];  /* linear in to linear out, per channel: entry i for 16 * i, read
+                                          between entries (the last for white, beyond 65535) */
   int hs;                              /* highlights or shadows set */
   float hs_hl, hs_sh;                  /* their amounts, 0-1 */
   int gw, gh;                          /* the gain grid */
@@ -86,6 +87,12 @@ typedef struct
 /* The shared conversions (built on first use). */
 const uint16_t *dev_srgb_to_linear (void);   /* 256 entries */
 const uint8_t *dev_linear_to_srgb (void);    /* 65536 entries */
+/* At 16 bits a sample (sRGB-encoded 0-65535 as the files that have them
+   hold it): 65536 entries each way. */
+const uint16_t *dev_srgb16_to_linear (void);
+const uint16_t *dev_linear_to_srgb16 (void);
+/* 16-bit sRGB-encoded RGB to 16-bit linear, n pixels (in place is fine). */
+void dev16_to_linear (const uint16_t *enc, uint16_t *lin, size_t pixels);
 
 void develop_prepare (develop *d, const recipe *r);
 
@@ -114,6 +121,10 @@ typedef struct { unsigned c[4][DEV_HIST_BINS]; } dev_hist;
    (&00BBGGRR), counting them into hist if not NULL. */
 void develop_rows (const develop *d, const uint16_t *src, int w, int y0, int y1,
                    uint32_t *dst, dev_hist *hist);
+
+/* As develop_rows, to 16-bit sRGB-encoded RGB (3 a pixel, w a row): for
+   16-bit exports. */
+void develop_rows16 (const develop *d, const uint16_t *src, int w, int y0, int y1, uint16_t *dst);
 
 /* In place, on an 8-bit sRGB image (thumbnails): tone only. */
 void develop_rgb8 (const develop *d, rgb_image *img);

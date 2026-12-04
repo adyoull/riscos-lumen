@@ -4,8 +4,9 @@
 /* handover.h: how a plug-in hands its developed picture to Lumen (shared
    by LumenRaw and LumenHEIF; static functions, included once by each).
 
-   As a file: a binary PPM (P6, 8 bits) written under another name and
-   renamed, so Lumen never sees half of it.
+   As a file: a binary PPM (P6, 8 bits, or 16 big-endian when Lumen asks
+   for them) written under another name and renamed, so Lumen never sees
+   half of it.
 
    In memory (plug-in API: decode's MEMORY argument, Lumen 0.0.38.7 and
    later): on RISC OS the same PPM is put in a dynamic area of its own,
@@ -29,7 +30,9 @@
 static int handover_area = -1;
 static size_t handover_len;
 
-static int handover_file (const char *path, const unsigned char *rgb, int w, int h)
+/* bytes: a sample's, 1 or 2 (16 bits, big-endian as PPM has them: the
+   caller's rgb is already so). */
+static int handover_file_bytes (const char *path, const unsigned char *rgb, int w, int h, int bytes)
 {
   char tmp[1100];
   FILE *f;
@@ -37,8 +40,8 @@ static int handover_file (const char *path, const unsigned char *rgb, int w, int
   f = fopen (tmp, "wb");
   if (!f)
     return -1;
-  fprintf (f, "P6\n%d %d\n255\n", w, h);
-  if (fwrite (rgb, (size_t) w * 3, (size_t) h, f) != (size_t) h)
+  fprintf (f, "P6\n%d %d\n%d\n", w, h, bytes == 2 ? 65535 : 255);
+  if (fwrite (rgb, (size_t) w * 3 * bytes, (size_t) h, f) != (size_t) h)
     {
       fclose (f);
       return -1;
@@ -75,24 +78,30 @@ static unsigned char *handover_new_area (size_t len)
 }
 
 /* The picture to Lumen: in memory if asked for and it can be, else as
-   the file path. 0 on success. */
-static int handover_write (const char *path, const unsigned char *rgb, int w, int h, int memory)
+   the file path. bytes 2: 16 bits a sample (big-endian). 0 on success. */
+static int handover_write_bytes (const char *path, const unsigned char *rgb, int w, int h, int memory, int bytes)
 {
   if (memory)
     {
       char head[40];
-      int hl = snprintf (head, sizeof head, "P6\n%d %d\n255\n", w, h);
-      size_t len = (size_t) hl + (size_t) w * h * 3;
+      int hl = snprintf (head, sizeof head, "P6\n%d %d\n%d\n", w, h, bytes == 2 ? 65535 : 255);
+      size_t len = (size_t) hl + (size_t) w * h * 3 * bytes;
       unsigned char *a = handover_new_area (len);
       if (a)
         {
           memcpy (a, head, (size_t) hl);
-          memcpy (a + hl, rgb, (size_t) w * h * 3);
+          memcpy (a + hl, rgb, (size_t) w * h * 3 * bytes);
           handover_len = len;
           return 0;
         }
     }
-  return handover_file (path, rgb, w, h);
+  return handover_file_bytes (path, rgb, w, h, bytes);
+}
+
+static int handover_write (const char *path, const unsigned char *rgb, int w, int h, int memory) __attribute__ ((unused));
+static int handover_write (const char *path, const unsigned char *rgb, int w, int h, int memory)
+{
+  return handover_write_bytes (path, rgb, w, h, memory, 1);
 }
 
 /* The INFO line for a picture in memory ("" for a file). */

@@ -234,6 +234,59 @@ int denoise32 (uint32_t *px, int w, int h, int lum, int col, double scale)
   return 0;
 }
 
+int denoise48 (uint16_t *rgb, int w, int h, int lum, int col, double scale)
+{
+  /* As denoise32, in 64ths of a level (14 bits, as int16 holds), the
+     thresholds the same in levels. */
+  double tl = LUM_MAX * (lum > 0 ? lum : 0) / 100, tc = COL_MAX * (col > 0 ? col : 0) / 100;
+  int nl = lum > 0 ? layers (tl, LUM_LAYERS, scale) : 0, nc = col > 0 ? layers (tc, COL_LAYERS, scale) : 0;
+  size_t n = (size_t) w * h, i;
+  int16_t *Y, *cb, *cr;
+  float *bufs;
+  if ((!nl && !nc) || w <= 0 || h <= 0)
+    return 0;
+  Y = malloc (n * 2 * 3);
+  bufs = malloc (n * sizeof *bufs * 4);
+  if (!Y || !bufs)
+    {
+      free (Y);
+      free (bufs);
+      return -1;
+    }
+  cb = Y + n;
+  cr = cb + n;
+  for (i = 0; i < n; i++)
+    {
+      int r = rgb[3 * i] >> 2, g = rgb[3 * i + 1] >> 2, b = rgb[3 * i + 2] >> 2;   /* 0-16383 */
+      int l = (r * 54 + g * 183 + b * 19) >> 8;
+      Y[i] = (int16_t) l;
+      cb[i] = (int16_t) (b - l);
+      cr[i] = (int16_t) (r - l);
+    }
+  /* A level is 16383 / 255 = 64.25 of these. */
+  if (nl)
+    shrink_channel (Y, w, h, tl * 64.25, nl, scale, bufs);
+  if (nc)
+    {
+      shrink_channel (cb, w, h, tc * 64.25, nc, scale, bufs);
+      shrink_channel (cr, w, h, tc * 64.25, nc, scale, bufs);
+    }
+  for (i = 0; i < n; i++)
+    {
+      int l = Y[i], r = l + cr[i], b = l + cb[i], g;
+      g = ((l << 8) - r * 54 - b * 19) / 183;
+      r = r < 0 ? 0 : r > 16383 ? 16383 : r;
+      g = g < 0 ? 0 : g > 16383 ? 16383 : g;
+      b = b < 0 ? 0 : b > 16383 ? 16383 : b;
+      rgb[3 * i] = (uint16_t) (r << 2 | r >> 12);
+      rgb[3 * i + 1] = (uint16_t) (g << 2 | g >> 12);
+      rgb[3 * i + 2] = (uint16_t) (b << 2 | b >> 12);
+    }
+  free (Y);
+  free (bufs);
+  return 0;
+}
+
 static int cmp_float (const void *a, const void *b)
 {
   float x = *(const float *) a, y = *(const float *) b;

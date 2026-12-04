@@ -70,11 +70,13 @@ static const char *const exportbox[40] = {
   "How files are named when several photos are exported: {name}, {n}, {nnn}, {date}, {year}, {month}, {day}, {time}, "
   "{project}, {camera}, {rating}, and any text of your own.",
   "An example name pattern. The parts a pattern can use: {name}, {n} (1, 2, 3...), {nnn} (001, 002...), {date}, {year}, {month}, {day}, {time}, {project}, {camera}, {rating}.",
-  "Saves TIFF files: no loss of quality, for editing and printing programs (8 bits a channel, LZW compressed).",
+  "Saves TIFF files: no loss of quality, for editing and printing programs (8 bits a channel, or 16; LZW compressed).",
   "Saves RISC OS Sprite files (16 million colours), for Paint and other RISC OS programs. Always sRGB, without the "
   "camera's details: they have nowhere to go in a sprite.",
   "ProPhoto RGB: the widest space, for editing programs and print services that ask for it (a profile goes in "
   "the file). Lumen's colours come through sRGB, so it adds none of its own.",
+  "16 bits a colour for TIFF and PNG files: 65,536 levels rather than 256, for editing further (a stretched astronomy "
+  "picture, a photo to be pushed hard) without banding. Twice the size.",
 };
 
 static const char *main_part (int part)

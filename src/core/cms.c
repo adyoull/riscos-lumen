@@ -334,6 +334,26 @@ void cms_srgb_to_prophoto (unsigned char *rgb, size_t n)
     cmsDoTransform (to_pp, rgb, rgb, (cmsUInt32Number) n);
 }
 
+static cmsHTRANSFORM to_pp16, from_pp16;
+
+void cms_srgb16_to_prophoto (uint16_t *rgb, size_t n)
+{
+  init ();
+  if (!to_pp16)
+    to_pp16 = cmsCreateTransform (srgb, TYPE_RGB_16, prophoto_profile (), TYPE_RGB_16, INTENT_RELATIVE_COLORIMETRIC, 0);
+  if (to_pp16 && n)
+    cmsDoTransform (to_pp16, rgb, rgb, (cmsUInt32Number) n);
+}
+
+void cms_prophoto16_to_srgb (uint16_t *rgb, size_t n)
+{
+  init ();
+  if (!from_pp16)
+    from_pp16 = cmsCreateTransform (prophoto_profile (), TYPE_RGB_16, srgb, TYPE_RGB_16, INTENT_RELATIVE_COLORIMETRIC, 0);
+  if (from_pp16 && n)
+    cmsDoTransform (from_pp16, rgb, rgb, (cmsUInt32Number) n);
+}
+
 void cms_prophoto_to_srgb (unsigned char *rgb, size_t n)
 {
   init ();

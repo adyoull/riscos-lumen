@@ -34,6 +34,7 @@ typedef struct
   int box_w, box_h;                    /* fit inside this box (0 x 0: no box); with max_side, both apply */
   int colour;                          /* CS_SRGB, CS_ADOBE or CS_P3 (colour.h): with a profile unless sRGB */
   int out_sharpen;                     /* EXPORT_SHARP_* */
+  int bits16;                          /* TIFF and PNG: 16 bits a sample (otherwise 8) */
 } export_opts;
 
 typedef struct exporter exporter;

@@ -419,7 +419,7 @@ static thumbgen *start_full (char *e, size_t en)
   rawjob_set_raw_noise (loaded_noise);
   rawjob_set_raw_quality (1);
   thumbgen_set_fits_stretch (loaded_amount, loaded_black);
-  t = thumbgen_start (photo_path, NULL, 1 << 30, photo_orientation, e, en);
+  t = thumbgen_start_ex (photo_path, NULL, 1 << 30, photo_orientation, THUMBGEN_DEEP, e, en);
   thumbgen_set_fits_stretch (100, 0);
   rawjob_set_raw_quality (0);
   rawjob_set_raw_noise (0);
@@ -433,6 +433,10 @@ static rgb_image zfull;
    file again (a raw developed again by the plug-in). zfull_stale: zfull
    is behind the recipe, made right when next it's looked at. */
 static unsigned char *zfull_orig;
+/* A photo read at 16 bits: zfull16 (linear) instead of zfull.rgb (zfull's
+   size still says how big), and its copy as decoded. */
+static uint16_t *zfull16, *zfull16_orig;
+#define ZFULL (zfull.rgb != NULL || zfull16 != NULL)
 static int zfull_retouched, zfull_stale;
 static geom_plan zplan;
 static double zcx, zcy, zfx = 0.5, zfy = 0.5;
@@ -531,6 +535,10 @@ static void free_zoom (void)
   zfull.rgb = NULL;
   free (zfull_orig);
   zfull_orig = NULL;
+  free (zfull16);
+  zfull16 = NULL;
+  free (zfull16_orig);
+  zfull16_orig = NULL;
   zfull_retouched = zfull_stale = 0;
   free (zlin);
   zlin = NULL;
@@ -1537,15 +1545,23 @@ static int zfull_update (void)
 {
   recipe r;
   size_t nb;
-  if (!zfull.rgb || !zfull_stale)
+  if (!ZFULL || !zfull_stale)
     return 1;
   nb = (size_t) zfull.w * zfull.h * 3;
-  if (!zfull_orig)
+  if (zfull16 ? !zfull16_orig : !zfull_orig)
     return 0;
   effective (&r);
   _swix (Hourglass_On, 0);
-  memcpy (zfull.rgb, zfull_orig, nb);
-  retouch_rgb8 (zfull.rgb, zfull.w, zfull.h, &r);
+  if (zfull16)
+    {
+      memcpy (zfull16, zfull16_orig, nb * 2);
+      retouch_lin (zfull16, zfull.w, zfull.h, &r);
+    }
+  else
+    {
+      memcpy (zfull.rgb, zfull_orig, nb);
+      retouch_rgb8 (zfull.rgb, zfull.w, zfull.h, &r);
+    }
   _swix (Hourglass_Off, 0);
   zfull_retouched = retouch_needed (&r);
   zfull_stale = 0;
@@ -1559,7 +1575,7 @@ static int zfull_update (void)
 static void zoom_layout (int replan)
 {
   int vw, vh, w, h;
-  if (zoom != 2 || !zfull.rgb)
+  if (zoom != 2 || !ZFULL)
     return;
   if (dragging == -1 && !zfull_update ())   /* (while dragging: as it was, till let go) */
     {
@@ -1608,7 +1624,10 @@ static void zoom_render_until (unsigned deadline)
   while (zy >= 0 && zy < zspr.h)
     {
       int n = zspr.h - zy < BAND_ROWS ? zspr.h - zy : BAND_ROWS;
-      geom_region_rgb8 (&zplan, zfull.rgb, s2l, zlin, zrx, zry + zy, zspr.w, n);
+      if (zfull16)
+        geom_region16 (&zplan, zfull16, zlin, zrx, zry + zy, zspr.w, n);
+      else
+        geom_region_rgb8 (&zplan, zfull.rgb, s2l, zlin, zrx, zry + zy, zspr.w, n);
       develop_region (dev, zplan.ow, zplan.oh, zrx, zry + zy);
       develop_rows (dev, zlin, zspr.w, 0, n, zspr.pixels + (size_t) zy * zspr.w, NULL);
       zy += n;
@@ -1644,7 +1663,7 @@ static void zoom_to (double fx, double fy)
   zfx = fx;
   zfy = fy;
   zoom = 1;
-  if (zfull.rgb)
+  if (ZFULL)
     {
       zoom = 2;
       zplan.ow = zplan.oh = 0;
@@ -1682,7 +1701,18 @@ static void zoom_idle (unsigned deadline)
           raw_info_ok = 1;             /* (opened from its preview: the plug-in's details now) */
           vlens_id = 0;
         }
-      if (r < 0 || thumbgen_take (zgen, &zfull))
+      if (r > 0 && thumbgen_deep (zgen))
+        {
+          rgb16_image i16;
+          if (thumbgen_take16 (zgen, &i16) == 0)
+            {
+              dev16_to_linear (i16.rgb, i16.rgb, (size_t) i16.w * i16.h);
+              zfull16 = i16.rgb;
+              zfull.w = i16.w;
+              zfull.h = i16.h;
+            }
+        }
+      if (r < 0 || (!zfull16 && thumbgen_take (zgen, &zfull)))
         {
           char m[300];
           int asked = zoom || loupe_on;
@@ -1702,9 +1732,18 @@ static void zoom_idle (unsigned deadline)
         effective (&r);
         zfull_stale = 0;
         zfull_retouched = retouch_needed (&r);
-        if (zfull_retouched && (zfull_orig = malloc (nb)) != NULL)
-          memcpy (zfull_orig, zfull.rgb, nb);
-        retouch_rgb8 (zfull.rgb, zfull.w, zfull.h, &r);   /* the spots and layers, at full size */
+        if (zfull16)
+          {
+            if (zfull_retouched && (zfull16_orig = malloc (nb * 2)) != NULL)
+              memcpy (zfull16_orig, zfull16, nb * 2);
+            retouch_lin (zfull16, zfull.w, zfull.h, &r);
+          }
+        else
+          {
+            if (zfull_retouched && (zfull_orig = malloc (nb)) != NULL)
+              memcpy (zfull_orig, zfull.rgb, nb);
+            retouch_rgb8 (zfull.rgb, zfull.w, zfull.h, &r);   /* the spots and layers, at full size */
+          }
       }
       lplan_ok = 0;
       loupe_dirty = 1;
@@ -1779,9 +1818,9 @@ static void loupe_render (void)
   loupe_dirty = 0;
   if (loupe_make ())
     return;
-  if (zfull.rgb && dragging == -1 && !zfull_update ())
+  if (ZFULL && dragging == -1 && !zfull_update ())
     free_zoom ();
-  if (!zfull.rgb)
+  if (!ZFULL)
     {
       /* Still reading the full size (a raw takes a while): the picture on
          screen, enlarged as the full size would be, so the loupe is there
@@ -1859,7 +1898,10 @@ static void loupe_render (void)
   h = y1 - y0;
   if (w > 0 && h > 0)
     {
-      geom_region_rgb8 (&lplan, zfull.rgb, dev_srgb_to_linear (), loupe_lin, x0, y0, w, h);
+      if (zfull16)
+        geom_region16 (&lplan, zfull16, loupe_lin, x0, y0, w, h);
+      else
+        geom_region_rgb8 (&lplan, zfull.rgb, dev_srgb_to_linear (), loupe_lin, x0, y0, w, h);
       develop_region (dev, lplan.ow, lplan.oh, x0, y0);
       develop_rows (dev, loupe_lin, w, 0, h, loupe_px, NULL);
       sharpen_pixels (loupe_px, w, h, photo_long);
@@ -1916,7 +1958,7 @@ static void loupe_track (void)
 static void loupe_need_full (void)
 {
   char e[200];
-  if (zfull.rgb || zgen)
+  if (ZFULL || zgen)
     return;
   if (!(zgen = start_full (e, sizeof e)))
     {
@@ -2193,15 +2235,20 @@ static int retouch_sync (void)
   lummap_ok = 0;
   /* The full size: retouched again when next looked at (a decode under
      way takes the recipe as it is when it ends). */
-  if (zfull.rgb)
+  if (ZFULL)
     {
-      if (!zfull_orig && !zfull_retouched)
+      if (zfull16 ? !zfull16_orig && !zfull_retouched : !zfull_orig && !zfull_retouched)
         {
           size_t nb = (size_t) zfull.w * zfull.h * 3;
-          if ((zfull_orig = malloc (nb)) != NULL)
+          if (zfull16)
+            {
+              if ((zfull16_orig = malloc (nb * 2)) != NULL)
+                memcpy (zfull16_orig, zfull16, nb * 2);
+            }
+          else if ((zfull_orig = malloc (nb)) != NULL)
             memcpy (zfull_orig, zfull.rgb, nb);   /* as decoded: nothing was on it */
         }
-      if (zfull_orig)
+      if (zfull16 ? zfull16_orig != NULL : zfull_orig != NULL)
         zfull_stale = 1;
       else
         free_zoom ();                  /* no copy (memory): read again */
@@ -2212,18 +2259,47 @@ static int retouch_sync (void)
 /* Proxy decoded: linear copies and the half-size copy. */
 static int proxy_from_image (rgb_image *img, int keep);
 
+static int proxy_from_image16 (rgb16_image *img, int keep);
+
 static int proxy_ready (void)
 {
   rgb_image img;
+  rgb16_image i16;
+  int deep;
   raw_info_ok = photo_is_raw && thumbgen_raw_details (tg, &raw_info) == 1;
   if (raw_info_ok)
     vlens_id = 0;                      /* read again, with it */
-  if (thumbgen_take (tg, &img))
+  deep = thumbgen_deep (tg);
+  if (deep ? thumbgen_take16 (tg, &i16) : thumbgen_take (tg, &img))
     return -1;
   fits_linear_free (&vfits);
   if (photo_is_fits)
     thumbgen_take_fits (tg, &vfits);   /* (none for a small one at full size: read again) */
-  return proxy_from_image (&img, 1);
+  return deep ? proxy_from_image16 (&i16, 1) : proxy_from_image (&img, 1);
+}
+
+static int proxy_rest (void);
+
+/* The same at 16 bits (a 16-bit PNG or TIFF, a FITS picture, a raw from
+   LumenRaw 1.6): kept so, its preview too. */
+static int proxy_from_image16 (rgb16_image *img_in, int keep)
+{
+  rgb16_image img = *img_in;
+  sw = img.w; sh = img.h;
+  hw = sw / 2 > 0 ? sw / 2 : 1; hh = sh / 2 > 0 ? sh / 2 : 1;
+  src = malloc ((size_t) sw * sh * 6);
+  half = malloc ((size_t) hw * hh * 6);
+  if (!src || !half)
+    {
+      free (img.rgb);
+      snprintf (err, sizeof err, "Not enough memory to show this photo.");
+      return -1;
+    }
+  if (keep && !from_kept && photo_original > 0 && stretch_default ())
+    lib_preview_save16_noise (app_library (), photo_original, loaded_noise, &img);
+  dev16_to_linear (img.rgb, src, (size_t) sw * sh);
+  free (img.rgb);
+  return proxy_rest ();
 }
 
 /* The picture to work on is img (taken: freed here). keep: a preview of
@@ -2249,6 +2325,12 @@ static int proxy_from_image (rgb_image *img_in, int keep)
   dev_to_linear (img.rgb, src, (size_t) sw * sh);
   free (img.rgb);
   (void) x; (void) y;
+  return proxy_rest ();
+}
+
+/* The rest, once src holds the picture (linear, sw x sh). */
+static int proxy_rest (void)
+{
   make_half ();
   retouch_sync ();                     /* the photo's spots */
   geo_key_valid = 0;
@@ -2291,14 +2373,14 @@ static thumbgen *open_proxy (const cat_details *d, char *e, size_t en)
     {
       /* Read with its own stretch (previews have the usual one). */
       thumbgen_set_fits_stretch (loaded_amount, loaded_black);
-      t = thumbgen_start (d->path, NULL, PROXY_SIDE, d->orientation, e, en);
+      t = thumbgen_start_ex (d->path, NULL, PROXY_SIDE, d->orientation, THUMBGEN_DEEP, e, en);
       thumbgen_set_fits_stretch (100, 0);
       thumbgen_hurry (t);
       return t;
     }
   loaded_noise = photo_is_raw && photo_kind == RAWJOB_RAW ? (int) current.v[P_NOISE_RAW] : 0;
   if (loaded_noise > 0 && !d->missing && lib_preview_find_noise (app_library (), d->original, loaded_noise, kept, sizeof kept)
-      && (t = thumbgen_start (kept, NULL, PROXY_SIDE, 1, e, en)))
+      && (t = thumbgen_start_ex (kept, NULL, PROXY_SIDE, 1, THUMBGEN_DEEP, e, en)))
     {
       from_kept = 1;                   /* developed with it before, and kept */
       return t;
@@ -2306,13 +2388,13 @@ static thumbgen *open_proxy (const cat_details *d, char *e, size_t en)
   if (loaded_noise > 0)
     {
       rawjob_set_raw_noise (loaded_noise);
-      t = thumbgen_start (d->path, NULL, PROXY_SIDE, d->orientation, e, en);
+      t = thumbgen_start_ex (d->path, NULL, PROXY_SIDE, d->orientation, THUMBGEN_DEEP, e, en);
       rawjob_set_raw_noise (0);
       thumbgen_hurry (t);
       return t;
     }
   if (!d->missing && lib_preview_find (app_library (), d->original, kept, sizeof kept)
-      && (t = thumbgen_start (kept, NULL, PROXY_SIDE, 1, e, en)))
+      && (t = thumbgen_start_ex (kept, NULL, PROXY_SIDE, 1, THUMBGEN_DEEP, e, en)))
     {
       from_kept = 1;
       return t;
@@ -2323,7 +2405,7 @@ static thumbgen *open_proxy (const cat_details *d, char *e, size_t en)
       thumbgen_hurry (t);
       return t;
     }
-  t = thumbgen_start (d->path, NULL, PROXY_SIDE, d->orientation, e, en);
+  t = thumbgen_start_ex (d->path, NULL, PROXY_SIDE, d->orientation, THUMBGEN_DEEP, e, en);
   thumbgen_hurry (t);                  /* ahead of thumbnails and previews waiting for the plug-in */
   return t;
 }
@@ -2333,16 +2415,16 @@ static thumbgen *open_proxy (const cat_details *d, char *e, size_t en)
    minute). 0, or -1 if there's none held. */
 static int restretch (void)
 {
-  rgb_image img;
+  rgb16_image img;
   if (!photo_is_fits || !vfits.px
-      || thumbgen_fits_render (&vfits, current.v[P_FITS_AMOUNT], current.v[P_FITS_BLACK], &img))
+      || thumbgen_fits_render16 (&vfits, current.v[P_FITS_AMOUNT], current.v[P_FITS_BLACK], &img))
     return -1;
   free_photo ();
   loaded_amount = current.v[P_FITS_AMOUNT];
   loaded_black = current.v[P_FITS_BLACK];
   err[0] = '\0';
   state = V_LOADING;
-  if (proxy_from_image (&img, 0))
+  if (proxy_from_image16 (&img, 0))
     {
       state = V_FAILED;
       free_photo ();
@@ -2596,7 +2678,7 @@ static int info_wanted (void)
 int viewer_busy (void)
 {
   return is_open && (dragging != -1 || info_gen || info_wanted () || (state == V_LOADING && tg) || full_y >= 0 || zgen || (zoom == 2 && zy >= 0)
-                     || (loupe_on && !loupe_pinned && zfull.rgb) || retouching);
+                     || (loupe_on && !loupe_pinned && ZFULL) || retouching);
 }
 
 static void crop_follow (double fx, double fy);
@@ -2733,7 +2815,7 @@ void viewer_idle (void)
       if (info_gen)
         thumbgen_hurry (info_gen);
     }
-  if (!info_gen && !zgen && !(zoom == 2 && zy >= 0) && photo_raw && state == V_READY && full_y < 0 && !zfull.rgb && !crop_mode && !comparing && dragging == -1)
+  if (!info_gen && !zgen && !(zoom == 2 && zy >= 0) && photo_raw && state == V_READY && full_y < 0 && !ZFULL && !crop_mode && !comparing && dragging == -1)
     {
       char e[200];
       zgen = start_full (e, sizeof e);   /* quietly: asked for again if it fails */
@@ -5827,9 +5909,9 @@ static void draw_image (int ox, int oy)
             draw_text (ox + r[0] + 24, oy + r[3] - 60, "Opening...", COL_LIGHT, COL_GROUND);
         }
       draw_loupe (ox, oy);
-      if (before || picking || crop_mode || zoom == 1 || (loupe_on && !zfull.rgb))
+      if (before || picking || crop_mode || zoom == 1 || (loupe_on && !ZFULL))
         {
-          const char *t = zoom == 1 || (loupe_on && !zfull.rgb) ? "Reading the full-size photo..." : before ? "Before" : picking ? "Click something that should be grey or white"
+          const char *t = zoom == 1 || (loupe_on && !ZFULL) ? "Reading the full-size photo..." : before ? "Before" : picking ? "Click something that should be grey or white"
             : "Drag the corners or edges; Return to crop, Escape to cancel";
           int tw = draw_text_width (t);
           draw_rect (ox + r[0] + 16, oy + r[3] - 64, ox + r[0] + 56 + tw, oy + r[3] - 16, 0x00000000u);

@@ -16,6 +16,7 @@ typedef struct
   int export_box_w, export_box_h;      /* the box */
   int export_colour;                   /* CS_SRGB, CS_ADOBE, CS_P3, CS_PROPHOTO */
   int export_sharpen;                  /* EXPORT_SHARP_* */
+  int export_bits16;                   /* TIFF and PNG at 16 bits a sample */
   char export_names[128];              /* name pattern for several photos */
   int thumb_size;                      /* 0 small, 1 medium, 2 large */
   int sort_order, sort_reverse;        /* the Browser's order: CAT_ORDER_* (catalog.h); turned round */

@@ -7,6 +7,7 @@
    in v4). Matrices: each space's RGB to XYZ (D65), times XYZ to linear
    sRGB, from the published primaries. */
 #include <math.h>
+#include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
 #include "cms.h"
@@ -289,6 +290,84 @@ void colour_row_from_srgb (int cs, unsigned char *rgb, int w)
         }
       rgb[0] = c->enc[o[0]]; rgb[1] = c->enc[o[1]]; rgb[2] = c->enc[o[2]];
     }
+}
+
+/* --- at 16 bits: each colour space's curve both ways in 65536 steps,
+   made when first wanted (Adobe RGB's and sRGB's; P3 uses sRGB's). */
+static uint16_t *dec16[2], *enc16[2];  /* [0] sRGB's curve, [1] Adobe RGB's */
+
+static int curves16 (int adobe)
+{
+  int i;
+  if (dec16[adobe])
+    return 0;
+  dec16[adobe] = malloc (65536 * sizeof (uint16_t));
+  enc16[adobe] = malloc (65536 * sizeof (uint16_t));
+  if (!dec16[adobe] || !enc16[adobe])
+    {
+      free (dec16[adobe]); free (enc16[adobe]);
+      dec16[adobe] = enc16[adobe] = NULL;
+      return -1;
+    }
+  for (i = 0; i < 65536; i++)
+    {
+      double v = i / 65535.0, l, e;
+      if (adobe)
+        {
+          l = pow (v, 563.0 / 256.0);
+          e = pow (v, 256.0 / 563.0);
+        }
+      else
+        {
+          l = v <= 0.04045 ? v / 12.92 : pow ((v + 0.055) / 1.055, 2.4);
+          e = v <= 0.0031308 ? v * 12.92 : 1.055 * pow (v, 1 / 2.4) - 0.055;
+        }
+      dec16[adobe][i] = (uint16_t) lround (l * 65535);
+      enc16[adobe][i] = (uint16_t) lround (e * 65535);
+    }
+  return 0;
+}
+
+/* Through a matrix (4096 = 1) between two curves. */
+static void row16_matrix (uint16_t *rgb, int w, const double *mat, const uint16_t *dec, const uint16_t *enc)
+{
+  int m[9], x, k;
+  for (k = 0; k < 9; k++)
+    m[k] = (int) lround (mat[k] * 4096);
+  for (x = 0; x < w; x++, rgb += 3)
+    {
+      int R = dec[rgb[0]], G = dec[rgb[1]], B = dec[rgb[2]], o[3];
+      for (k = 0; k < 3; k++)
+        {
+          long long v = ((long long) m[3 * k] * R + (long long) m[3 * k + 1] * G + (long long) m[3 * k + 2] * B + 2048) >> 12;
+          o[k] = v < 0 ? 0 : v > 65535 ? 65535 : (int) v;
+        }
+      rgb[0] = enc[o[0]]; rgb[1] = enc[o[1]]; rgb[2] = enc[o[2]];
+    }
+}
+
+void colour_row16_to_srgb (int cs, uint16_t *rgb, int w)
+{
+  if (cs == CS_PROPHOTO)
+    {
+      cms_prophoto16_to_srgb (rgb, (size_t) w);
+      return;
+    }
+  if ((cs != CS_ADOBE && cs != CS_P3) || curves16 (0) || curves16 (1))
+    return;
+  row16_matrix (rgb, w, mats[cs], dec16[cs == CS_ADOBE], enc16[0]);
+}
+
+void colour_row16_from_srgb (int cs, uint16_t *rgb, int w)
+{
+  if (cs == CS_PROPHOTO)
+    {
+      cms_srgb16_to_prophoto (rgb, (size_t) w);
+      return;
+    }
+  if ((cs != CS_ADOBE && cs != CS_P3) || curves16 (0) || curves16 (1))
+    return;
+  row16_matrix (rgb, w, mats_out[cs], dec16[0], enc16[cs == CS_ADOBE]);
 }
 
 /* --- ICC profiles for exports (ICC.1:2001-04, version 2.1, so every

@@ -83,5 +83,7 @@ void geom_rows_rgb8 (const geom_plan *g, const unsigned char *src, const uint16_
    to dst (rw pixels a row) as linear: the viewer's 100% view. */
 void geom_region_rgb8 (const geom_plan *g, const unsigned char *src, const uint16_t *s2l,
                        uint16_t *dst, int rx, int ry, int rw, int rh);
+/* The same from 16-bit linear (a 16-bit original kept at 16 bits). */
+void geom_region16 (const geom_plan *g, const uint16_t *src, uint16_t *dst, int rx, int ry, int rw, int rh);
 
 #endif

@@ -407,9 +407,10 @@ static void run_next (void)
   else if (j->info.format == 1)
     /* develop: NOISE (the raw plug-in's noise reduction), QUALITY (its
        demosaicing) and MEMORY (the picture may come in memory: when
-       there's no scratch cache to keep it in), as the API's 6th to 8th
+       there's no scratch cache to keep it in), and DEPTH (16: a PPM of
+       16 bits a sample is welcome; LumenRaw 1.6), as the API's 6th to 9th
        arguments; plug-ins that know fewer ignore the rest */
-    snprintf (cmd, sizeof cmd, "%s decode %s %s %s %d %d %d %d", helper[j->kind], j->src, j->image, j->details,
+    snprintf (cmd, sizeof cmd, "%s decode %s %s %s %d %d %d %d 16", helper[j->kind], j->src, j->image, j->details,
               j->info.width, j->noise, j->quality, !cache_limit);
   else if (j->info.format == 1)        /* develop */
     snprintf (cmd, sizeof cmd, "%s decode %s %s %s %d", helper[j->kind], j->src, j->image, j->details, j->info.width);

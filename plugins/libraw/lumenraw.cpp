@@ -5,12 +5,12 @@
    Lumen runs in the background (in a task window) for each raw file job:
 
      LumenRaw thumb  SRC IMAGE INFO          the camera's embedded preview
-     LumenRaw decode SRC IMAGE INFO MAXSIDE [NOISE [QUALITY [MEMORY]]]
+     LumenRaw decode SRC IMAGE INFO MAXSIDE [NOISE [QUALITY [MEMORY [DEPTH]]]]
                                              the raw developed to sRGB
      LumenRaw cfa    SRC FITS INFO           the sensor's own data, for stacking
 
    IMAGE is a JPEG (an embedded preview as the camera made it) or a binary
-   PPM (P6, 8 bits, sRGB). INFO is text, one "key=value" a line: the
+   PPM (P6, sRGB: 8 bits, or 16 big-endian if DEPTH is 16). INFO is text, one "key=value" a line: the
    picture's size before turning, its EXIF orientation, camera, exposure,
    lens and date; or "error=..." if the file couldn't be read. Both are
    written under a temporary name and renamed when complete, INFO first,
@@ -161,18 +161,32 @@ static unsigned char *whole_file (const char *src, size_t *n)
 
 /* Develops the opened raw and hands the picture over (a PPM, or in
    memory if asked for and it can be). */
-static int develop (LibRaw &r, const char *image, const char *info, int memory)
+static int develop (LibRaw &r, const char *image, const char *info, int memory, int bits16)
 {
   int rc;
   libraw_processed_image_t *mem;
+  if (bits16)
+    r.imgdata.params.output_bps = 16;  /* the same picture, 65536 levels (Lumen 0.0.46 asks) */
   if ((rc = r.unpack ()) != LIBRAW_SUCCESS)
     return fail (info, "can't unpack the raw data", rc);
   if ((rc = r.dcraw_process ()) != LIBRAW_SUCCESS)
     return fail (info, "can't develop it", rc);
   mem = r.dcraw_make_mem_image (&rc);
-  if (!mem || mem->type != LIBRAW_IMAGE_BITMAP || mem->colors != 3 || mem->bits != 8)
+  if (!mem || mem->type != LIBRAW_IMAGE_BITMAP || mem->colors != 3 || mem->bits != (bits16 ? 16 : 8))
     return fail (info, "can't make the picture", rc);
-  rc = handover_write (image, mem->data, mem->width, mem->height, memory);
+  if (bits16)
+    {
+      /* LibRaw's samples are the machine's way round; PPM's big-endian. */
+      unsigned char *b = mem->data;
+      size_t i, n = (size_t) mem->width * mem->height * 3;
+      for (i = 0; i < n; i++)
+        {
+          unsigned short v = ((unsigned short *) (void *) b)[i];
+          b[2 * i] = (unsigned char) (v >> 8);
+          b[2 * i + 1] = (unsigned char) v;
+        }
+    }
+  rc = handover_write_bytes (image, mem->data, mem->width, mem->height, memory, bits16 ? 2 : 1);
   LibRaw::dcraw_clear_mem (mem);
   return rc ? fail (info, "can't write the picture", 0) : 0;
 }
@@ -254,7 +268,7 @@ static int write_cfa (LibRaw &r, const char *out, const char *info)
         }
     }
   snprintf (c, sizeof c, "BLACKLVL= %20u / the sensor's black level", r.imgdata.color.black); card (f, c, &n);
-  snprintf (c, sizeof c, "CREATOR = 'LumenRaw 1.5 (LibRaw %.20s)'", libraw_version ()); card (f, c, &n);
+  snprintf (c, sizeof c, "CREATOR = 'LumenRaw 1.6 (LibRaw %.20s)'", libraw_version ()); card (f, c, &n);
   card (f, "END", &n);
   while (n % 36)
     card (f, "", &n);
@@ -313,11 +327,12 @@ int main (int argc, char **argv)
       || (strcmp (argv[1], "decode") == 0 && argc < 6))
     {
       fprintf (stderr, "LumenRaw %s (LibRaw %s)\n"
-               "  LumenRaw thumb SRC IMAGE INFO\n  LumenRaw decode SRC IMAGE INFO MAXSIDE [NOISE [QUALITY [MEMORY]]]\n"
+               "  LumenRaw thumb SRC IMAGE INFO\n  LumenRaw decode SRC IMAGE INFO MAXSIDE [NOISE [QUALITY [MEMORY [DEPTH]]]]\n"
                "  LumenRaw cfa SRC FITS INFO (the sensor's data as FITS, for stacking)\n"
                "  (NOISE: 0 none, 1 light, 2 strong noise reduction before demosaicing;\n"
-               "   QUALITY: 0 best (AHD), 1 faster (PPG); MEMORY: 1 the picture may be handed over in memory)\n",
-               "1.5", libraw_version ());
+               "   QUALITY: 0 best (AHD), 1 faster (PPG); MEMORY: 1 the picture may be handed over in memory;\n"
+               "   DEPTH: 16 for a PPM of 16 bits a sample)\n",
+               "1.6", libraw_version ());
       return 2;
     }
   const char *src = argv[2], *image = argv[3], *info = argv[4];
@@ -373,7 +388,7 @@ int main (int argc, char **argv)
         return fail (info, "not a raw file Lumen can read", rc);
       if (write_info (info, t))
         return 1;
-      return develop (r, image, info, 0);
+      return develop (r, image, info, 0, 0);
     }
 
   /* decode */
@@ -414,7 +429,7 @@ int main (int argc, char **argv)
               return fail (info, "not a raw file Lumen can read", rc);
             }
         }
-      rc = develop (r, image, info, memory);
+      rc = develop (r, image, info, memory, argc > 9 && atoi (argv[9]) == 16);
       r.recycle ();
       free (raw);
       if (rc)

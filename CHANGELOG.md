@@ -34,6 +34,19 @@
   (or green, for the camera's own colours), the nebula only a few dozen
   steps of 65,535 above it. A picture is now shown as it is only when
   its sky is bright and its noise wide, as a stretched one's is.
+- 16 bits a colour: 16-bit PNGs and TIFFs, FITS pictures and raws from
+  LumenRaw 1.6 are read, shown and adjusted at 16 bits (they were read at
+  8), so a faint nebula stretched hard or shadows pushed up stay smooth
+  instead of banding. The tone tables are read between their entries.
+  Exports can be 16-bit PNG or TIFF (the 16 bits option); a JPEG made
+  from a 16-bit photo is adjusted at 16 bits and saved at 8. Previews of
+  16-bit photos are kept as 16-bit PNGs. The new work uses NEON where it
+  can (tone tables, 16-bit sharpening, conversion to 8 bits, the TIFF
+  writer, PPM reading), giving the plain code's results exactly. Asked
+  for by Chris Terran, whose curves on a DWARF's faint nebula lost all
+  detail.
+- LumenRaw 1.6: develops raws at 16 bits a colour for Lumen 0.0.46 and
+  later (a ninth argument, DEPTH 16, to decode; older Lumens get 8).
 - Each time it starts, Lumen checks its catalogue and, if it's sound,
   keeps a copy of it as Backup (replacing the last one). If the computer freezes
   or loses power as Lumen writes and leaves the catalogue damaged, Lumen

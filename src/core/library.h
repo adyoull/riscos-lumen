@@ -17,6 +17,7 @@
 #define LUMEN_LIBRARY_H
 #include <stddef.h>
 #include "catalog.h"
+#include "thumbgen.h"
 
 #define THUMB_SIDE 256
 
@@ -151,6 +152,8 @@ int lib_preview_save (library *l, cat_id original, const struct rgb_image *img);
    it, so a photo with it opens at once too. */
 int lib_preview_find_noise (library *l, cat_id original, int noise, char *out, size_t n);
 int lib_preview_save_noise (library *l, cat_id original, int noise, const struct rgb_image *img);
+/* The same for a photo read at 16 bits: kept as a 16-bit PNG. */
+int lib_preview_save16_noise (library *l, cat_id original, int noise, const rgb16_image *img);
 /* The leaf name an original's preview has now (for Check library). 1 if
    the original is there. */
 int lib_preview_leaf (library *l, cat_id original, char *leaf, size_t n);

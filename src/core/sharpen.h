@@ -24,5 +24,7 @@ int sharpen_margin (double sigma);
 /* In place on w x h 32bpp pixels (&00BBGGRR). amount in percent; 0 does
    nothing. 0, or -1 if out of memory (the pixels are then unchanged). */
 int sharpen32 (uint32_t *px, int w, int h, int amount, double sigma);
+/* The same on 16-bit RGB (as seen, 0-65535, three a pixel). */
+int sharpen48 (uint16_t *rgb, int w, int h, int amount, double sigma);
 
 #endif

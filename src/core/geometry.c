@@ -549,3 +549,115 @@ void geom_region_rgb8 (const geom_plan *g, const unsigned char *src, const uint1
         }
     }
 }
+
+void geom_region16 (const geom_plan *g, const uint16_t *src, uint16_t *dst, int rx, int ry, int rw, int rh)
+{
+  int x, y, c;
+  int simple = geom_plan_is_simple (g);
+  /* Not turned, straightened or put in perspective: where each column
+     comes from is the same on every row, so it is worked out once (the
+     same sums as below, so the same pixels; no divisions per pixel). */
+  if (simple)
+    {
+      int *cix = malloc ((size_t) rw * 2 * sizeof *cix);
+      double *cfx = malloc ((size_t) rw * sizeof *cfx);
+      if (cix && cfx)
+        {
+          for (x = 0; x < rw; x++)
+            {
+              double sx = (g->x0 + (rx + x + 0.5) / g->ow * (g->x1 - g->x0)) * g->sw;
+              int ix;
+              sx = clampd (sx - 0.5, 0, g->sw - 1);
+              ix = (int) sx;
+              cfx[x] = sx - ix;
+              cix[2 * x] = ix * 3;
+              cix[2 * x + 1] = (ix + 1 < g->sw ? ix + 1 : ix) * 3;
+            }
+          for (y = ry; y < ry + rh; y++)
+            {
+              uint16_t *o = dst + (size_t) (y - ry) * rw * 3;
+              double sy = (g->y0 + (y + 0.5) / g->oh * (g->y1 - g->y0)) * g->sh, fy;
+              int iy, iy1;
+              const uint16_t *r0, *r1;
+              sy = clampd (sy - 0.5, 0, g->sh - 1);
+              iy = (int) sy;
+              fy = sy - iy;
+              iy1 = iy + 1 < g->sh ? iy + 1 : iy;
+              r0 = src + (size_t) iy * g->sw * 3;
+              r1 = src + (size_t) iy1 * g->sw * 3;
+              for (x = 0; x < rw; x++, o += 3)
+                {
+                  const uint16_t *p00 = r0 + cix[2 * x], *p10 = r0 + cix[2 * x + 1];
+                  const uint16_t *p01 = r1 + cix[2 * x], *p11 = r1 + cix[2 * x + 1];
+                  double fx = cfx[x];
+                  if (fx == 0 && fy == 0)
+                    {
+                      /* On a source pixel (exporting at full size, uncropped). */
+                      o[0] = (p00[0]);
+                      o[1] = (p00[1]);
+                      o[2] = (p00[2]);
+                      continue;
+                    }
+                  for (c = 0; c < 3; c++)
+                    {
+                      double top = (p00[c]) + ((p10[c]) - (p00[c])) * fx;
+                      double bot = (p01[c]) + ((p11[c]) - (p01[c])) * fx;
+                      o[c] = (uint16_t) (top + (bot - top) * fy + 0.5);
+                    }
+                }
+            }
+          free (cix);
+          free (cfx);
+          return;
+        }
+      free (cix);
+      free (cfx);
+    }
+  for (y = ry; y < ry + rh; y++)
+    {
+      uint16_t *o = dst + (size_t) (y - ry) * rw * 3;
+      if (g->lens)
+        {
+          for (x = rx; x < rx + rw; x++, o += 3)
+            {
+              double sx[3], sy[3], gain;
+              geom_to_source_rgb (g, x + 0.5, y + 0.5, sx, sy, &gain);
+              for (c = 0; c < 3; c++)
+                o[c] = to16 (sample16 (src, g->sw, g->sh, sx[c], sy[c], c) * gain);
+            }
+          continue;
+        }
+      for (x = rx; x < rx + rw; x++, o += 3)
+        {
+          double sx, sy, fx, fy;
+          int ix, iy, ix1, iy1;
+          const uint16_t *p00, *p10, *p01, *p11;
+          if (simple)
+            {
+              sx = (g->x0 + (x + 0.5) / g->ow * (g->x1 - g->x0)) * g->sw;
+              sy = (g->y0 + (y + 0.5) / g->oh * (g->y1 - g->y0)) * g->sh;
+            }
+          else
+            geom_to_source (g, x + 0.5, y + 0.5, &sx, &sy);
+          sx = clampd (sx - 0.5, 0, g->sw - 1);
+          sy = clampd (sy - 0.5, 0, g->sh - 1);
+          ix = (int) sx;
+          iy = (int) sy;
+          fx = sx - ix;
+          fy = sy - iy;
+          ix1 = ix + 1 < g->sw ? ix + 1 : ix;
+          iy1 = iy + 1 < g->sh ? iy + 1 : iy;
+          p00 = src + ((size_t) iy * g->sw + ix) * 3;
+          p10 = src + ((size_t) iy * g->sw + ix1) * 3;
+          p01 = src + ((size_t) iy1 * g->sw + ix) * 3;
+          p11 = src + ((size_t) iy1 * g->sw + ix1) * 3;
+          /* Interpolated in linear light, as the proxy is. */
+          for (c = 0; c < 3; c++)
+            {
+              double top = (p00[c]) + ((p10[c]) - (p00[c])) * fx;
+              double bot = (p01[c]) + ((p11[c]) - (p01[c])) * fx;
+              o[c] = (uint16_t) (top + (bot - top) * fy + 0.5);
+            }
+        }
+    }
+}
