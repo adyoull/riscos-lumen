@@ -1360,13 +1360,15 @@ static const float *row_off (fits_reader *r, int y, int centre)
 static int rowf (fits_reader *r, int y, float *o)
 {
   int x, w = r->h.w, k;
-  if (!r->cachef[0])
+  if (!r->cachef[0] || !r->cachef[2] || !r->planesf)
     {
       for (k = 0; k < 3; k++)
-        if (!(r->cachef[k] = malloc ((size_t) w * sizeof (float))))
-          return -1;
-      if (!(r->planesf = malloc ((size_t) w * 3 * sizeof (float))))
-        return -1;
+        if (!r->cachef[k])
+          r->cachef[k] = malloc ((size_t) w * sizeof (float));
+      if (!r->planesf)
+        r->planesf = malloc ((size_t) w * 3 * sizeof (float));
+      if (!r->cachef[0] || !r->cachef[1] || !r->cachef[2] || !r->planesf)
+        return -1;                     /* (and again next time, not with one missing) */
     }
   if (r->h.planes == 3)
     {

@@ -224,14 +224,39 @@ int cat_backup (cat *c, const char *dest, char *err, size_t errlen)
       remove (tmp);
       return -1;
     }
-  remove (dest);
-  if (rename (tmp, dest))
-    {
-      snprintf (err, errlen, "Can't make a copy of the catalogue (it can't be renamed)");
-      remove (tmp);
-      return -1;
-    }
+  /* The copy there was set aside first, then the new one put in its
+     place: a crash between leaves one or the other (cat_backup_old). */
+  {
+    char old[1100];
+    snprintf (old, sizeof old, "%s_old", dest);
+    remove (old);
+    rename (dest, old);
+    if (rename (tmp, dest))
+      {
+        rename (old, dest);
+        snprintf (err, errlen, "Can't make a copy of the catalogue (it can't be renamed)");
+        remove (tmp);
+        return -1;
+      }
+    remove (old);
+  }
   return 0;
+}
+
+int cat_file_sound (const char *path)
+{
+  sqlite3 *db = NULL;
+  sqlite3_stmt *s = NULL;
+  int ok = 0;
+  if (sqlite3_open_v2 (path, &db, SQLITE_OPEN_READONLY, NULL) == SQLITE_OK
+      && sqlite3_prepare_v2 (db, "PRAGMA quick_check(1)", -1, &s, NULL) == SQLITE_OK && sqlite3_step (s) == SQLITE_ROW)
+    {
+      const char *r = (const char *) sqlite3_column_text (s, 0);
+      ok = r && !strcmp (r, "ok");
+    }
+  sqlite3_finalize (s);
+  sqlite3_close (db);
+  return ok;
 }
 
 int cat_open (cat **out, const char *path, char *err, size_t errlen)

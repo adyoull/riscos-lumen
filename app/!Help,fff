@@ -1,4 +1,4 @@
-Lumen 0.0.46 (4 Dec 2026, test build 8)
+Lumen 0.0.46 (4 Dec 2026, test build 9)
 ============================
 Copyright (c) 2026 Andrew Youll. Released under the MIT licence: see
 !Lumen.Licences.Lumen.
@@ -24,7 +24,7 @@ usable while it works. Your photos are never changed or moved: the
 library only refers to them. Photos are known by their first bytes, so
 JPEG, PNG and TIFF files typed DOS, Text or Data, or with no extension,
 are found too. TIFFs can be 8 or 16 bits a channel, compressed or not;
-Lumen works on them at 8 bits. Sprites (Paint's pictures, any number of
+16-bit ones (and 16-bit PNGs) are worked on at 16 bits. Sprites (Paint's pictures, any number of
 colours, with a palette or mask, old screen modes too) are read as well;
 a file of several shows its biggest, and icons (under 64 pixels) aren't
 imported.
@@ -423,8 +423,10 @@ Exporting
 Ctrl-E (or Export... in the Selection or Photo menu) opens the Export
 box. Drag its icon to a directory display, or into another program, or
 type a full pathname and click Save. In the box:
-  Format      JPEG (with its quality), PNG, TIFF (8 bits, LZW) or Sprite
-              (16 million colours, sRGB, for Paint)
+  Format      JPEG (with its quality), PNG, TIFF (LZW), Sprite (16
+              million colours, sRGB, for Paint) or FITS (RGB, 32-bit
+              floating point, for Siril and other astronomy programs).
+              16 bits: PNG and TIFF at 16 bits a colour, not 8
   Size        Full, the longer side at 3840, 2048 or 1024 pixels, or
               Fit in a box of so many pixels (for a screen, a web page,
               a slideshow). Photos are never made bigger

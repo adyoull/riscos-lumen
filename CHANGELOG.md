@@ -50,6 +50,9 @@
   stretch worked on the values, with NEON); their median and spread are
   measured from the values, not 65536 steps. 8 and 16-bit integer FITS
   (a DWARF's) are exact at 16 bits and stay on the quicker 16-bit path.
+  A big floating-point FITS (over 4 million pixels) read at full size
+  was stretched twice and came out nearly white: fixed (found in
+  review).
   Also fixed: a floating-point FITS without DATAMIN/DATAMAX whose values
   weren't 0-1 had its channels' samples muddled when the range was
   found (the stretch was worked out from the wrong colours).
@@ -58,7 +61,10 @@
 - LumenRaw 1.6: develops raws at 16 bits a colour for Lumen 0.0.46 and
   later (a ninth argument, DEPTH 16, to decode; older Lumens get 8).
 - Each time it starts, Lumen checks its catalogue and, if it's sound,
-  keeps a copy of it as Backup (replacing the last one). If the computer freezes
+  keeps a copy of it as Backup (replacing the last one; the old copy is
+  set aside first, so a crash then still leaves one). The copy is
+  offered back only if it's sound itself, and a damaged catalogue kept
+  before is never put over (Damaged, Damaged1...). If the computer freezes
   or loses power as Lumen writes and leaves the catalogue damaged, Lumen
   says so as it starts and offers to put the copy back, so only that
   session's work is lost (Chris Terran lost his whole library to a

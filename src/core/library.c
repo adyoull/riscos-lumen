@@ -136,12 +136,31 @@ int lib_open (library **out, const char *root, char *err, size_t errlen)
   return 0;
 }
 
+/* The copy: Backup, or Backup_old if the machine stopped just as a new
+   Backup was put in place. 1 and its path, or 0. */
+static int backup_path (const char *root, char *path, size_t n)
+{
+  fsys_entry e;
+  fsys_join (path, n, root, "Backup");
+  if (fsys_stat (path, &e) == 0 && !e.is_dir && e.size > 0)
+    return 1;
+  fsys_join (path, n, root, "Backup_old");
+  return fsys_stat (path, &e) == 0 && !e.is_dir && e.size > 0;
+}
+
+int lib_backup_sound (const char *root)
+{
+  char path[1100];
+  return backup_path (root, path, sizeof path) && cat_file_sound (path);
+}
+
 int lib_backup_time (const char *root, long long *when)
 {
   char path[1100];
   fsys_entry e;
   *when = 0;
-  fsys_join (path, sizeof path, root, "Backup");
+  if (!backup_path (root, path, sizeof path))
+    return 0;
   if (fsys_stat (path, &e) != 0 || e.is_dir || e.size <= 0)
     return 0;
   *when = e.mtime / 100 - 2208988800LL;  /* centiseconds since 1900 */
@@ -187,12 +206,22 @@ int lib_restore (const char *root, char *err, size_t errlen)
       snprintf (err, errlen, "There's no copy of the catalogue to put back");
       return -1;
     }
-  fsys_join (from, sizeof from, root, "Backup");
+  backup_path (root, from, sizeof from);
   fsys_join (cat_path, sizeof cat_path, root, "Catalogue");
-  fsys_join (dam, sizeof dam, root, "Damaged");
-  /* The damaged one kept, in case it's wanted; its journal (which must
-     never be played into the copy) with it. */
-  remove (dam);
+  /* The damaged one kept, in case it's wanted (never over one kept
+     before: Damaged, then Damaged1...), its journal (which must never be
+     played into the copy) with it. */
+  {
+    fsys_entry e;
+    int k;
+    fsys_join (dam, sizeof dam, root, "Damaged");
+    for (k = 1; k < 100 && fsys_stat (dam, &e) == 0; k++)
+      {
+        char leaf[16];
+        snprintf (leaf, sizeof leaf, "Damaged%d", k);
+        fsys_join (dam, sizeof dam, root, leaf);
+      }
+  }
   rename (cat_path, dam);
   snprintf (j1, sizeof j1, "%s-journal", cat_path);
   snprintf (j2, sizeof j2, "%s-journal", dam);

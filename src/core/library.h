@@ -29,6 +29,8 @@ typedef struct library library;
    last), so Backup is always the last catalogue known to be sound, and a
    crash loses only what was done since Lumen started. */
 int lib_open (library **out, const char *root, char *err, size_t errlen);
+/* 1 if root's Backup is there and sound (checked, not changed). */
+int lib_backup_sound (const char *root);
 /* root's Backup: 1 and when it was made (a time_t), or 0 if none. */
 int lib_backup_time (const char *root, long long *when);
 /* Puts Backup back as root's catalogue (Backup itself stays); the

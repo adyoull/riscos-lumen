@@ -26,6 +26,9 @@ int cat_open_damaged (void);
    dest's name with "_new" on the end, then renamed, so a crash part way
    leaves any copy already there as it was). 0, or -1 with a message. */
 int cat_backup (cat *c, const char *dest, char *err, size_t errlen);
+/* 1 if the file at path is a catalogue SQLite finds sound (opened only to
+   read, so nothing is changed, a hot journal included). */
+int cat_file_sound (const char *path);
 void cat_close (cat *c);
 const char *cat_error (cat *c);
 /* The SQLite connection, for libxfer's work across two catalogues. */

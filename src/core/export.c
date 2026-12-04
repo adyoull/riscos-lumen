@@ -287,13 +287,25 @@ static int open_output (exporter *e)
       int n = 0;
       if (e->o.software[0])
         {
-          snprintf (sw, sizeof sw, "CREATOR = '%.60s'", e->o.software);
+          /* A quote in a FITS string is written twice. */
+          char q[64];
+          size_t i, k = 0;
+          for (i = 0; e->o.software[i] && k < sizeof q - 3; i++)
+            {
+              if (e->o.software[i] == '\'')
+                q[k++] = '\'';
+              q[k++] = e->o.software[i];
+            }
+          q[k] = 0;
+          snprintf (sw, sizeof sw, "CREATOR = '%s'", q);
           cards[n++] = sw;
         }
       snprintf (cs, sizeof cs, "COLORSPC= '%s'", colour_name (e->o.colour));
       cards[n++] = cs;
       cards[n] = NULL;
       e->fw = fits_writer_open (e->dst, e->g.ow, e->g.oh, 3, -32, cards, e->err, sizeof e->err);
+      if (e->fw)
+        e->created = 1;                /* (removed if it isn't finished) */
       e->rowf = malloc ((size_t) e->g.ow * 3 * sizeof *e->rowf);
       if (!e->fw || !e->rowf)
         {

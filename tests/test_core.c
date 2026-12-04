@@ -3280,6 +3280,36 @@ static void test_fits (void)
       }
     thumbgen_free (t);
   }
+  /* Big (more than 4 million pixels) and floating point, at full size: the
+     same as made smaller, stretched once, not twice. */
+  p (path, "Fits/bigfloat.fits"); write_fits (path, -32, 2100, 2000, 1, NULL, faint_fn, NULL, 0, 0);
+  {
+    double mean[2];
+    int k;
+    for (k = 0; k < 2; k++)
+      {
+        thumbgen *t = thumbgen_start_ex (path, NULL, k ? 1 << 30 : 1000, 1, THUMBGEN_DEEP, err, sizeof err);
+        rgb16_image i16;
+        int r;
+        size_t i, n;
+        double sum = 0;
+        mean[k] = -1;
+        while (t && (r = thumbgen_step (t, 256)) == 0)
+          ;
+        if (t && thumbgen_take16 (t, &i16) == 0)
+          {
+            n = (size_t) i16.w * i16.h * 3;
+            for (i = 0; i < n; i++)
+              sum += i16.rgb[i];
+            mean[k] = sum / n;
+            free (i16.rgb);
+          }
+        thumbgen_free (t);
+      }
+    CHECK (mean[0] > 0 && fabs (mean[1] - mean[0]) < 2000,
+           "fits big float: at full size (stretched as read) as made smaller, not stretched twice");
+  }
+  remove (path);
   /* 64-bit float, 8-bit, 32-bit integers */
   p (path, "Fits/rgb64.fits"); write_fits (path, -64, 20, 10, 3, NULL, rgb_fn, NULL, 0, 0);
   CHECK (fits_decode (path, 1 << 30, &a, err, sizeof err) == 0 && a.rgb[0] == 204 && a.rgb[2] == 51, "fits: 64-bit floating point");
@@ -4328,6 +4358,20 @@ static void test_backup (void)
   if (l)
     lib_close (l);
 
+  /* Damaged again: the first damaged one isn't put over (Damaged1 now). */
+  CHECK (lib_backup_sound (root), "backup: the copy is sound");
+  scribble (path, 0, 100);
+  CHECK (lib_open (&l, root, err, sizeof err) == -2 && lib_restore (root, err, sizeof err) == 0, "backup: damaged again, put back");
+  {
+    char d1[1100];
+    fsys_join (d1, sizeof d1, root, "Damaged1");
+    CHECK (stat (dam, &sb) == 0 && stat (d1, &sb) == 0, "backup: the damaged one before is kept (Damaged and Damaged1)");
+  }
+  if (lib_open (&l, root, err, sizeof err) == 0)
+    lib_close (l);
+  /* A copy that is damaged itself: not offered. */
+  scribble (bak, 0, 100);
+  CHECK (!lib_backup_sound (root), "backup: a damaged copy is seen as one");
   /* No copy: nothing to put back, -1 with a message. */
   remove (bak);
   CHECK (lib_restore (root, err, sizeof err) == -1 && strstr (err, "no copy"), "backup: no copy, says so");

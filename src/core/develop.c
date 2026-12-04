@@ -160,6 +160,29 @@ void develop_prepare (develop *d, const recipe *r)
           p = curve_at (CURVE_RED + c, p);
         d->tone[c][i] = (uint16_t) lround (srgb_decode (p) * 65535);
       }
+  /* The last entry (for 65536) set so that 65535, fifteen sixteenths of
+     the way to it from 65520, gives white's value exactly. */
+  for (c = 0; c < 3; c++)
+    {
+      double x = mul[c] * gain, p, last;
+      long v;
+      p = srgb_encode (clamp01 (x));
+      p = clamp01 ((p - black) / (white - black));
+      if (gamma != 1.0)
+        p = pow (p, gamma);
+      if (k != 0)
+        {
+          double s = p * p * (3 - 2 * p);
+          p = clamp01 (p + k * (s - p));
+        }
+      if (curve_has[CURVE_RGB])
+        p = curve_at (CURVE_RGB, p);
+      if (curve_has[CURVE_RED + c])
+        p = curve_at (CURVE_RED + c, p);
+      last = srgb_decode (p) * 65535;
+      v = lround (d->tone[c][DEV_LUT_SIZE - 1] + (last - d->tone[c][DEV_LUT_SIZE - 1]) * 16.0 / 15.0);
+      d->tone[c][DEV_LUT_SIZE] = (uint16_t) (v < 0 ? 0 : v > 65535 ? 65535 : v);
+    }
   d->hs_hl = r->v[P_HIGHLIGHTS] / 100.0f;
   d->hs_sh = r->v[P_SHADOWS] / 100.0f;
   d->hs = d->hs_hl > 0 || d->hs_sh > 0;

@@ -1630,9 +1630,10 @@ static int finish_deep (thumbgen *t)
         }
       fits_stretch_rowf (&t->fst, t->sc.outf, im.rgb, n);
     }
-  else if (t->format == IMG_FITS && !t->flut)
+  else if (t->format == IMG_FITS && !t->flut && !t->fbig)
     {
-      /* Linear 16-bit values (kept for thumbgen_take_fits), through the table. */
+      /* Linear 16-bit values (kept for thumbgen_take_fits), through the table.
+         (A big picture at full size was stretched as it was read.) */
       uint16_t (*lut)[65536] = malloc (sizeof *lut * 3);
       im.rgb = malloc (n * 3 * sizeof *im.rgb);
       if (!lut || !im.rgb)

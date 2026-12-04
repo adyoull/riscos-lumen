@@ -741,15 +741,16 @@ static void open_pending (void)
 }
 
 /* The library opened; if its catalogue is damaged (the machine froze or
-   lost power as it was written), Lumen offers the copy it made when it
-   last started, then the one before. 0, or -1 with a message. */
+   lost power as it was written), Lumen offers the copy of the last
+   catalogue it found sound, if that copy is sound itself. 0, or -1 with a
+   message. */
 static char restored[200];             /* for the Activity history, once it's there */
 
 static int open_library (const char *library_path, char *err, size_t n)
 {
   int r = lib_open (&lib, library_path, err, n);
   long long when;
-  if (r == -2 && lib_backup_time (library_path, &when))
+  if (r == -2 && lib_backup_time (library_path, &when) && lib_backup_sound (library_path))
     {
       char msg[700], stamp[40], e2[300];
       time_t t;

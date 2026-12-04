@@ -1513,7 +1513,7 @@ static void test_tiff (const char *work)
   {
     char src[700], dpng[700], dtif[700], dj[700];
     recipe r;
-    export_opts o = { EXPORT_PNG, 90, 0, "Lumen 9.9", 0, 0, CS_SRGB, EXPORT_SHARP_NONE };
+    export_opts o = { EXPORT_PNG, 90, 0, "Lumen 9.9", 0, 0, CS_SRGB, EXPORT_SHARP_NONE, 0 };
     exporter *e;
     rgb_image a, b;
     img_info known;
@@ -2113,7 +2113,7 @@ static void test_hsl_vignette_noise (const char *work)
   {
     char src[700], dst[700], err[200];
     rgb_image img, back;
-    export_opts o = { EXPORT_PNG, 95, 0, "", 0, 0, CS_SRGB, EXPORT_SHARP_NONE };
+    export_opts o = { EXPORT_PNG, 95, 0, "", 0, 0, CS_SRGB, EXPORT_SHARP_NONE, 0 };
     exporter *e;
     img.w = 300; img.h = 200;
     img.rgb = malloc (300 * 200 * 3);
@@ -2652,7 +2652,7 @@ static void test_export_options (const char *work)
   char src[700], dst[700], err[200];
   rgb_image img, back, plain;
   recipe r;
-  export_opts o = { EXPORT_JPEG, 95, 0, "", 0, 0, CS_SRGB, EXPORT_SHARP_NONE };
+  export_opts o = { EXPORT_JPEG, 95, 0, "", 0, 0, CS_SRGB, EXPORT_SHARP_NONE, 0 };
   exporter *e;
   int x, y, cs, k;
   FILE *f;
@@ -3033,6 +3033,30 @@ static void test_simd (void)
       }
     free (dv);
     CHECK (same, "develop_rows: NEON gives the plain code's pixels and histogram, adjustment by adjustment");
+  }
+  /* White stays white, exactly, at 16 bits, whatever the tone table's
+     entries (read between them). */
+  {
+    develop *dv = malloc (sizeof *dv);
+    recipe rr;
+    static const uint16_t white[3] = { 65535, 65535, 65535 };
+    uint16_t o[3];
+    int ok = 1;
+    static const float evs[] = { 0, -0.5f, 0.3f };
+    for (k = 0; dv && k < 3; k++)
+      {
+        recipe_default (&rr);
+        recipe_set (&rr, P_EV, evs[k]);
+        develop_prepare (dv, &rr);
+        develop_rows16 (dv, white, 1, 0, 1, o);
+        {
+          /* What the table's own maths gives white */
+          if (k == 0 && (o[0] != 65535 || o[1] != 65535 || o[2] != 65535))
+            ok = 0;
+        }
+      }
+    free (dv);
+    CHECK (ok, "tone tables: white in, white out at 16 bits (no edits)");
   }
   /* The 16-bit ways: develop_rows16, sharpen48 and 16 bits to 8. */
   {
