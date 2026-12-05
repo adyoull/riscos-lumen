@@ -31,7 +31,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
+#include <pthread.h>
 #include <libheif/heif.h>
+#include <libheif/heif_tiling.h>
+#include <libheif/heif_properties.h>
 #include <libheif/heif_items.h>
 #include <libavutil/cpu.h>
 #include <dav1d/dav1d.h>
@@ -41,11 +45,16 @@
 #include <kernel.h>
 #include <unixlib/local.h>
 int __riscosify_control = __RISCOSIFY_NO_PROCESS;   /* paths are RISC OS paths, unchanged */
+/* UnixLib 5.0.3.13-rc9 and later (MWC). Weak: an older UnixLib still
+   links, and then everything is done on one core. */
+int pthread_mwc_default_np (int on) __attribute__ ((weak));
 #else
 #include <sys/auxv.h>
 #endif
 
-#define VERSION "1.3"
+#define VERSION "1.4"
+static int codec_threads = 1;          /* dav1d's threads for a picture (see threads) */
+static int nthreads = 1;               /* threads for decoding (see threads) */
 #define THUMB_MAX 512                  /* a thumbnail made from the photo itself: this at most */
 
 /* --- writing results --- */
@@ -295,32 +304,44 @@ static int is_p3 (const struct heif_image_handle *h)
   return 0;
 }
 
-static void p3_to_srgb (unsigned char *rgb, int w, int h, int stride)
+/* Display P3 and sRGB share the white point and the transfer curve: the
+   curve's tables, made once (before any threads). */
+static float p3_lin[256];
+static unsigned char p3_enc[4097];
+static int p3_made;
+
+static void p3_tables (void)
 {
-  /* Display P3 and sRGB share the white point and the transfer curve. */
-  static const float m[9] = { 1.2249f, -0.2247f, 0.0f,
-                              -0.0420f, 1.0419f, 0.0f,
-                              -0.0197f, -0.0786f, 1.0979f };
-  float lin[256];
-  unsigned char enc[4097];
-  int k, x, y;
+  int k;
+  if (p3_made)
+    return;
   for (k = 0; k < 256; k++)
     {
       double c = k / 255.0;
-      lin[k] = (float) (c <= 0.04045 ? c / 12.92 : pow ((c + 0.055) / 1.055, 2.4));
+      p3_lin[k] = (float) (c <= 0.04045 ? c / 12.92 : pow ((c + 0.055) / 1.055, 2.4));
     }
   for (k = 0; k <= 4096; k++)
     {
       double c = k / 4096.0;
       c = c <= 0.0031308 ? c * 12.92 : 1.055 * pow (c, 1 / 2.4) - 0.055;
-      enc[k] = (unsigned char) (c * 255 + 0.5);
+      p3_enc[k] = (unsigned char) (c * 255 + 0.5);
     }
+  p3_made = 1;
+}
+
+static void p3_to_srgb (unsigned char *rgb, int w, int h, int stride)
+{
+  static const float m[9] = { 1.2249f, -0.2247f, 0.0f,
+                              -0.0420f, 1.0419f, 0.0f,
+                              -0.0197f, -0.0786f, 1.0979f };
+  int x, y;
+  p3_tables ();
   for (y = 0; y < h; y++)
     {
       unsigned char *p = rgb + (size_t) y * stride;
       for (x = 0; x < w; x++, p += 3)
         {
-          float r = lin[p[0]], g = lin[p[1]], b = lin[p[2]];
+          float r = p3_lin[p[0]], g = p3_lin[p[1]], b = p3_lin[p[2]];
           float o[3];
           int c;
           o[0] = m[0] * r + m[1] * g + m[2] * b;
@@ -329,7 +350,7 @@ static void p3_to_srgb (unsigned char *rgb, int w, int h, int stride)
           for (c = 0; c < 3; c++)
             {
               int i = (int) (o[c] * 4096 + 0.5f);
-              p[c] = enc[i < 0 ? 0 : i > 4096 ? 4096 : i];
+              p[c] = p3_enc[i < 0 ? 0 : i > 4096 ? 4096 : i];
             }
         }
     }
@@ -595,8 +616,332 @@ static void describe (const char *src, struct heif_context *ctx, const struct he
 
 /* --- decoding --- */
 
-/* Decodes h to 8-bit sRGB, box-filtered down to max_side at most (0: as it
-   is). NULL with *why on error. */
+static struct heif_context *the_ctx;
+
+/* 1 if h is a grid of tiles. */
+static int is_grid_handle (struct heif_image_handle *h)
+{
+  return heif_item_get_item_type (the_ctx, heif_image_handle_get_item_id (h)) == heif_fourcc ('g', 'r', 'i', 'd');
+}
+
+/* 1 for 8-bit 4:2:0 (most phones' photos), which LumenHEIF makes RGB itself. */
+static int ycc420 (struct heif_image_handle *h)
+{
+  enum heif_colorspace pcs;
+  enum heif_chroma pch;
+  return heif_image_handle_get_preferred_decoding_colorspace (h, &pcs, &pch).code == heif_error_Ok
+         && pcs == heif_colorspace_YCbCr && pch == heif_chroma_420
+         && heif_image_handle_get_luma_bits_per_pixel (h) == 8 && heif_image_handle_get_chroma_bits_per_pixel (h) == 8
+         && !getenv ("LUMENHEIF_LIBHEIF_RGB");
+}
+
+/* A grid of 8-bit 4:2:0 tiles (a phone's photo), with threads: each
+   thread takes the next tile, decodes it, makes it RGB (and sRGB, if it's
+   Display P3) and puts it in its place, so all of that is shared out, not
+   only the decoding. A fixed few threads, made once: on RISC OS each one
+   made is a good deal of work for core 0. NULL if it can't be done this
+   way (then the photo is decoded as before, libheif putting the tiles
+   together). */
+typedef struct
+{
+  struct heif_image_handle *h;
+  heif_image_tiling t;                 /* as stored: not turned, mirrored or cropped */
+  int ax, bx, cx, ay, by, cy;          /* where a stored pixel goes: x' = ax x + bx y + cx ... */
+  int W, H;                            /* the picture's size, as it's shown */
+  int p3;
+  unsigned char *rgb;                  /* W x H x 3 */
+  int next;                            /* the next tile (atomic) */
+  int failed;                          /* atomic */
+} grid_job;
+
+/* The transformations (irot, imir, clap), in order, as one map from the
+   stored grid to the picture. 0 if there are none Lumen doesn't know. */
+static int grid_map (grid_job *g)
+{
+  heif_property_id ids[8];
+  heif_item_id id = heif_image_handle_get_item_id (g->h);
+  int n = heif_item_get_transformation_properties (the_ctx, id, NULL, 0), k;
+  int w = (int) g->t.image_width, h = (int) g->t.image_height;
+  g->ax = 1; g->bx = 0; g->cx = 0;
+  g->ay = 0; g->by = 1; g->cy = 0;
+  if (n < 0 || n > 8)
+    return 0;
+  if (n)
+    heif_item_get_transformation_properties (the_ctx, id, ids, n);
+  for (k = 0; k < n; k++)
+    {
+      int ax = g->ax, bx = g->bx, cx = g->cx, ay = g->ay, by = g->by, cy = g->cy;
+      switch (heif_item_get_property_type (the_ctx, id, ids[k]))
+        {
+        case heif_item_property_type_transform_rotation:
+          switch (heif_item_get_property_transform_rotation_ccw (the_ctx, id, ids[k]))
+            {
+            case 0:
+              break;
+            case 90:                   /* (x, y) to (y, w-1-x) */
+              g->ax = ay; g->bx = by; g->cx = cy;
+              g->ay = -ax; g->by = -bx; g->cy = w - 1 - cx;
+              { int t = w; w = h; h = t; }
+              break;
+            case 180:                  /* to (w-1-x, h-1-y) */
+              g->ax = -ax; g->bx = -bx; g->cx = w - 1 - cx;
+              g->ay = -ay; g->by = -by; g->cy = h - 1 - cy;
+              break;
+            case 270:                  /* to (h-1-y, x) */
+              g->ax = -ay; g->bx = -by; g->cx = h - 1 - cy;
+              g->ay = ax; g->by = bx; g->cy = cx;
+              { int t = w; w = h; h = t; }
+              break;
+            default:
+              return 0;
+            }
+          break;
+        case heif_item_property_type_transform_mirror:
+          switch (heif_item_get_property_transform_mirror (the_ctx, id, ids[k]))
+            {
+            case heif_transform_mirror_direction_vertical:     /* to (x, h-1-y) */
+              g->ay = -ay; g->by = -by; g->cy = h - 1 - cy;
+              break;
+            case heif_transform_mirror_direction_horizontal:   /* to (w-1-x, y) */
+              g->ax = -ax; g->bx = -bx; g->cx = w - 1 - cx;
+              break;
+            default:
+              return 0;
+            }
+          break;
+        case heif_item_property_type_transform_crop:
+          {
+            int l = 0, t = 0, r = 0, bt = 0;
+            heif_item_get_property_transform_crop_borders (the_ctx, id, ids[k], w, h, &l, &t, &r, &bt);
+            if (l < 0 || t < 0 || r < 0 || bt < 0 || l + r >= w || t + bt >= h)
+              return 0;
+            g->cx -= l;
+            g->cy -= t;
+            w -= l + r;
+            h -= t + bt;
+          }
+          break;
+        default:
+          return 0;
+        }
+    }
+  g->W = w;
+  g->H = h;
+  return w == heif_image_handle_get_width (g->h) && h == heif_image_handle_get_height (g->h);
+}
+
+static int tile_rgb (grid_job *g, struct heif_decoding_options *o, unsigned char **row, int tx, int ty)
+{
+  struct heif_image *img = NULL;
+  struct heif_color_profile_nclx *n = NULL;
+  int ys, us, vs, w, hh, cw, chh, matrix = 6, full = 1, x0, y0, xb, yb, x, y;
+  const uint8_t *Y, *U, *V;
+  const int W = g->W, H = g->H;
+  yuvk k;
+  if (heif_image_handle_decode_image_tile (g->h, &img, heif_colorspace_YCbCr, heif_chroma_420, o, (uint32_t) tx, (uint32_t) ty).code
+      != heif_error_Ok)
+    return -1;
+  Y = heif_image_get_plane_readonly (img, heif_channel_Y, &ys);
+  U = heif_image_get_plane_readonly (img, heif_channel_Cb, &us);
+  V = heif_image_get_plane_readonly (img, heif_channel_Cr, &vs);
+  w = heif_image_get_width (img, heif_channel_Y);
+  hh = heif_image_get_height (img, heif_channel_Y);
+  cw = heif_image_get_width (img, heif_channel_Cb);
+  chh = heif_image_get_height (img, heif_channel_Cb);
+  if (heif_image_get_nclx_color_profile (img, &n).code == heif_error_Ok && n)
+    {
+      matrix = n->matrix_coefficients;
+      full = n->full_range_flag;
+    }
+  heif_nclx_color_profile_free (n);
+  if (!Y || !U || !V || w <= 0 || hh <= 0 || cw < (w + 1) / 2 || chh < (hh + 1) / 2
+      || !(matrix == 1 || matrix == 2 || matrix == 5 || matrix == 6 || matrix == 9 || matrix == 10)
+      || (!*row && !(*row = malloc ((size_t) w * 3))))
+    {
+      heif_image_release (img);
+      return -1;
+    }
+  yuv_coefficients (matrix, full, &k);
+  /* the part of the stored grid it covers (the grid may be cut short at
+     the right and bottom) */
+  x0 = tx * (int) g->t.tile_width;
+  y0 = ty * (int) g->t.tile_height;
+  xb = x0 + w > (int) g->t.image_width ? (int) g->t.image_width - x0 : w;
+  yb = y0 + hh > (int) g->t.image_height ? (int) g->t.image_height - y0 : hh;
+  for (y = 0; y < yb && xb > 0; y++)
+    {
+      const unsigned char *p = *row;
+      int sy = y0 + y;
+      yuv_row (Y + (size_t) y * ys, U + (size_t) (y >> 1) * us, V + (size_t) (y >> 1) * vs, *row, xb, &k);
+      if (g->ax == 1 && g->bx == 0 && g->ay == 0 && g->by == 1)
+        {
+          /* not turned or mirrored: a row, perhaps cut at the edges */
+          int dy = sy + g->cy, dx = x0 + g->cx, a = dx < 0 ? -dx : 0, e = dx + xb > W ? W - dx : xb;
+          if (dy >= 0 && dy < H && e > a)
+            memcpy (g->rgb + ((size_t) dy * W + dx + a) * 3, p + (size_t) a * 3, (size_t) (e - a) * 3);
+          continue;
+        }
+      for (x = 0; x < xb; x++, p += 3)
+        {
+          int sx = x0 + x;
+          int dx = g->ax * sx + g->bx * sy + g->cx, dy = g->ay * sx + g->by * sy + g->cy;
+          if (dx >= 0 && dx < W && dy >= 0 && dy < H)
+            {
+              unsigned char *d = g->rgb + ((size_t) dy * W + dx) * 3;
+              d[0] = p[0];
+              d[1] = p[1];
+              d[2] = p[2];
+            }
+        }
+    }
+  heif_image_release (img);
+  if (g->p3 && xb > 0 && yb > 0)
+    {
+      /* the same part of the picture (a rectangle there too) */
+      int ex[2] = { x0, x0 + xb - 1 }, ey[2] = { y0, y0 + yb - 1 }, i, j;
+      int lx = W, ly = H, hx = -1, hy = -1;
+      for (i = 0; i < 2; i++)
+        for (j = 0; j < 2; j++)
+          {
+            int dx = g->ax * ex[i] + g->bx * ey[j] + g->cx, dy = g->ay * ex[i] + g->by * ey[j] + g->cy;
+            if (dx < lx) lx = dx;
+            if (dx > hx) hx = dx;
+            if (dy < ly) ly = dy;
+            if (dy > hy) hy = dy;
+          }
+      if (lx < 0) lx = 0;
+      if (ly < 0) ly = 0;
+      if (hx >= W) hx = W - 1;
+      if (hy >= H) hy = H - 1;
+      if (hx >= lx && hy >= ly)
+        p3_to_srgb (g->rgb + ((size_t) ly * W + lx) * 3, hx - lx + 1, hy - ly + 1, W * 3);
+    }
+  return 0;
+}
+
+static void *grid_thread (void *arg)
+{
+  grid_job *g = arg;
+  struct heif_decoding_options *o = heif_decoding_options_alloc ();
+  unsigned char *row = NULL;
+  const int n = (int) (g->t.num_columns * g->t.num_rows);
+  if (!o)
+    __atomic_store_n (&g->failed, 1, __ATOMIC_RELAXED);
+  else
+    {
+      o->num_codec_threads = 1;
+      o->ignore_transformations = 1;   /* the tiles as stored: grid_map puts them in place */
+    }
+  while (o && !__atomic_load_n (&g->failed, __ATOMIC_RELAXED))
+    {
+      int i = __atomic_fetch_add (&g->next, 1, __ATOMIC_RELAXED);
+      if (i >= n)
+        break;
+      if (tile_rgb (g, o, &row, i % (int) g->t.num_columns, i / (int) g->t.num_columns))
+        __atomic_store_n (&g->failed, 1, __ATOMIC_RELAXED);
+    }
+  free (row);
+  heif_decoding_options_free (o);
+  return NULL;
+}
+
+static unsigned char *grid_picture (struct heif_image_handle *h, int *w, int *hh, int *p3done)
+{
+  grid_job g;
+  pthread_t th[8];
+  int k, made = 0;
+  memset (&g, 0, sizeof g);
+  g.t.version = 1;
+  g.h = h;
+  if (nthreads < 2 || !is_grid_handle (h)
+      || heif_image_handle_get_image_tiling (h, 0, &g.t).code != heif_error_Ok
+      || g.t.num_columns * g.t.num_rows < 2 || g.t.number_of_extra_dimensions
+      || g.t.image_width < 1 || g.t.image_height < 1 || g.t.tile_width < 1 || g.t.tile_height < 1
+      || g.t.image_width > 65535 || g.t.image_height > 65535 || !grid_map (&g))
+    return NULL;
+  g.p3 = is_p3 (h);
+  if (g.p3)
+    p3_tables ();
+  if (!(g.rgb = malloc ((size_t) g.W * g.H * 3)))
+    return NULL;
+  for (k = 0; k < nthreads; k++)
+    if (pthread_create (&th[made], NULL, grid_thread, &g) == 0)
+      made++;
+  if (!made)
+    grid_thread (&g);                  /* none could be made: here, then */
+  for (k = 0; k < made; k++)
+    pthread_join (th[k], NULL);
+  if (g.failed)
+    {
+      free (g.rgb);
+      return NULL;
+    }
+  *w = g.W;
+  *hh = g.H;
+  *p3done = g.p3;
+  return g.rgb;
+}
+
+/* Making it smaller (a box filter: each output pixel the average of the
+   source pixels in it), in bands of rows, a band at a time to whichever
+   thread asks next. */
+typedef struct
+{
+  const uint8_t *src;
+  int stride, w, hh;
+  unsigned char *out;
+  int tw, th;
+  const int *x0;
+  int next;                            /* the next band (atomic) */
+} box_job;
+
+#define BOX_BAND 16
+
+static void *box_thread (void *arg)
+{
+  box_job *b = arg;
+  const uint8_t *src = b->src;
+  const int stride = b->stride, w = b->w, hh = b->hh, tw = b->tw, th = b->th, *x0 = b->x0;
+  unsigned char *out = b->out;
+  int y, ya;
+  (void) w;
+  while ((ya = __atomic_fetch_add (&b->next, BOX_BAND, __ATOMIC_RELAXED)) < th)
+    for (y = ya; y < th && y < ya + BOX_BAND; y++)
+      {
+        int x, y0 = (int) ((long long) y * hh / th), y1 = (int) ((long long) (y + 1) * hh / th);
+        if (y1 <= y0)
+          y1 = y0 + 1;
+        for (x = 0; x < tw; x++)
+          {
+            unsigned s[3] = { 0, 0, 0 }, cnt;
+            int xa = x0[x], xb = x0[x + 1] > xa ? x0[x + 1] : xa + 1, yy, xx, c;
+            for (yy = y0; yy < y1; yy++)
+              {
+                const uint8_t *p = src + (size_t) yy * stride + (size_t) xa * 3;
+                for (xx = xa; xx < xb; xx++, p += 3)
+                  {
+                    s[0] += p[0];
+                    s[1] += p[1];
+                    s[2] += p[2];
+                  }
+              }
+            cnt = (unsigned) ((y1 - y0) * (xb - xa));
+            if (cnt > 1 && cnt < 4096)
+              {
+                /* dividing by multiplying, exactly (no divide instruction:
+                   a library call each); see Lumen's thumbgen.c */
+                uint64_t mm = ((1ull << 32) + cnt - 1) / cnt;
+                for (c = 0; c < 3; c++)
+                  out[((size_t) y * tw + x) * 3 + c] = (unsigned char) (((s[c] + cnt / 2) * mm) >> 32);
+              }
+            else
+              for (c = 0; c < 3; c++)
+                out[((size_t) y * tw + x) * 3 + c] = (unsigned char) ((s[c] + cnt / 2) / cnt);
+          }
+      }
+  return NULL;
+}
+
 static unsigned char *picture (struct heif_image_handle *h, int max_side, int *ow, int *oh, const char **why)
 {
   struct heif_image *img = NULL;
@@ -605,19 +950,17 @@ static unsigned char *picture (struct heif_image_handle *h, int max_side, int *o
   int stride, w, hh, tw, th, x, y;
   unsigned char *out;
   unsigned char *own = NULL;            /* the RGB we made from YCbCr ourselves */
+  int p3done = 0;
+  if (ycc420 (h) && (own = grid_picture (h, &w, &hh, &p3done)) != NULL)
+    goto made;
   {
-    /* One thread: RISC OS has one core for the program (and dav1d would
-       otherwise ask how many there are). 8-bit 4:2:0 photos (most phones')
-       come as YCbCr and are made RGB here (yuv_row); others by libheif. */
+    /* dav1d's threads as decided in main (it would otherwise ask how many
+       cores there are itself). 8-bit 4:2:0 photos (most phones') come as
+       YCbCr and are made RGB here (yuv_row); others by libheif. */
     struct heif_decoding_options *o = heif_decoding_options_alloc ();
-    enum heif_colorspace pcs;
-    enum heif_chroma pch;
-    int ours = heif_image_handle_get_preferred_decoding_colorspace (h, &pcs, &pch).code == heif_error_Ok
-               && pcs == heif_colorspace_YCbCr && pch == heif_chroma_420
-               && heif_image_handle_get_luma_bits_per_pixel (h) == 8 && heif_image_handle_get_chroma_bits_per_pixel (h) == 8
-               && !getenv ("LUMENHEIF_LIBHEIF_RGB");
+    int ours = ycc420 (h);
     if (o)
-      o->num_codec_threads = 1;
+      o->num_codec_threads = codec_threads;
     if (ours)
       {
         e = heif_decode_image (h, &img, heif_colorspace_YCbCr, heif_chroma_420, o);
@@ -657,6 +1000,7 @@ static unsigned char *picture (struct heif_image_handle *h, int max_side, int *o
       e = heif_decode_image (h, &img, heif_colorspace_RGB, heif_chroma_interleaved_RGB, o);
     heif_decoding_options_free (o);
   }
+ made:
   if (own)
     {
       src = own;
@@ -679,7 +1023,7 @@ static unsigned char *picture (struct heif_image_handle *h, int max_side, int *o
           return NULL;
         }
     }
-  if (is_p3 (h))
+  if (!p3done && is_p3 (h))
     p3_to_srgb ((unsigned char *) src, w, hh, stride);
   if (own && (max_side <= 0 || (w <= max_side && hh <= max_side)))
     {
@@ -718,7 +1062,7 @@ static unsigned char *picture (struct heif_image_handle *h, int max_side, int *o
       memcpy (out + (size_t) y * w * 3, src + (size_t) y * stride, (size_t) w * 3);
   else
     {
-      /* Box filter: each output pixel the average of the source pixels in it. */
+      /* Box filter (box_thread) */
       int *x0 = malloc (sizeof *x0 * (size_t) (tw + 1));
       if (!x0)
         {
@@ -731,39 +1075,18 @@ static unsigned char *picture (struct heif_image_handle *h, int max_side, int *o
         }
       for (x = 0; x <= tw; x++)
         x0[x] = (int) ((long long) x * w / tw);
-      for (y = 0; y < th; y++)
-        {
-          int y0 = (int) ((long long) y * hh / th), y1 = (int) ((long long) (y + 1) * hh / th);
-          if (y1 <= y0)
-            y1 = y0 + 1;
-          for (x = 0; x < tw; x++)
-            {
-              unsigned s[3] = { 0, 0, 0 }, cnt;
-              int xa = x0[x], xb = x0[x + 1] > xa ? x0[x + 1] : xa + 1, yy, xx, c;
-              for (yy = y0; yy < y1; yy++)
-                {
-                  const uint8_t *p = src + (size_t) yy * stride + (size_t) xa * 3;
-                  for (xx = xa; xx < xb; xx++, p += 3)
-                    {
-                      s[0] += p[0];
-                      s[1] += p[1];
-                      s[2] += p[2];
-                    }
-                }
-              cnt = (unsigned) ((y1 - y0) * (xb - xa));
-              if (cnt > 1 && cnt < 4096)
-                {
-                  /* dividing by multiplying, exactly (no divide instruction:
-                     a library call each); see Lumen's thumbgen.c */
-                  uint64_t mm = ((1ull << 32) + cnt - 1) / cnt;
-                  for (c = 0; c < 3; c++)
-                    out[((size_t) y * tw + x) * 3 + c] = (unsigned char) (((s[c] + cnt / 2) * mm) >> 32);
-                }
-              else
-                for (c = 0; c < 3; c++)
-                  out[((size_t) y * tw + x) * 3 + c] = (unsigned char) ((s[c] + cnt / 2) / cnt);
-            }
-        }
+      {
+        box_job bj = { src, stride, w, hh, out, tw, th, x0, 0 };
+        pthread_t bt[8];
+        int made = 0, k;
+        if (nthreads > 1 && th >= 64)
+          for (k = 0; k < nthreads; k++)
+            if (pthread_create (&bt[made], NULL, box_thread, &bj) == 0)
+              made++;
+        box_thread (&bj);              /* and this thread too, while they work */
+        for (k = 0; k < made; k++)
+          pthread_join (bt[k], NULL);
+      }
       free (x0);
     }
   if (img)
@@ -773,6 +1096,41 @@ static unsigned char *picture (struct heif_image_handle *h, int max_side, int *o
   *oh = th;
   return out;
 }
+
+/* --- threads ---
+
+   With MWC (a Raspberry Pi 4), the threads LumenHEIF makes run on the
+   worker cores: a photo from a phone is a grid of tiles (48 for an
+   iPhone's 12 MP), and as many tiles are decoded at once as there are
+   worker cores (grid_picture; libheif's own threads for the grids it
+   doesn't do), while the program's own thread only waits; an AVIF of one
+   piece is shared out by dav1d's own threads instead. Without MWC, or with
+   Lumen$NoMWC set as for Lumen, all on one core, one tile at a time, as
+   before; Lumen$Workers sets how many worker cores it may use. On Linux
+   (the tests) LUMENHEIF_THREADS, default 1. */
+static void threads (void)
+{
+#ifdef __riscos
+  const char *v = getenv ("Lumen$NoMWC");
+  long n;
+  if ((v && *v && *v != '0') || !pthread_mwc_default_np || pthread_mwc_default_np (1) != 0)
+    return;
+  n = sysconf (_SC_NPROCESSORS_ONLN) - 1;   /* worker cores, while the default is on */
+  if ((v = getenv ("Lumen$Workers")) && *v && atoi (v) < n)
+    n = atoi (v);
+  if (n < 1)
+    {
+      pthread_mwc_default_np (0);
+      return;
+    }
+  nthreads = n > 8 ? 8 : (int) n;
+#else
+  const char *v = getenv ("LUMENHEIF_THREADS");
+  if (v && atoi (v) > 1)
+    nthreads = atoi (v) > 8 ? 8 : atoi (v);
+#endif
+}
+
 
 int main (int argc, char **argv)
 {
@@ -801,10 +1159,13 @@ int main (int argc, char **argv)
   image = argv[3];
   info = argv[4];
   choose_simd ();
+  threads ();
   heif_init (NULL);
   ctx = heif_context_alloc ();
   if (!ctx)
     return fail (info, "not enough memory", NULL);
+  /* tiles at once: 0 is one after another, on this thread */
+  heif_context_set_max_decoding_threads (ctx, nthreads > 1 ? nthreads : 0);
   e = heif_context_read_from_file (ctx, src, NULL);
   if (e.code != heif_error_Ok)
     return fail (info, "not a HEIF photo Lumen can read", e.message);
@@ -814,6 +1175,10 @@ int main (int argc, char **argv)
   w = heif_image_handle_get_width (h);
   hh = heif_image_handle_get_height (h);
   describe (src, ctx, h, w, hh, t, sizeof t);
+  /* dav1d's own threads only for a picture of one piece (a grid's tiles
+     are already shared out, one to a thread) */
+  the_ctx = ctx;
+  codec_threads = nthreads > 1 && !is_grid_handle (h) ? nthreads : 1;
 
   maxside = 0;
   if (strcmp (argv[1], "thumb") == 0)

@@ -35,6 +35,9 @@
 #include <ctime>
 #include "libraw/libraw.h"
 #include "../handover.h"
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 #ifdef __riscos
 #include <unixlib/local.h>
 int __riscosify_control = __RISCOSIFY_NO_PROCESS;   /* paths are RISC OS paths, unchanged */
@@ -306,6 +309,27 @@ static void quiet (void *data, const char *file, const INT64 offset)
   (void) data; (void) file; (void) offset;
 }
 
+/* Threads: LibRaw's demosaicing (AHD, PPG) and some of its decoders
+   share the work out with OpenMP when it's built with it (RISC OS: GCC's
+   libgomp for MWC, which puts the team on the Raspberry Pi 4's worker
+   cores, as many threads as MWC has cores; one without MWC). As Lumen
+   does, Lumen$NoMWC keeps it all on one core, and Lumen$Workers sets how
+   many worker cores it may use. */
+static void threads (void)
+{
+#if defined(_OPENMP) && defined(__riscos)
+  const char *v = getenv ("Lumen$NoMWC");
+  if (v && *v && *v != '0')
+    omp_set_num_threads (1);
+  else if ((v = getenv ("Lumen$Workers")) && *v && atoi (v) >= 0)
+    {
+      int n = atoi (v) + 1;
+      if (n < omp_get_max_threads ())
+        omp_set_num_threads (n);
+    }
+#endif
+}
+
 static void settings (LibRaw &r)
 {
   r.set_dataerror_handler (quiet, NULL);
@@ -332,10 +356,11 @@ int main (int argc, char **argv)
                "  (NOISE: 0 none, 1 light, 2 strong noise reduction before demosaicing;\n"
                "   QUALITY: 0 best (AHD), 1 faster (PPG); MEMORY: 1 the picture may be handed over in memory;\n"
                "   DEPTH: 16 for a PPM of 16 bits a sample)\n",
-               "1.6", libraw_version ());
+               "1.7", libraw_version ());
       return 2;
     }
   const char *src = argv[2], *image = argv[3], *info = argv[4];
+  threads ();
   settings (r);
   if ((rc = r.open_file (src)) != LIBRAW_SUCCESS)
     return fail (info, "not a raw file Lumen can read", rc);

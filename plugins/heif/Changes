@@ -1,6 +1,21 @@
 LumenHEIF changes
 =================
 
+1.4 (5 December 2026): the Raspberry Pi 4's other cores
+
+- With MWC loaded, a photo stored in tiles (phones' HEIC photos) is
+  decoded three tiles at a time on the worker cores, each made RGB (and
+  sRGB, from Display P3) as it's done: an iPhone's 12 MP photo at screen
+  size in about 2.1 s rather than 3.3, a Samsung's in 1.4 s rather than
+  2.3. Making it smaller for the screen is shared out too. The same
+  pixels as before.
+- AVIF photos of one piece use dav1d's threads on the worker cores.
+- FFmpeg is built with its threads (pthreads) so that several decoders
+  can start at once safely; libheif with its threads, for the grids
+  LumenHEIF doesn't take apart itself.
+- Without MWC, or with Lumen$NoMWC set, everything is on one core as
+  before; Lumen$Workers sets how many worker cores it may use.
+
 1.3 (7 November 2026): quicker
 
 - 8-bit 4:2:0 photos (most phones') are made RGB by LumenHEIF itself,

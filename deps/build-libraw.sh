@@ -7,13 +7,19 @@
 #   riscos   - arm-riscos-gnueabihf (the plug-in)
 #   host     - x86-64 Linux (fast tests)
 #   linuxarm - arm-linux-gnueabihf (tests under QEMU with RISC OS's alignment rules)
-# No threads (LIBRAW_NOTHREADS), no OpenMP; zlib and libjpeg for DNG's
-# deflate and lossy compression (libjpeg from deps/build-deps.sh).
-# Output: /build/lumen-deps/<target>/lib/libraw.a and include/libraw/.
+# zlib and libjpeg for DNG's deflate and lossy compression (libjpeg from
+# deps/build-deps.sh).
+# Threads: with GOMP set (riscos only) LibRaw is built with OpenMP, for
+# libgomp on MWC (GCC 10's libgomp.a and omp.h from the SolveSpace work,
+# libgomp-riscos-mwc-test2: GOMP=<it>/gcc10), so its demosaicing (AHD,
+# PPG) and a few decoders use the Pi 4's other cores. Otherwise, and for
+# host and linuxarm, no threads (LIBRAW_NOTHREADS) and no OpenMP.
+# Output: $OUT/<target>/lib/libraw.a and include/libraw/.
+#   RCD=/build/rcd-mwc OUT=/build/lumen-deps-mwc GOMP=/build/gomp/gcc10 TARGETS=riscos deps/build-libraw.sh
 set -e
-RCD=/build/riscos-crossdev
+RCD=${RCD:-/build/riscos-crossdev}
 SRC=/build/src/LibRaw
-OUT=/build/lumen-deps
+OUT=${OUT:-/build/lumen-deps}
 OBJS=$(sed -n '/^LIB_OBJECTS=/,/^$/p' $SRC/Makefile.dist | tr ' \\' '\n\n' | grep 'object/.*\.o' | sed 's|object/||; s|\.o$||')
 for t in ${TARGETS:-riscos host linuxarm}; do
   P=$OUT/$t
@@ -24,11 +30,13 @@ for t in ${TARGETS:-riscos host linuxarm}; do
     linuxarm) CXX="arm-linux-gnueabihf-g++ -mcpu=cortex-a8 -mfpu=vfpv3 -mfloat-abi=hard -mno-unaligned-access"
               AR=arm-linux-gnueabihf-ar; ZINC=$P/include ;;
   esac
+  THR=-DLIBRAW_NOTHREADS
+  [ $t = riscos ] && [ -n "$GOMP" ] && THR="-fopenmp -I$GOMP/include"
   B=/tmp/libraw-$t; rm -rf $B; mkdir -p $B
   for o in $OBJS; do
     f=$(find $SRC/src -name "$o.cpp" | head -1)
     [ -n "$f" ] || { echo "no source for $o"; exit 1; }
-    $CXX -O2 -w -I$SRC -I$P/include -I$ZINC -DLIBRAW_NOTHREADS -DUSE_ZLIB -DUSE_JPEG -DNO_LCMS \
+    $CXX -O2 -w -I$SRC -I$P/include -I$ZINC $THR -DUSE_ZLIB -DUSE_JPEG -DNO_LCMS \
       -c $f -o $B/$o.o &
     # a few at a time
     [ $(jobs -p | wc -l) -ge 4 ] && wait -n 2>/dev/null || true

@@ -111,6 +111,19 @@
   retouch) are now each call's own; libtiff's messages are each file's
   own; the ProPhoto transforms have no shared cache. make check runs the
   tests with three worker threads too, and under ThreadSanitizer.
+- LumenRaw 1.7 and LumenHEIF 1.4 use the other cores too. LumenRaw's
+  LibRaw is built with OpenMP (GCC 10's libgomp ported to MWC, from the
+  SolveSpace work), so AHD and PPG demosaicing run on all four cores: a
+  12 MP raw developed in full in 6.6 s rather than 10.6. LumenHEIF
+  decodes a phone photo's tiles three at a time on the workers (its own
+  small pool, heif_image_handle_decode_image_tile, each tile made RGB and
+  sRGB as it's done and put in place through the photo's irot, imir and
+  clap), and makes it smaller for the screen in bands on every core: an
+  iPhone's 12 MP photo at screen size in 2.1 s rather than 3.3. The same
+  pixels either way. FFmpeg is now built with pthreads, libheif with its
+  threads, dav1d's threads are used for AVIF of one piece. Both honour
+  Lumen$NoMWC and Lumen$Workers. deps/build-libraw.sh and build-heif.sh
+  take RCD, OUT and (LibRaw) GOMP.
 
 ## 0.0.45 (1 December 2026): faster FITS, FITS in the scratch cache
 

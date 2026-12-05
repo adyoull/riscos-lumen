@@ -1,4 +1,4 @@
-HEIF and AVIF plug-in for Lumen 1.2
+HEIF and AVIF plug-in for Lumen 1.4
 ===================================
 
 Lets Lumen import, show, adjust and export HEIF photos (.heic, .heif):
@@ -12,6 +12,15 @@ It is a small program, LumenHEIF, which Lumen runs in the background for
 each HEIF or AVIF photo it needs: for a thumbnail it takes the photo's
 own small thumbnail (quick); for the viewer and exports it decodes the
 photo. Decoding uses NEON when the processor has it.
+
+From 1.4, on a Raspberry Pi 4 with MWC (the multi-core module), it
+decodes a phone's photo on all four cores: such a photo is stored as a
+grid of tiles (48 for 12 megapixels), and three are decoded at a time,
+each made RGB as it's done. An iPhone's 12 megapixel photo at screen
+size takes about 2.1 seconds rather than 3.3. AVIF photos are shared out
+by dav1d's own threads. Without MWC it uses one core, as before;
+Lumen$NoMWC set keeps it to one core too, and Lumen$Workers sets how
+many of the other cores it may use.
 
 It lives in Lumen's Plugins directory (!Lumen.Plugins.HEIF); PackMan
 puts it there, or drag the HEIF directory from the zip into Lumen's

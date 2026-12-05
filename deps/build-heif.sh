@@ -26,11 +26,17 @@
 # Sources: /build/src/ffmpeg-5.1.10 (from the tarball; patched here once),
 # /build/src/dav1d-1.5.4 (dav1d_1.5.4.orig.tar.xz; patched here once) and
 # /build/src/libheif-1.23.7 (git tag v1.23.7).
-# Output: /build/lumen-deps/<target>/lib/{libavcodec,libavutil,libdav1d,libheif}.a
+# Threads: FFmpeg with pthreads (so its locks and once-only table setup
+# are real when libheif runs several decoders at once), dav1d with its
+# threads, and libheif with parallel tile decoding: a HEIC from a phone is
+# a grid of tiles, and on RISC OS with MWC LumenHEIF decodes them on the
+# Raspberry Pi 4's worker cores (one at a time without MWC).
+# Output: $OUT/<target>/lib/{libavcodec,libavutil,libdav1d,libheif}.a
+#   RCD=/build/rcd-mwc OUT=/build/lumen-deps-mwc TARGETS=riscos deps/build-heif.sh
 set -e
-RCD=/build/riscos-crossdev
+RCD=${RCD:-/build/riscos-crossdev}
 SRC=/build/src
-OUT=/build/lumen-deps
+OUT=${OUT:-/build/lumen-deps}
 HERE=$(cd "$(dirname "$0")" && pwd)
 FF=$SRC/ffmpeg-5.1.10
 HEIF=$SRC/libheif-1.23.7
@@ -51,6 +57,11 @@ if [ ! -f $DAV/.lumen-patched ]; then
    sh $HERE/ffmpeg/neon-align-apply.sh $HERE/dav1d/neon-align-dav1d.allow src/arm/32/*.S
    touch .lumen-patched)
 fi
+
+# UnixLib has no powl (long double is double on ARM EABI anyway): libheif's
+# one use of it (mini.cc) is made pow. (-Dpowl=pow on the command line
+# breaks <cmath> once libheif's threads bring in more of the C++ library.)
+sed -i 's/(uint8_t)powl(/(uint8_t)pow(/' $HEIF/libheif/mini.cc
 
 # dav1d with meson: a cross file for each target.
 dav1d_build () {   # target prefix cc ar strip system cflags asm
@@ -94,8 +105,6 @@ for t in ${TARGETS:-riscos host linuxarm}; do
               NEON="-mfpu=neon-vfpv3"; PLAIN="-mfpu=vfpv3"
               CF="-mfloat-abi=hard -mtune=cortex-a72 -fstack-clash-protection"
               ASM="--enable-neon --enable-vfp --disable-armv5te --disable-armv6 --enable-armv6t2 --disable-fast-unaligned"
-              # UnixLib has no powl (long double is double on ARM EABI anyway)
-              HEIFX="-Dpowl=pow"
               CMAKE_TC=$RCD/cmake/riscos.cmake ;;
     linuxarm) CROSS=arm-linux-gnueabihf-
               FFARCH="--enable-cross-compile --cross-prefix=$CROSS --arch=arm --cpu=armv7-a --target-os=linux"
@@ -111,7 +120,7 @@ for t in ${TARGETS:-riscos host linuxarm}; do
      --disable-everything --enable-decoder=hevc --enable-parser=hevc \
      --disable-programs --disable-doc --disable-avdevice --disable-avformat --disable-avfilter \
      --disable-swscale --disable-swresample --disable-postproc --disable-network \
-     --disable-pthreads --disable-w32threads --disable-os2threads \
+     --enable-pthreads --disable-w32threads --disable-os2threads \
      --disable-autodetect --disable-iconv --disable-zlib --disable-linux-perf --disable-debug \
      > configure.log)
   if [ -n "$NEON" ]; then
@@ -142,7 +151,7 @@ for t in ${TARGETS:-riscos host linuxarm}; do
     -DWITH_OPENJPH_ENCODER=OFF -DWITH_KVAZAAR=OFF -DWITH_UVG266=OFF -DWITH_VVDEC=OFF -DWITH_VVENC=OFF \
     -DWITH_FFMPEG_DECODER=ON -DWITH_FFMPEG_DECODER_PLUGIN=OFF -DWITH_UNCOMPRESSED_CODEC=OFF \
     -DWITH_EXAMPLES=OFF -DWITH_GDK_PIXBUF=OFF -DWITH_LIBSHARPYUV=OFF -DBUILD_TESTING=OFF -DWITH_FUZZERS=OFF \
-    -DENABLE_MULTITHREADING_SUPPORT=OFF -DENABLE_PARALLEL_TILE_DECODING=OFF \
+    -DENABLE_MULTITHREADING_SUPPORT=ON -DENABLE_PARALLEL_TILE_DECODING=ON -DTHREADS_PREFER_PTHREAD_FLAG=OFF \
     > $H/cmake.log 2>&1 || { tail -30 $H/cmake.log; exit 1; }
   cmake --build $H -j$JOBS --target heif > $H/build.log 2>&1 || { grep -m5 -B2 -A8 'error' $H/build.log; exit 1; }
   cmake --install $H > /dev/null 2>&1 || cp $H/libheif/libheif.a $P/lib/

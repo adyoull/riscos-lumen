@@ -10,6 +10,13 @@ copyright notice. The source of LibRaw 0.22.3 and of LumenRaw is published
 with each Lumen release (LibRaw-0.22.3-source.zip and Lumen's source),
 so LumenRaw can be rebuilt with a changed LibRaw.
 
+From 1.7 it also has GCC 10.2's OpenMP library, libgomp, built in, with
+the changes made for RISC OS and MWC (the Raspberry Pi 4's other cores).
+libgomp is copyright (C) the Free Software Foundation and is free
+software under the GNU General Public License version 3 with the GCC
+Runtime Library Exception 3.1, which lets programs of any licence be
+built with it: LumenRaw's licence is not affected.
+
 -----------------------------------------------------------------------
 
  ** LibRaw: Raw images processing library **

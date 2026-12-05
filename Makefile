@@ -201,9 +201,13 @@ clean:
 RAW_SRC := plugins/libraw/lumenraw.cpp
 RAW_FLAGS := -O2 -Wall -Wextra
 RAW_SAMPLES ?= $(HOME)/rawsamples
+# GCC 10's libgomp for MWC (libgomp-riscos-mwc-test2/gcc10): LibRaw is built
+# with OpenMP for RISC OS (deps/build-libraw.sh with GOMP set).
+GOMP ?= /build/gomp/libgomp-riscos-mwc-test2/gcc10
+RAW_OMP = $(if $(wildcard $(GOMP)/lib/libgomp.a),-fopenmp -I$(GOMP)/include -B$(GOMP)/lib/ -L$(GOMP)/lib)
 $(OUT)/LumenRaw,ff8: $(RAW_SRC)
 	@mkdir -p $(OUT)
-	$(RO_CXX) $(RISCOS_CFLAGS) $(RAW_FLAGS) -I$(DEPS)/riscos/include -o $(OUT)/lumenraw.elf $(RAW_SRC) \
+	$(RO_CXX) $(RISCOS_CFLAGS) $(RAW_FLAGS) $(RAW_OMP) -I$(DEPS)/riscos/include -o $(OUT)/lumenraw.elf $(RAW_SRC) \
 	  $(RISCOS_LDFLAGS) -L$(DEPS)/riscos/lib -lraw -ljpeg $(DEVKIT_LDFLAGS) -lz -lm
 	$(CHECK_ALL) $(OUT)/lumenraw.elf
 	$(RO_STRIP) -o $(OUT)/lumenraw.stripped $(OUT)/lumenraw.elf
@@ -214,7 +218,7 @@ $(OUT)/lumenraw-arm: $(RAW_SRC)
 	arm-linux-gnueabihf-g++ -mcpu=cortex-a8 -mfpu=vfpv3 -mfloat-abi=hard -mno-unaligned-access -no-pie $(RAW_FLAGS) \
 	  -I$(DEPS)/linuxarm/include -o $@ $(RAW_SRC) $(DEPS)/linuxarm/lib/libraw.a $(DEPS)/linuxarm/lib/libjpeg.a \
 	  $(DEPS)/linuxarm/lib/libz.a -lm
-RAW_VERSION := 1.6
+RAW_VERSION := 1.7
 LIBRAW_VERSION := 0.22.3
 # The plug-in's release zip, laid out as it goes into Lumen (PackMan's
 # LumenRaw package maps it into Apps.Graphics.!Lumen.Plugins.LibRaw), and
@@ -275,11 +279,12 @@ test-plugin: $(OUT)/lumenraw-host $(OUT)/lumenraw-arm
 HEIF_SRC := plugins/heif/lumenheif.c
 HEIF_FLAGS := -O2 -Wall -Wextra
 HEIF_LIBS = $(1)/lib/libheif.a $(1)/lib/libavcodec.a $(1)/lib/libavutil.a $(1)/lib/libdav1d.a
-$(OUT)/LumenHEIF,ff8: $(HEIF_SRC) src/core/exif.c src/core/exif.h
+$(OUT)/LumenHEIF,ff8: $(HEIF_SRC) src/core/exif.c src/core/exif.h src/core/sprite.c
 	@mkdir -p $(OUT)
 	$(RO_CC) $(RISCOS_CFLAGS) $(HEIF_FLAGS) -Isrc/core -I$(DEPS)/riscos/include -c $(HEIF_SRC) -o $(OUT)/lumenheif.o
 	$(RO_CC) $(RISCOS_CFLAGS) $(HEIF_FLAGS) -Isrc/core -c src/core/exif.c -o $(OUT)/lumenheif-exif.o
-	$(RO_CXX) $(RISCOS_CFLAGS) -o $(OUT)/lumenheif.elf $(OUT)/lumenheif.o $(OUT)/lumenheif-exif.o \
+	$(RO_CC) $(RISCOS_CFLAGS) $(HEIF_FLAGS) -Isrc/core -c src/core/sprite.c -o $(OUT)/lumenheif-sprite.o
+	$(RO_CXX) $(RISCOS_CFLAGS) -o $(OUT)/lumenheif.elf $(OUT)/lumenheif.o $(OUT)/lumenheif-exif.o $(OUT)/lumenheif-sprite.o \
 	  $(RISCOS_LDFLAGS) $(call HEIF_LIBS,$(DEPS)/riscos) -lm
 	$(CHECK_ALL) $(OUT)/lumenheif.elf
 	$(RO_STRIP) -o $(OUT)/lumenheif.stripped $(OUT)/lumenheif.elf
@@ -287,15 +292,18 @@ $(OUT)/LumenHEIF,ff8: $(HEIF_SRC) src/core/exif.c src/core/exif.h
 $(OUT)/lumenheif-host: $(HEIF_SRC) src/core/exif.c src/core/exif.h
 	gcc $(HEIF_FLAGS) -Isrc/core -I$(DEPS)/host/include -c $(HEIF_SRC) -o $(OUT)/lumenheif-host.o
 	gcc $(HEIF_FLAGS) -Isrc/core -c src/core/exif.c -o $(OUT)/lumenheif-host-exif.o
-	g++ -no-pie -o $@ $(OUT)/lumenheif-host.o $(OUT)/lumenheif-host-exif.o $(call HEIF_LIBS,$(DEPS)/host) -lm
+	gcc $(HEIF_FLAGS) -Isrc/core -c src/core/sprite.c -o $(OUT)/lumenheif-host-sprite.o
+	g++ -no-pie -o $@ $(OUT)/lumenheif-host.o $(OUT)/lumenheif-host-exif.o $(OUT)/lumenheif-host-sprite.o $(call HEIF_LIBS,$(DEPS)/host) -lpthread -lm
 $(OUT)/lumenheif-arm: $(HEIF_SRC) src/core/exif.c src/core/exif.h
 	arm-linux-gnueabihf-gcc -mcpu=cortex-a8 -mfpu=vfpv3 -mfloat-abi=hard -marm -mno-unaligned-access $(HEIF_FLAGS) \
 	  -Isrc/core -I$(DEPS)/linuxarm/include -c $(HEIF_SRC) -o $(OUT)/lumenheif-arm.o
 	arm-linux-gnueabihf-gcc -mcpu=cortex-a8 -mfpu=vfpv3 -mfloat-abi=hard -marm -mno-unaligned-access $(HEIF_FLAGS) \
 	  -Isrc/core -c src/core/exif.c -o $(OUT)/lumenheif-arm-exif.o
-	arm-linux-gnueabihf-g++ -no-pie -o $@ $(OUT)/lumenheif-arm.o $(OUT)/lumenheif-arm-exif.o \
-	  $(call HEIF_LIBS,$(DEPS)/linuxarm) -lm
-HEIF_VERSION := 1.3
+	arm-linux-gnueabihf-gcc -mcpu=cortex-a8 -mfpu=vfpv3 -mfloat-abi=hard -marm -mno-unaligned-access $(HEIF_FLAGS) \
+	  -Isrc/core -c src/core/sprite.c -o $(OUT)/lumenheif-arm-sprite.o
+	arm-linux-gnueabihf-g++ -no-pie -o $@ $(OUT)/lumenheif-arm.o $(OUT)/lumenheif-arm-exif.o $(OUT)/lumenheif-arm-sprite.o \
+	  $(call HEIF_LIBS,$(DEPS)/linuxarm) -lpthread -lm
+HEIF_VERSION := 1.4
 LIBHEIF_VERSION := 1.23.7
 FFMPEG_VERSION := 5.1.10
 # The plug-in's release zip, laid out as it goes into Lumen (PackMan's
