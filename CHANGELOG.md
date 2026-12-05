@@ -111,6 +111,14 @@
   retouch) are now each call's own; libtiff's messages are each file's
   own; the ProPhoto transforms have no shared cache. make check runs the
   tests with three worker threads too, and under ThreadSanitizer.
+- FITS on every core: a change of Stretch or Black point (the picture
+  stretched again from its linear pixels), the conversion to linear, the
+  Highlights & Shadows and glow maps and the Viewer's half-size copy are
+  shared out too. On a Pi 4 with Chris Terran's DWARF mini pictures
+  (NGC 1333, M45, M31): a stretch change in 0.025-0.043 s rather than
+  0.048-0.132, developing and sharpening in 0.04-0.08 s rather than
+  0.15-0.28; the same pixels (mtbench f). Opening one (reading the file
+  and measuring it, 1.5-2.5 s) is still on one core.
 - Adjustments on every core: with MWC, the Viewer's work is shared out
   across all four cores at once, the first core working too (band
   helpers on the workers, mt_bands). Moving a slider redraws the
