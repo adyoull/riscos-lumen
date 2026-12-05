@@ -5,7 +5,8 @@
    MWC's worker cores, outside the desktop's polling. For the Pi:
      *TaskWindow "Run mtbench <dir of JPEGs> <out dir> [what]" -quit
    what: t (thumbnails), e (exports), r (reading files only), c (computing
-   only: no files, no SWIs); default te. */
+   only: no files, no SWIs), v (the Viewer's work on the first photo: one
+   thread, then in bands on every core); default te. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,6 +17,10 @@
 #include "../src/core/export.h"
 #include "../src/core/recipe.h"
 #include "../src/core/fsys.h"
+#include "../src/core/develop.h"
+#include "../src/core/geometry.h"
+#include "../src/core/sharpen.h"
+#include "../src/core/denoise.h"
 #include <jpeglib.h>
 
 #define MAXF 64
@@ -400,6 +405,209 @@ static void computes (void)
   free (jpg);
 }
 
+/* --- v: the Viewer's rendering, all on this thread and then in bands --- */
+static develop *vdev;
+static const uint16_t *vsrc;
+static uint16_t *vgeo;
+static uint32_t *vpx;
+static int vw, vh;
+static geom_plan vplan;
+
+static void v_dev_band (void *ctx, int y0, int y1, int slot)
+{
+  (void) ctx; (void) slot;
+  develop_rows (vdev, vsrc, vw, y0, y1, vpx, NULL);
+}
+
+static void v_geo_band (void *ctx, int y0, int y1, int slot)
+{
+  (void) ctx; (void) slot;
+  geom_rows (&vplan, vsrc, vgeo, y0, y1);
+}
+
+static unsigned char *load_jpeg (const char *path, int *w, int *h)
+{
+  struct jpeg_decompress_struct c;
+  struct jpeg_error_mgr err;
+  FILE *f = fopen (path, "rb");
+  unsigned char *rgb;
+  if (!f)
+    return NULL;
+  c.err = jpeg_std_error (&err);
+  jpeg_create_decompress (&c);
+  jpeg_stdio_src (&c, f);
+  jpeg_read_header (&c, TRUE);
+  c.out_color_space = JCS_RGB;
+  jpeg_start_decompress (&c);
+  *w = (int) c.output_width;
+  *h = (int) c.output_height;
+  rgb = malloc ((size_t) *w * *h * 3);
+  while (rgb && c.output_scanline < c.output_height)
+    {
+      JSAMPROW row = rgb + (size_t) c.output_scanline * *w * 3;
+      jpeg_read_scanlines (&c, &row, 1);
+    }
+  jpeg_finish_decompress (&c);
+  jpeg_destroy_decompress (&c);
+  fclose (f);
+  return rgb;
+}
+
+static void viewer (void)
+{
+  int w, h, hw, hh, pass, x, y;
+  unsigned char *rgb = nfiles ? load_jpeg (files[0], &w, &h) : NULL;
+  uint16_t *lin, *half;
+  uint32_t *keep[2][4] = { { NULL } };
+  recipe r;
+  dev_lummap *m = malloc (sizeof *m);
+  if (!rgb || !m)
+    {
+      printf ("v: no photo\n");
+      return;
+    }
+  hw = w / 2;
+  hh = h / 2;
+  lin = malloc ((size_t) w * h * 6);
+  half = malloc ((size_t) hw * hh * 6);
+  vgeo = malloc ((size_t) w * h * 6);
+  vdev = malloc (sizeof *vdev);
+  dev_to_linear (rgb, lin, (size_t) w * h);
+  for (y = 0; y < hh; y++)
+    for (x = 0; x < hw; x++)
+      memcpy (half + ((size_t) y * hw + x) * 3, lin + ((size_t) y * 2 * w + x * 2) * 3, 6);
+  recipe_default (&r);
+  recipe_set (&r, P_EV, 0.3f);
+  recipe_set (&r, P_CONTRAST, 15);
+  recipe_set (&r, P_SATURATION, 10);
+  recipe_set (&r, P_SHADOWS, 30);
+  recipe_set (&r, P_VIG_AMOUNT, -20);
+  recipe_set (&r, P_ANGLE, 2);
+  develop_prepare (vdev, &r);
+  if (develop_needs_mask (vdev))
+    {
+      dev_lummap_lin (m, lin, w, h);
+      develop_mask (vdev, m, NULL, w, h);
+    }
+  printf ("v: %s, %d x %d (half %d x %d)\n", files[0], w, h, hw, hh);
+  for (pass = 0; pass < 2; pass++)
+    {
+      double t0, t[6];
+      int k;
+      mt_bands_switch (pass);
+      for (k = 0; k < 4; k++)
+        keep[pass][k] = malloc ((k < 2 ? (size_t) hw * hh : (size_t) w * h) * 4);
+      /* half: develop, sharpen, noise reduction (as when a slider moves) */
+      vsrc = half; vw = hw; vh = hh; vpx = keep[pass][0];
+      develop_region (vdev, hw, hh, 0, 0);
+      t0 = now_s ();
+      mt_bands (v_dev_band, NULL, 0, hh, 8);
+      t[0] = now_s () - t0;
+      t0 = now_s ();
+      sharpen32 (vpx, hw, hh, 60, 1.0);
+      t[1] = now_s () - t0;
+      memcpy (keep[pass][1], vpx, (size_t) hw * hh * 4);
+      t0 = now_s ();
+      denoise32 (keep[pass][1], hw, hh, 30, 40, 0.5);
+      t[2] = now_s () - t0;
+      /* full: geometry (straightened 2 degrees), develop, sharpen */
+      geom_plan_make (&vplan, &r, w, h, 1, 0, 0);
+      vsrc = lin; vw = vplan.ow; vh = vplan.oh;
+      t0 = now_s ();
+      mt_bands (v_geo_band, NULL, 0, vplan.oh, 8);
+      t[3] = now_s () - t0;
+      vsrc = vgeo; vpx = keep[pass][2];
+      develop_region (vdev, vw, vh, 0, 0);
+      t0 = now_s ();
+      mt_bands (v_dev_band, NULL, 0, vh, 8);
+      t[4] = now_s () - t0;
+      memcpy (keep[pass][3], vpx, (size_t) vw * vh * 4);
+      t0 = now_s ();
+      sharpen32 (keep[pass][3], vw, vh, 60, 2.0);
+      t[5] = now_s () - t0;
+      printf ("v: %s: half develop %.3f s, sharpen %.3f s, noise %.3f s; full straighten %.3f s, develop %.3f s, sharpen %.3f s; all %.2f s\n",
+              pass ? "in bands" : "one thread", t[0], t[1], t[2], t[3], t[4], t[5], t[0] + t[1] + t[2] + t[3] + t[4] + t[5]);
+    }
+  {
+    int same = 1, k;
+    for (k = 0; k < 4; k++)
+      same &= memcmp (keep[0][k], keep[1][k], (k < 2 ? (size_t) hw * hh : (size_t) vplan.ow * vplan.oh) * 4) == 0;
+    printf ("v: the same pixels both ways: %s\n", same ? "yes" : "NO");
+    for (k = 0; k < 4; k++)
+      {
+        free (keep[0][k]);
+        free (keep[1][k]);
+      }
+  }
+  mt_bands_switch (1);
+  free (rgb); free (lin); free (half); free (vgeo); free (vdev); free (m);
+}
+
+/* --- x: one export of the first photo, full size, with noise reduction,
+   sharpening and straightening, all on this thread and then in bands --- */
+static void one_export (const char *outdir)
+{
+  int pass, bits, vw0 = 0, vh0 = 0;
+  unsigned char *probe = nfiles ? load_jpeg (files[0], &vw0, &vh0) : NULL;
+  free (probe);
+  for (bits = 0; bits < 2; bits++)
+    {
+      char out[2][1100];
+      double t[2];
+      for (pass = 0; pass < 2; pass++)
+        {
+          recipe r;
+          export_opts o;
+          char err[300];
+          exporter *e;
+          int k;
+          double t0;
+          recipe_default (&r);
+          recipe_set (&r, P_SHARPEN, 80);
+          recipe_set (&r, P_NOISE_LUM, 30);
+          recipe_set (&r, P_NOISE_COL, 30);
+          recipe_set (&r, P_ANGLE, 1.5f);
+          recipe_set (&r, P_SHADOWS, 30);
+          memset (&o, 0, sizeof o);
+          o.format = bits ? EXPORT_TIFF : EXPORT_PNG;
+          o.out_sharpen = EXPORT_SHARP_STANDARD;
+          o.bits16 = bits;
+          {
+            char leaf[8];
+            snprintf (leaf, sizeof leaf, "X%d%d", bits, pass);
+            fsys_join (out[pass], sizeof out[0], outdir, leaf);
+          }
+          mt_bands_switch (pass);
+          t0 = now_s ();
+          e = export_start (files[0], vw0, vh0, 1, &r, out[pass], &o, err, sizeof err);
+          if (!e)
+            {
+              printf ("x: %s\n", err);
+              return;
+            }
+          while ((k = export_step (e, 64)) == 0)
+            ;
+          t[pass] = now_s () - t0;
+          if (k < 0)
+            printf ("x: %s\n", export_error (e));
+          export_free (e);
+        }
+      mt_bands_switch (1);
+      {
+        FILE *a = fopen (out[0], "rb"), *b = fopen (out[1], "rb");
+        int same = a && b, ca, cb;
+        while (same && (ca = getc (a)) != EOF)
+          same = (cb = getc (b)) == ca;
+        if (same && b)
+          same = getc (b) == EOF;
+        if (a) fclose (a);
+        if (b) fclose (b);
+        printf ("x: one export (%s, noise, sharpen, straighten): one thread %.2f s, in bands %.2f s; the same file: %s\n",
+                bits ? "16-bit TIFF" : "8-bit PNG", t[0], t[1], same ? "yes" : "NO");
+      }
+    }
+}
+
 int main (int argc, char **argv)
 {
   fsys_dir *d;
@@ -428,6 +636,10 @@ int main (int argc, char **argv)
     info_out = argv[4];
   if (strchr (what, 'c'))
     computes ();
+  if (strchr (what, 'v'))
+    viewer ();
+  if (strchr (what, 'x'))
+    one_export (argv[2]);
   if (strchr (what, 'r'))
     {
       reads (0);

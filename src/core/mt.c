@@ -43,6 +43,114 @@ static mt_job *qhead, *qtail;
 static int active;                     /* queued or running (under qlock) */
 static pthread_mutex_t tlock;          /* mt_lock's: recursive */
 
+/* Bands (mt_bands): the call being shared out, if any. */
+typedef struct band_call
+{
+  mt_band_fn *fn;
+  void *ctx;
+  int y1, chunk;
+  int next;                            /* the next row to hand out (atomic) */
+  int refs;                            /* helpers inside it (under blk) */
+} band_call;
+static int nhelpers;
+static pthread_t main_thread, helpers[MT_MAX];
+static pthread_mutex_t blk = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t bwake = PTHREAD_COND_INITIALIZER, bdone = PTHREAD_COND_INITIALIZER;
+static band_call *bcur;
+static unsigned bgen;
+static int band_owner;                 /* atomic: a call is sharing out (1) or not (0) */
+static int bands_off;                  /* mt_bands_switch (0), Lumen$NoBands */
+
+void mt_bands_switch (int on) { bands_off = !on; }
+
+static void band_work (band_call *c, int slot)
+{
+  int a;
+  while ((a = __atomic_fetch_add (&c->next, c->chunk, __ATOMIC_RELAXED)) < c->y1)
+    c->fn (c->ctx, a, a + c->chunk < c->y1 ? a + c->chunk : c->y1, slot);
+}
+
+static void *helper (void *arg)
+{
+  int slot = (int) (long) arg;
+  unsigned seen = 0;
+  for (;;)
+    {
+      band_call *c;
+      pthread_mutex_lock (&blk);
+      while (bgen == seen)
+        pthread_cond_wait (&bwake, &blk);
+      seen = bgen;
+      c = bcur;
+      if (c)
+        c->refs++;
+      pthread_mutex_unlock (&blk);
+      if (!c)
+        continue;
+      band_work (c, slot);
+      pthread_mutex_lock (&blk);
+      if (--c->refs == 0)
+        pthread_cond_signal (&bdone);
+      pthread_mutex_unlock (&blk);
+    }
+  return NULL;
+}
+
+static int mt_busy_jobs (void)
+{
+  int n;
+  pthread_mutex_lock (&qlock);
+  n = active;
+  pthread_mutex_unlock (&qlock);
+  return n;
+}
+
+int mt_band_slots (void) { return 1 + nhelpers; }
+
+void mt_bands (mt_band_fn *fn, void *ctx, int y0, int y1, int grain)
+{
+  band_call c;
+  int n = y1 - y0, parts;
+  if (n <= 0)
+    return;
+  if (grain < 1)
+    grain = 1;
+  /* On one thread: without helpers; for a little; from a worker when
+     other jobs are running too (they have the cores); and when a call is
+     already sharing out (a band within a band, or another thread's). */
+  if (!nhelpers || bands_off || n < 2 * grain
+      || (!pthread_equal (pthread_self (), main_thread) && mt_busy_jobs () > 1)
+      || __atomic_exchange_n (&band_owner, 1, __ATOMIC_ACQUIRE))
+    {
+      fn (ctx, y0, y1, 0);
+      return;
+    }
+  /* Pieces: about four for each thread (so one held up costs little),
+     no smaller than grain. */
+  parts = 4 * (1 + nhelpers);
+  c.fn = fn;
+  c.ctx = ctx;
+  c.y1 = y1;
+  c.chunk = (n + parts - 1) / parts;
+  if (c.chunk < grain)
+    c.chunk = grain;
+  c.next = y0;
+  c.refs = 0;
+  pthread_mutex_lock (&blk);
+  bcur = &c;
+  bgen++;
+  pthread_cond_broadcast (&bwake);
+  pthread_mutex_unlock (&blk);
+  band_work (&c, 0);
+  /* All handed out: no more helpers may join; wait for those inside. */
+  pthread_mutex_lock (&blk);
+  bcur = NULL;
+  while (c.refs > 0)
+    pthread_cond_wait (&bdone, &blk);
+  pthread_mutex_unlock (&blk);
+  __atomic_store_n (&band_owner, 0, __ATOMIC_RELEASE);
+}
+
 static void *worker (void *unused)
 {
   (void) unused;
@@ -171,6 +279,40 @@ int mt_start (int want)
     strcpy (why, "no threads could be made");
   else
     why[0] = '\0';
+  /* The band helpers: as many again, waiting for mt_bands */
+  main_thread = pthread_self ();
+#ifdef __riscos
+  {
+    const char *v = getenv ("Lumen$NoBands");
+    bands_off = v && *v && *v != '0';
+  }
+#else
+  bands_off = getenv ("LUMEN_NOBANDS") != NULL;
+#endif
+  for (k = 0; k < nworkers; k++)
+    {
+      pthread_attr_t a;
+      int r;
+      pthread_attr_init (&a);
+      pthread_attr_setstacksize (&a, STACK);
+      pthread_attr_setdetachstate (&a, PTHREAD_CREATE_DETACHED);
+#ifdef __riscos
+      pthread_attr_setmwc_np (&a, 1);
+#endif
+      r = pthread_create (&helpers[k], &a, helper, (void *) (long) (k + 1));
+      pthread_attr_destroy (&a);
+      if (r != 0)
+        break;
+#ifdef __riscos
+      if (pthread_setname_np)
+        {
+          char name[16] = "Lumen bands 1";
+          name[12] = (char) ('1' + k);
+          pthread_setname_np (helpers[k], name);
+        }
+#endif
+    }
+  nhelpers = k;
   return nworkers;
 }
 

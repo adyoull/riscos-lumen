@@ -47,6 +47,7 @@
 #include "fsys.h"
 #include "rawjob.h"
 #include "lens.h"
+#include "mt.h"
 
 #define PROXY_SIDE 1600
 #define BAND_ROWS 32
@@ -1366,6 +1367,8 @@ static int geometry_changed (void)
   return 1;
 }
 
+static void half_geo_band (void *ctx, int y0, int y1, int slot);
+
 /* Makes the geometry plans, the half-size geometry image now, and marks
    the full one to be made with the next full render. */
 static int geometry_apply (void)
@@ -1396,7 +1399,7 @@ static int geometry_apply (void)
       geo_own = 1;
       if (!geo || !geo_half)
         goto no_memory;
-      geom_rows (&plan_half, half, geo_half, 0, ghh);
+      mt_bands (half_geo_band, NULL, 0, ghh, 8);
       geo_pending = 1;
     }
   if (sprite_size (&full_spr, gw, gh) || sprite_size (&half_spr, ghw, ghh))
@@ -1466,6 +1469,67 @@ static void prepare_shown (void)
   draw_prepare ((const unsigned *) s->area + 4, s->w, s->h, r[0] + PAD, r[1] + PAD, r[2] - PAD, r[3] - PAD);
 }
 
+/* --- Rendering in bands, on every core (mt_bands: the helpers on MWC's
+   worker cores and this thread together). Each row is worked out on its
+   own, so the pixels are the same however they're shared out; the
+   histogram is counted per slot and added up after. --- */
+static dev_hist band_hist[MT_MAX + 1];
+
+static void hist_bands_clear (void)
+{
+  memset (band_hist, 0, sizeof band_hist[0] * (size_t) mt_band_slots ());
+}
+
+static void hist_bands_add (dev_hist *to)
+{
+  int k, c, i;
+  for (k = 0; k < mt_band_slots (); k++)
+    for (c = 0; c < 4; c++)
+      for (i = 0; i < DEV_HIST_BINS; i++)
+        to->c[c][i] += band_hist[k].c[c][i];
+}
+
+static void half_geo_band (void *ctx, int y0, int y1, int slot)
+{
+  (void) ctx; (void) slot;
+  geom_rows (&plan_half, half, geo_half, y0, y1);
+}
+
+static void half_dev_band (void *ctx, int y0, int y1, int slot)
+{
+  (void) ctx;
+  develop_rows (dev, geo_half, ghw, y0, y1, half_spr.pixels, &band_hist[slot]);
+}
+
+static void full_band (void *ctx, int y0, int y1, int slot)
+{
+  (void) ctx;
+  if (geo_pending)
+    geom_rows (&plan_full, src, geo, y0, y1);
+  develop_rows (dev, geo, gw, y0, y1, full_spr.pixels, &band_hist[slot]);
+  shade (full_spr.pixels, gw, gh, y0, y1);
+}
+
+/* The last step on a finished picture: the crop tool's shading (if asked)
+   and the monitor's profile. */
+typedef struct { uint32_t *px; int w, h, shade; } finish_job;
+
+static void finish_band (void *ctx, int y0, int y1, int slot)
+{
+  finish_job *f = ctx;
+  (void) slot;
+  if (f->shade)
+    shade (f->px, f->w, f->h, y0, y1);
+  cms_display32 (f->px + (size_t) y0 * f->w, (size_t) (y1 - y0) * f->w);
+}
+
+static void finish_pixels (uint32_t *px, int w, int h, int with_shade)
+{
+  finish_job f = { px, w, h, with_shade };
+  cms_display32 (px, 0);               /* its tables made here, before the bands */
+  mt_bands (finish_band, &f, 0, h, 16);
+}
+
 /* The half-size copy, all at once (it is a quarter of the pixels). */
 static void render_half (void)
 {
@@ -1473,10 +1537,11 @@ static void render_half (void)
     return;
   memset (&hist, 0, sizeof hist);
   develop_region (dev, ghw, ghh, 0, 0);
-  develop_rows (dev, geo_half, ghw, 0, ghh, half_spr.pixels, &hist);
+  hist_bands_clear ();
+  mt_bands (half_dev_band, NULL, 0, ghh, 8);
+  hist_bands_add (&hist);
   sharpen_pixels (half_spr.pixels, ghw, ghh, longer_side (hw, hh));
-  shade (half_spr.pixels, ghw, ghh, 0, ghh);
-  cms_display32 (half_spr.pixels, (size_t) ghw * ghh);   /* the monitor's profile, soft-proofing */
+  finish_pixels (half_spr.pixels, ghw, ghh, 1);   /* shading; the monitor's profile, soft-proofing */
   show_half = 1;
   draw_forget ((unsigned *) half_spr.area + 4);
   prepare_shown ();
@@ -1497,12 +1562,13 @@ static void render_full_until (unsigned deadline)
 {
   while (full_y >= 0 && full_y < gh)
     {
-      int y1 = full_y + BAND_ROWS < gh ? full_y + BAND_ROWS : gh;
-      if (geo_pending)
-        geom_rows (&plan_full, src, geo, full_y, y1);
+      /* a band for each core at a time */
+      int step = BAND_ROWS * mt_band_slots ();
+      int y1 = full_y + step < gh ? full_y + step : gh;
       develop_region (dev, gw, gh, 0, 0);
-      develop_rows (dev, geo, gw, full_y, y1, full_spr.pixels, &hist_acc);
-      shade (full_spr.pixels, gw, gh, full_y, y1);
+      hist_bands_clear ();
+      mt_bands (full_band, NULL, full_y, y1, BAND_ROWS / 4);
+      hist_bands_add (&hist_acc);
       full_y = y1;
       if ((int) (app_now () - deadline) >= 0)
         break;
@@ -1510,7 +1576,7 @@ static void render_full_until (unsigned deadline)
   if (full_y >= gh)
     {
       sharpen_pixels (full_spr.pixels, gw, gh, longer_side (sw, sh));
-      cms_display32 (full_spr.pixels, (size_t) gw * gh);
+      finish_pixels (full_spr.pixels, gw, gh, 0);
       draw_forget ((unsigned *) full_spr.area + 4);   /* new pixels: smooth them again */
       full_y = -1;
       geo_pending = 0;
@@ -1607,7 +1673,7 @@ static void zoom_layout (int replan)
   if (!zspr.area || zspr.w != w)
     {
       free (zlin);
-      zlin = malloc ((size_t) w * BAND_ROWS * 6);
+      zlin = malloc ((size_t) w * BAND_ROWS * 6 * mt_band_slots ());   /* a band's rows for each core */
     }
   if (sprite_size (&zspr, w, h) || !zlin)
     {
@@ -1618,18 +1684,33 @@ static void zoom_layout (int replan)
   zy = 0;
 }
 
+/* Rows y0 to y1-1 of the 100% view, a band's rows at a time through the
+   slot's own part of zlin. */
+static void zoom_band (void *ctx, int y0, int y1, int slot)
+{
+  const uint16_t *s2l = ctx;
+  uint16_t *buf = zlin + (size_t) slot * zspr.w * BAND_ROWS * 3;
+  int y, n;
+  for (y = y0; y < y1; y += n)
+    {
+      n = y1 - y < BAND_ROWS ? y1 - y : BAND_ROWS;
+      if (zfull16)
+        geom_region16 (&zplan, zfull16, buf, zrx, zry + y, zspr.w, n);
+      else
+        geom_region_rgb8 (&zplan, zfull.rgb, s2l, buf, zrx, zry + y, zspr.w, n);
+      develop_rows_at (dev, buf, zspr.w, 0, n, y, zspr.pixels + (size_t) y * zspr.w, NULL);
+    }
+}
+
 static void zoom_render_until (unsigned deadline)
 {
   const uint16_t *s2l = dev_srgb_to_linear ();
   while (zy >= 0 && zy < zspr.h)
     {
-      int n = zspr.h - zy < BAND_ROWS ? zspr.h - zy : BAND_ROWS;
-      if (zfull16)
-        geom_region16 (&zplan, zfull16, zlin, zrx, zry + zy, zspr.w, n);
-      else
-        geom_region_rgb8 (&zplan, zfull.rgb, s2l, zlin, zrx, zry + zy, zspr.w, n);
-      develop_region (dev, zplan.ow, zplan.oh, zrx, zry + zy);
-      develop_rows (dev, zlin, zspr.w, 0, n, zspr.pixels + (size_t) zy * zspr.w, NULL);
+      int step = BAND_ROWS * mt_band_slots ();
+      int n = zspr.h - zy < step ? zspr.h - zy : step;
+      develop_region (dev, zplan.ow, zplan.oh, zrx, zry);
+      mt_bands (zoom_band, (void *) s2l, zy, zy + n, 8);
       zy += n;
       if ((int) (app_now () - deadline) >= 0)
         break;
@@ -1638,7 +1719,7 @@ static void zoom_render_until (unsigned deadline)
     {
       zy = -1;
       sharpen_pixels (zspr.pixels, zspr.w, zspr.h, longer_side (zfull.w, zfull.h));
-      cms_display32 (zspr.pixels, (size_t) zspr.w * zspr.h);
+      finish_pixels (zspr.pixels, zspr.w, zspr.h, 0);
     }
   force_image ();
 }

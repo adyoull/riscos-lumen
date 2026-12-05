@@ -1006,7 +1006,7 @@ static int row_neon (const develop *d, const uint16_t *s, int w, const unsigned 
 #pragma GCC pop_options
 #endif
 
-static void rows_impl (const develop *d, const uint16_t *src, int w, int y0, int y1,
+static void rows_impl (const develop *d, const uint16_t *src, int w, int y0, int y1, int dy,
                        uint32_t *dst, uint16_t *dst16, dev_hist *hist)
 {
   int y, x, glow = d->glow && d->ggw;
@@ -1035,7 +1035,7 @@ static void rows_impl (const develop *d, const uint16_t *src, int w, int y0, int
       const uint16_t *s = src + (size_t) y * w * 3;
       uint32_t *o = dst ? dst + (size_t) y * w : NULL;
       uint16_t *o16 = dst16 ? dst16 + (size_t) y * w * 3 : NULL;
-      float ny2 = d->vig ? row_ny2 (d->fh, y + d->ry) : 0;
+      float ny2 = d->vig ? row_ny2 (d->fh, y + dy + d->ry) : 0;
       int vrow = ny2 * 128 * 65536 > 300 * 65536.0f ? 300 * 65536 : (int) (ny2 * 128 * 65536);
       const unsigned *hsg = NULL, *glw = NULL;
       const int *vx = d->vig ? vcol : NULL;
@@ -1074,7 +1074,7 @@ static void rows_impl (const develop *d, const uint16_t *src, int w, int y0, int
             {
               int ir[HS_GRID], gwm = d->gw - 1;
               long long F = (long long) (fx * 65536), dF = (long long) (step * 65536);
-              gain_row (d, y + d->ry, row);
+              gain_row (d, y + dy + d->ry, row);
               for (x = 0; x <= gwm; x++)
                 ir[x] = (int) row[x];
               for (x = 0; x < w; x++, F += dF)
@@ -1090,7 +1090,7 @@ static void rows_impl (const develop *d, const uint16_t *src, int w, int y0, int
             {
               int ig[GLOW_GRID * 3], gwm = d->ggw - 1, c;
               long long F = (long long) (gx * 65536), dF = (long long) (gstep * 65536);
-              glow_row (d, y + d->ry, grow);
+              glow_row (d, y + dy + d->ry, grow);
               for (x = 0; x < d->ggw * 3; x++)
                 {
                   int v = ((int) grow[x] * d->glow) >> 8;
@@ -1123,13 +1123,19 @@ static void rows_impl (const develop *d, const uint16_t *src, int w, int y0, int
 void develop_rows (const develop *d, const uint16_t *src, int w, int y0, int y1,
                    uint32_t *dst, dev_hist *hist)
 {
-  rows_impl (d, src, w, y0, y1, dst, NULL, hist);
+  rows_impl (d, src, w, y0, y1, 0, dst, NULL, hist);
+}
+
+void develop_rows_at (const develop *d, const uint16_t *src, int w, int y0, int y1, int dy,
+                      uint32_t *dst, dev_hist *hist)
+{
+  rows_impl (d, src, w, y0, y1, dy, dst, NULL, hist);
 }
 
 void develop_rows16 (const develop *d, const uint16_t *src, int w, int y0, int y1, uint16_t *dst)
 {
   make_tables16 ();
-  rows_impl (d, src, w, y0, y1, NULL, dst, NULL);
+  rows_impl (d, src, w, y0, y1, 0, NULL, dst, NULL);
 }
 
 int develop_image (const recipe *r, rgb_image *img)

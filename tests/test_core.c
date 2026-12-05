@@ -36,6 +36,8 @@
 #include "../src/core/cms.h"
 #include "../src/core/level.h"
 #include "../src/core/develop.h"
+#include "../src/core/sharpen.h"
+#include "../src/core/denoise.h"
 #include "lcms2.h"
 #include "../src/core/astro.h"
 #include "../src/core/stack.h"
@@ -5602,6 +5604,67 @@ static void mt_note_cleanup (void *arg)
   __atomic_store_n (&mt_cleaned, 1, __ATOMIC_SEQ_CST);
 }
 
+/* mt_bands: every row once, slots in range. */
+static int band_rows[1000], band_bad;
+static void band_mark (void *ctx, int y0, int y1, int slot)
+{
+  int y;
+  (void) ctx;
+  if (slot < 0 || slot >= mt_band_slots ())
+    __atomic_store_n (&band_bad, 1, __ATOMIC_SEQ_CST);
+  for (y = y0; y < y1; y++)
+    __atomic_fetch_add (&band_rows[y], 1, __ATOMIC_SEQ_CST);
+}
+
+/* The banded steps give the same pixels as all on one thread. */
+static void test_bands (void)
+{
+  int w = 301, h = 257, k, y, ok = 1, same;
+  size_t n = (size_t) w * h;
+  uint32_t *a = malloc (n * 4), *b = malloc (n * 4);
+  uint16_t *lin = malloc (n * 6);
+  unsigned seed = 12345;
+  develop *d = malloc (sizeof *d);
+  recipe r;
+  for (k = 0; k < 1000; k++)
+    band_rows[k] = 0;
+  mt_bands (band_mark, NULL, 3, 997, 7);
+  for (k = 0; k < 1000; k++)
+    ok &= band_rows[k] == (k >= 3 && k < 997);
+  CHECK (ok && !band_bad, "mt bands: every row once, slots in range");
+  for (k = 0; k < (int) n * 3; k++)
+    {
+      seed = seed * 1103515245u + 12345u;
+      lin[k] = (uint16_t) (seed >> 12);
+    }
+  for (k = 0; k < (int) n; k++)
+    a[k] = (lin[k * 3] >> 8) | (uint32_t) (lin[k * 3 + 1] >> 8) << 8 | (uint32_t) (lin[k * 3 + 2] >> 8) << 16;
+  memcpy (b, a, n * 4);
+  mt_bands_switch (0);
+  sharpen32 (a, w, h, 150, 2.5);
+  denoise32 (a, w, h, 60, 70, 1.0);
+  mt_bands_switch (1);
+  sharpen32 (b, w, h, 150, 2.5);
+  denoise32 (b, w, h, 60, 70, 1.0);
+  CHECK (memcmp (a, b, n * 4) == 0, "mt bands: sharpening and noise reduction the same in bands");
+  /* develop_rows_at: a band from a buffer of its own rows, as the 100% view does */
+  recipe_default (&r);
+  recipe_set (&r, P_EV, 0.7f);
+  recipe_set (&r, P_VIG_AMOUNT, -40);
+  recipe_set (&r, P_CONTRAST, 20);
+  develop_prepare (d, &r);
+  develop_region (d, w + 50, h + 40, 20, 10);
+  develop_rows (d, lin, w, 0, h, a, NULL);
+  for (y = 0; y < h; y += 19)
+    {
+      int m = h - y < 19 ? h - y : 19;
+      develop_rows_at (d, lin + (size_t) y * w * 3, w, 0, m, y, b + (size_t) y * w, NULL);
+    }
+  same = memcmp (a, b, n * 4) == 0;
+  CHECK (same, "mt bands: develop_rows_at a band at a time, the same pixels (vignette by place)");
+  free (a); free (b); free (lin); free (d);
+}
+
 static void test_mt (void)
 {
   int k, each[20], all, guard;
@@ -5715,6 +5778,7 @@ int main (int argc, char **argv)
   test_stack ();
   test_combine ();
   test_mt ();
+  test_bands ();
   test_prefs ();
   rawjob_set_switched_off (1);
   checks++; if (!strstr (rawjob_missing_message (), "switched off")) { fails++; fprintf (stderr, "FAIL: raw plug-in off: says so\n"); }

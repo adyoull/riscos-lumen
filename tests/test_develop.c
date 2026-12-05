@@ -1125,8 +1125,9 @@ static void test_export (const char *work)
   /* Abandoned half way: no partial file. */
   snprintf (dst, sizeof dst, "%s/out-abandoned.jpg", work);
   e = export_start (src, 400, 300, 1, &r, dst, &o, err, sizeof err);
-  for (x = 0; x < 60; x++)              /* about 43 steps to decode, 43 to write */
+  for (x = 0; x < 400 && export_progress (e) < 50; x++)   /* decoded, and some rows written */
     export_step (e, 7);
+  CHECK (export_progress (e) < 100, "abandoned half way: not finished");
   f = fopen (dst, "rb");
   CHECK (f != NULL, "part written");
   if (f) fclose (f);

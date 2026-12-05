@@ -58,6 +58,29 @@ int mt_busy (void);                    /* jobs queued or running */
 #include <stdio.h>
 void mt_file_buffer (FILE *f, long long size, int writing);
 
+/* Bands: one piece of work (rows y0 to y1-1 of a picture, each row done
+   on its own) shared out at once across the main thread and the band
+   helpers (one per worker core: threads of their own, not the job
+   workers, so they never wait behind an export). The main thread works
+   too, and mt_bands returns when every row is done: for the Viewer's
+   rendering, sharpening and noise reduction, where the result is wanted
+   now. fn is called for pieces of the range, at least grain rows each
+   (the last may be less), each with its slot: 0 for the main thread,
+   1..mt_band_slots()-1 for the helpers, so per-piece sums (histograms)
+   can be kept apart and added up after. fn must not call the Wimp, the
+   catalogue or make SWIs if it can help it (each waits for core 0, which
+   is busy here), and must give the same result whichever rows it's given.
+   Without helpers, within a band, while another thread's call is sharing
+   out, or from a worker while other jobs are running, fn is simply
+   called for the whole range with slot 0 (a worker alone, exporting one
+   big photo, does share out). */
+typedef void mt_band_fn (void *ctx, int y0, int y1, int slot);
+void mt_bands (mt_band_fn *fn, void *ctx, int y0, int y1, int grain);
+int mt_band_slots (void);              /* 1 + helpers (at most MT_MAX + 1) */
+/* 0: mt_bands does everything on the calling thread (to compare; also
+   Lumen$NoBands set when Lumen starts, LUMEN_NOBANDS on Linux). */
+void mt_bands_switch (int on);
+
 /* The lock for tables made when first wanted (recursive). */
 void mt_lock (void);
 void mt_unlock (void);

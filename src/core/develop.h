@@ -122,6 +122,11 @@ typedef struct { unsigned c[4][DEV_HIST_BINS]; } dev_hist;
 void develop_rows (const develop *d, const uint16_t *src, int w, int y0, int y1,
                    uint32_t *dst, dev_hist *hist);
 
+/* As develop_rows, for rows that sit dy further down the region than
+   their index (a band developed from a buffer of its own rows). */
+void develop_rows_at (const develop *d, const uint16_t *src, int w, int y0, int y1, int dy,
+                      uint32_t *dst, dev_hist *hist);
+
 /* As develop_rows, to 16-bit sRGB-encoded RGB (3 a pixel, w a row): for
    16-bit exports. */
 void develop_rows16 (const develop *d, const uint16_t *src, int w, int y0, int y1, uint16_t *dst);

@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "denoise.h"
+#include "mt.h"
 #include "simd.h"
 
 #define LUM_LAYERS 4
@@ -99,21 +100,30 @@ static size_t shrink_neon (const float *cur, const float *next, float *acc, size
 #endif
 
 /* One a trous smoothing at step s: the B3 spline (1 4 6 4 1)/16 with
-   holes, rows then columns, edges held. in -> out (tmp: w x h). */
-static void smooth (const float *in, float *out, float *tmp, int w, int h, int s)
+   holes, rows then columns, edges held. in -> out (tmp: w x h). Each pass
+   in bands of rows (mt_bands): the columns only once every row is done.
+   Each layer's soft threshold too. The same sums whatever the bands. */
+typedef struct
 {
-  int x, y, neon = 0;
-#if defined(__arm__)
-  neon = simd_neon ();
-#endif
-  (void) neon;
-  for (y = 0; y < h; y++)
+  const float *in;
+  float *out, *tmp, *cur, *next, *acc;
+  int w, h, s, neon;
+  float th;
+  int16_t *ch;
+} smooth_job;
+
+static void smooth_rows (void *arg, int y0, int y1, int slot)
+{
+  smooth_job *j = arg;
+  int x, y, w = j->w, s = j->s;
+  (void) slot;
+  for (y = y0; y < y1; y++)
     {
-      const float *r = in + (size_t) y * w;
-      float *o = tmp + (size_t) y * w;
+      const float *r = j->in + (size_t) y * w;
+      float *o = j->tmp + (size_t) y * w;
       int from = w, to = w;
 #if defined(__arm__)
-      if (neon && w > 4 * s + 4)
+      if (j->neon && w > 4 * s + 4)
         {
           from = 2 * s;
           to = row_neon (r, o, w, s);
@@ -131,20 +141,72 @@ static void smooth (const float *in, float *out, float *tmp, int w, int h, int s
           o[x] = (r[a] + r[d] + 4 * (r[b] + r[c]) + 6 * r[x]) * (1.0f / 16);
         }
     }
-  for (y = 0; y < h; y++)
+}
+
+static void shrink_rows (void *arg, int y0, int y1, int slot);
+
+static void smooth_cols (void *arg, int y0, int y1, int slot)
+{
+  smooth_job *j = arg;
+  int x, y, w = j->w, h = j->h, s = j->s;
+  for (y = y0; y < y1; y++)
     {
       int a = y - 2 * s, b = y - s, c = y + s, d = y + 2 * s;
-      const float *ra, *rb, *rc, *rd, *rm = tmp + (size_t) y * w;
-      float *o = out + (size_t) y * w;
+      const float *ra, *rb, *rc, *rd, *rm = j->tmp + (size_t) y * w;
+      float *o = j->out + (size_t) y * w;
       a = a < 0 ? 0 : a; b = b < 0 ? 0 : b; c = c >= h ? h - 1 : c; d = d >= h ? h - 1 : d;
-      ra = tmp + (size_t) a * w; rb = tmp + (size_t) b * w; rc = tmp + (size_t) c * w; rd = tmp + (size_t) d * w;
+      ra = j->tmp + (size_t) a * w; rb = j->tmp + (size_t) b * w; rc = j->tmp + (size_t) c * w; rd = j->tmp + (size_t) d * w;
       x = 0;
 #if defined(__arm__)
-      if (neon)
+      if (j->neon)
         x = col_neon (ra, rb, rm, rc, rd, o, w);
 #endif
       for (; x < w; x++)
         o[x] = (ra[x] + rd[x] + 4 * (rb[x] + rc[x]) + 6 * rm[x]) * (1.0f / 16);
+      if (j->acc)
+        shrink_rows (j, y, y + 1, slot);   /* the layer's detail, while the row is to hand */
+    }
+}
+
+/* Each layer's detail (cur - next), soft-thresholded, added to acc. */
+static void shrink_rows (void *arg, int y0, int y1, int slot)
+{
+  smooth_job *j = arg;
+  size_t i = (size_t) y0 * j->w, n = (size_t) y1 * j->w;
+  float th = j->th;
+  (void) slot;
+#if defined(__arm__)
+  if (j->neon)
+    i += shrink_neon (j->cur + i, j->next + i, j->acc + i, n - i, th);
+#endif
+  for (; i < n; i++)
+    {
+      float d = j->cur[i] - j->next[i];
+      j->acc[i] += d > th ? d - th : d < -th ? d + th : 0;
+    }
+}
+
+static void channel_in (void *arg, int y0, int y1, int slot)
+{
+  smooth_job *j = arg;
+  size_t i;
+  (void) slot;
+  for (i = (size_t) y0 * j->w; i < (size_t) y1 * j->w; i++)
+    {
+      j->cur[i] = j->ch[i];
+      j->acc[i] = 0;
+    }
+}
+
+static void channel_out (void *arg, int y0, int y1, int slot)
+{
+  smooth_job *j = arg;
+  size_t i;
+  (void) slot;
+  for (i = (size_t) y0 * j->w; i < (size_t) y1 * j->w; i++)
+    {
+      float v = j->acc[i] + j->cur[i];
+      j->ch[i] = (int16_t) (v < -32768 ? -32768 : v > 32767 ? 32767 : lrintf (v));
     }
 }
 
@@ -153,34 +215,110 @@ static void smooth (const float *in, float *out, float *tmp, int w, int h, int s
    coarse rest at the end. bufs: four of w x h floats. */
 static void shrink_channel (int16_t *ch, int w, int h, double finest, int n_layers, double scale, float *bufs)
 {
-  size_t n = (size_t) w * h, i;
-  float *cur = bufs, *next = bufs + n, *tmp = bufs + 2 * n, *acc = bufs + 3 * n, *t;
-  int j;
-  for (i = 0; i < n; i++)
-    {
-      cur[i] = ch[i];
-      acc[i] = 0;
-    }
-  for (j = 0; j < n_layers; j++)
-    {
-      float th = (float) threshold (finest, j, scale);
-      smooth (cur, next, tmp, w, h, 1 << j);
-      i = 0;
+  size_t n = (size_t) w * h;
+  float *t;
+  smooth_job j;
+  int k;
+  j.w = w;
+  j.h = h;
+  j.ch = ch;
+  j.cur = bufs;
+  j.next = bufs + n;
+  j.tmp = bufs + 2 * n;
+  j.acc = bufs + 3 * n;
+  j.neon = 0;
 #if defined(__arm__)
-      if (simd_neon ())
-        i = shrink_neon (cur, next, acc, n, th);
+  j.neon = simd_neon ();
 #endif
-      for (; i < n; i++)
-        {
-          float d = cur[i] - next[i];
-          acc[i] += d > th ? d - th : d < -th ? d + th : 0;
-        }
-      t = cur; cur = next; next = t;
-    }
-  for (i = 0; i < n; i++)
+  mt_bands (channel_in, &j, 0, h, 16);
+  for (k = 0; k < n_layers; k++)
     {
-      float v = acc[i] + cur[i];
-      ch[i] = (int16_t) (v < -32768 ? -32768 : v > 32767 ? 32767 : lrintf (v));
+      j.th = (float) threshold (finest, k, scale);
+      j.s = 1 << k;
+      j.in = j.cur;
+      j.out = j.next;
+      mt_bands (smooth_rows, &j, 0, h, 16);
+      mt_bands (smooth_cols, &j, 0, h, 16);   /* and the threshold, row by row */
+      t = j.cur; j.cur = j.next; j.next = t;
+    }
+  mt_bands (channel_out, &j, 0, h, 16);
+}
+
+/* The conversions to and from luminance and colour differences, in bands. */
+typedef struct
+{
+  uint32_t *px;
+  uint16_t *rgb;
+  int16_t *Y, *cb, *cr;
+  int w;
+} conv_job;
+
+static void to_ycc32 (void *arg, int y0, int y1, int slot)
+{
+  conv_job *c = arg;
+  size_t i;
+  (void) slot;
+  for (i = (size_t) y0 * c->w; i < (size_t) y1 * c->w; i++)
+    {
+      uint32_t p = c->px[i];
+      int r = (int) (p & 255), g = (int) ((p >> 8) & 255), b = (int) ((p >> 16) & 255);
+      int l = (r * 54 + g * 183 + b * 19) >> 8;
+      /* Luminance and colour differences, in quarter levels (finer steps). */
+      c->Y[i] = (int16_t) (((r * 54 + g * 183 + b * 19) + 32) >> 6);
+      c->cb[i] = (int16_t) ((b - l) * 4);
+      c->cr[i] = (int16_t) ((r - l) * 4);
+    }
+}
+
+static void from_ycc32 (void *arg, int y0, int y1, int slot)
+{
+  conv_job *c = arg;
+  size_t i;
+  (void) slot;
+  for (i = (size_t) y0 * c->w; i < (size_t) y1 * c->w; i++)
+    {
+      int l4 = c->Y[i], r4 = l4 + c->cr[i], b4 = l4 + c->cb[i], g4, r, g, b;
+      g4 = ((l4 << 8) - r4 * 54 - b4 * 19) / 183;
+      r = (r4 + 2) >> 2; g = (g4 + 2) >> 2; b = (b4 + 2) >> 2;
+      r = r < 0 ? 0 : r > 255 ? 255 : r;
+      g = g < 0 ? 0 : g > 255 ? 255 : g;
+      b = b < 0 ? 0 : b > 255 ? 255 : b;
+      c->px[i] = (uint32_t) r | (uint32_t) g << 8 | (uint32_t) b << 16;
+    }
+}
+
+static void to_ycc48 (void *arg, int y0, int y1, int slot)
+{
+  conv_job *c = arg;
+  size_t i;
+  (void) slot;
+  for (i = (size_t) y0 * c->w; i < (size_t) y1 * c->w; i++)
+    {
+      const uint16_t *p = c->rgb + 3 * i;
+      int r = p[0] >> 2, g = p[1] >> 2, b = p[2] >> 2;   /* 0-16383 */
+      int l = (r * 54 + g * 183 + b * 19) >> 8;
+      c->Y[i] = (int16_t) l;
+      c->cb[i] = (int16_t) (b - l);
+      c->cr[i] = (int16_t) (r - l);
+    }
+}
+
+static void from_ycc48 (void *arg, int y0, int y1, int slot)
+{
+  conv_job *c = arg;
+  size_t i;
+  (void) slot;
+  for (i = (size_t) y0 * c->w; i < (size_t) y1 * c->w; i++)
+    {
+      int l = c->Y[i], r = l + c->cr[i], b = l + c->cb[i], g;
+      uint16_t *p = c->rgb + 3 * i;
+      g = ((l << 8) - r * 54 - b * 19) / 183;
+      r = r < 0 ? 0 : r > 16383 ? 16383 : r;
+      g = g < 0 ? 0 : g > 16383 ? 16383 : g;
+      b = b < 0 ? 0 : b > 16383 ? 16383 : b;
+      p[0] = (uint16_t) (r << 2 | r >> 12);
+      p[1] = (uint16_t) (g << 2 | g >> 12);
+      p[2] = (uint16_t) (b << 2 | b >> 12);
     }
 }
 
@@ -188,7 +326,7 @@ int denoise32 (uint32_t *px, int w, int h, int lum, int col, double scale)
 {
   double tl = LUM_MAX * (lum > 0 ? lum : 0) / 100, tc = COL_MAX * (col > 0 ? col : 0) / 100;
   int nl = lum > 0 ? layers (tl, LUM_LAYERS, scale) : 0, nc = col > 0 ? layers (tc, COL_LAYERS, scale) : 0;
-  size_t n = (size_t) w * h, i;
+  size_t n = (size_t) w * h;
   int16_t *Y, *cb, *cr;
   float *bufs;
   if ((!nl && !nc) || w <= 0 || h <= 0)
@@ -203,15 +341,10 @@ int denoise32 (uint32_t *px, int w, int h, int lum, int col, double scale)
     }
   cb = Y + n;
   cr = cb + n;
-  /* Luminance and colour differences, in quarter levels (finer steps). */
-  for (i = 0; i < n; i++)
-    {
-      int r = (int) (px[i] & 255), g = (int) ((px[i] >> 8) & 255), b = (int) ((px[i] >> 16) & 255);
-      int l = (r * 54 + g * 183 + b * 19) >> 8;
-      Y[i] = (int16_t) (((r * 54 + g * 183 + b * 19) + 32) >> 6);
-      cb[i] = (int16_t) ((b - l) * 4);
-      cr[i] = (int16_t) ((r - l) * 4);
-    }
+  {
+    conv_job c = { px, NULL, Y, cb, cr, w };
+    mt_bands (to_ycc32, &c, 0, h, 16);
+  }
   if (nl)
     shrink_channel (Y, w, h, tl * 4, nl, scale, bufs);
   if (nc)
@@ -219,16 +352,10 @@ int denoise32 (uint32_t *px, int w, int h, int lum, int col, double scale)
       shrink_channel (cb, w, h, tc * 4, nc, scale, bufs);
       shrink_channel (cr, w, h, tc * 4, nc, scale, bufs);
     }
-  for (i = 0; i < n; i++)
-    {
-      int l4 = Y[i], r4 = l4 + cr[i], b4 = l4 + cb[i], g4, r, g, b;
-      g4 = ((l4 << 8) - r4 * 54 - b4 * 19) / 183;
-      r = (r4 + 2) >> 2; g = (g4 + 2) >> 2; b = (b4 + 2) >> 2;
-      r = r < 0 ? 0 : r > 255 ? 255 : r;
-      g = g < 0 ? 0 : g > 255 ? 255 : g;
-      b = b < 0 ? 0 : b > 255 ? 255 : b;
-      px[i] = (uint32_t) r | (uint32_t) g << 8 | (uint32_t) b << 16;
-    }
+  {
+    conv_job c = { px, NULL, Y, cb, cr, w };
+    mt_bands (from_ycc32, &c, 0, h, 16);
+  }
   free (Y);
   free (bufs);
   return 0;
@@ -240,7 +367,7 @@ int denoise48 (uint16_t *rgb, int w, int h, int lum, int col, double scale)
      thresholds the same in levels. */
   double tl = LUM_MAX * (lum > 0 ? lum : 0) / 100, tc = COL_MAX * (col > 0 ? col : 0) / 100;
   int nl = lum > 0 ? layers (tl, LUM_LAYERS, scale) : 0, nc = col > 0 ? layers (tc, COL_LAYERS, scale) : 0;
-  size_t n = (size_t) w * h, i;
+  size_t n = (size_t) w * h;
   int16_t *Y, *cb, *cr;
   float *bufs;
   if ((!nl && !nc) || w <= 0 || h <= 0)
@@ -255,14 +382,10 @@ int denoise48 (uint16_t *rgb, int w, int h, int lum, int col, double scale)
     }
   cb = Y + n;
   cr = cb + n;
-  for (i = 0; i < n; i++)
-    {
-      int r = rgb[3 * i] >> 2, g = rgb[3 * i + 1] >> 2, b = rgb[3 * i + 2] >> 2;   /* 0-16383 */
-      int l = (r * 54 + g * 183 + b * 19) >> 8;
-      Y[i] = (int16_t) l;
-      cb[i] = (int16_t) (b - l);
-      cr[i] = (int16_t) (r - l);
-    }
+  {
+    conv_job c = { NULL, rgb, Y, cb, cr, w };
+    mt_bands (to_ycc48, &c, 0, h, 16);
+  }
   /* A level is 16383 / 255 = 64.25 of these. */
   if (nl)
     shrink_channel (Y, w, h, tl * 64.25, nl, scale, bufs);
@@ -271,17 +394,10 @@ int denoise48 (uint16_t *rgb, int w, int h, int lum, int col, double scale)
       shrink_channel (cb, w, h, tc * 64.25, nc, scale, bufs);
       shrink_channel (cr, w, h, tc * 64.25, nc, scale, bufs);
     }
-  for (i = 0; i < n; i++)
-    {
-      int l = Y[i], r = l + cr[i], b = l + cb[i], g;
-      g = ((l << 8) - r * 54 - b * 19) / 183;
-      r = r < 0 ? 0 : r > 16383 ? 16383 : r;
-      g = g < 0 ? 0 : g > 16383 ? 16383 : g;
-      b = b < 0 ? 0 : b > 16383 ? 16383 : b;
-      rgb[3 * i] = (uint16_t) (r << 2 | r >> 12);
-      rgb[3 * i + 1] = (uint16_t) (g << 2 | g >> 12);
-      rgb[3 * i + 2] = (uint16_t) (b << 2 | b >> 12);
-    }
+  {
+    conv_job c = { NULL, rgb, Y, cb, cr, w };
+    mt_bands (from_ycc48, &c, 0, h, 16);
+  }
   free (Y);
   free (bufs);
   return 0;

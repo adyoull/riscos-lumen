@@ -47,6 +47,7 @@ struct exporter
   develop *dev;
   int y;                               /* next output row */
   int band, margin, sharp;             /* rows written a step; extra rows each side for sharpening */
+  int ba;                              /* the band being made: its first row (margin and all) */
   double sigma;
   int osharp;                          /* output sharpening amount, 0 for none */
   int nlum, ncol;                      /* noise reduction */
@@ -672,6 +673,23 @@ static int finish_output (exporter *e)
   return 0;
 }
 
+/* A band's rows y0 to y1-1 (counted from its first, e->ba, margin and
+   all): put in place (geometry) and developed. Shared out across the
+   cores by mt_bands; each row on its own, so the same whoever does it. */
+static void export_band (void *ctx, int y0, int y1, int slot)
+{
+  exporter *e = ctx;
+  (void) slot;
+  if (e->src16)
+    geom_region16 (&e->g, e->src16, e->lin + (size_t) y0 * e->g.ow * 3, 0, e->ba + y0, e->g.ow, y1 - y0);
+  else
+    geom_rows_rgb8 (&e->g, e->img.rgb, dev_srgb_to_linear (), e->lin, e->ba + y0, e->ba + y1, e->ba);
+  if (e->out16)
+    develop_rows16 (e->dev, e->lin, e->g.ow, y0, y1, e->px16);
+  else
+    develop_rows (e->dev, e->lin, e->g.ow, y0, y1, e->px, NULL);
+}
+
 int export_step (exporter *e, int rows)
 {
   if (e->done)
@@ -770,6 +788,8 @@ int export_step (exporter *e, int rows)
             }
         }
       }
+      /* With band helpers (mt_bands), a band for each to work on at once. */
+      e->band *= mt_band_slots ();
       e->lin = malloc ((size_t) e->g.ow * (e->band + 2 * e->margin) * 6);
       if (e->out16)
         {
@@ -797,14 +817,12 @@ int export_step (exporter *e, int rows)
          below (as far as the picture goes), sharpened, and its middle written. */
       int a = e->y - e->margin < 0 ? 0 : e->y - e->margin;
       int b = y1 + e->margin > e->g.oh ? e->g.oh : y1 + e->margin;
-      if (e->src16)
-        geom_region16 (&e->g, e->src16, e->lin, 0, a, e->g.ow, b - a);
-      else
-        geom_rows_rgb8 (&e->g, e->img.rgb, dev_srgb_to_linear (), e->lin, a, b, a);
       develop_region (e->dev, e->g.ow, e->g.oh, 0, a);
+      e->ba = a;
+      dev_srgb_to_linear ();           /* (its table made here, before the bands) */
+      mt_bands (export_band, e, 0, b - a, 8);
       if (e->out16)
         {
-          develop_rows16 (e->dev, e->lin, e->g.ow, 0, b - a, e->px16);
           if ((e->nlum > 0 || e->ncol > 0) && denoise48 (e->px16, e->g.ow, b - a, e->nlum, e->ncol, e->nscale))
             {
               snprintf (e->err, sizeof e->err, "Not enough memory");
@@ -822,7 +840,6 @@ int export_step (exporter *e, int rows)
           e->y = y1;
           continue;
         }
-      develop_rows (e->dev, e->lin, e->g.ow, 0, b - a, e->px, NULL);
       if ((e->nlum > 0 || e->ncol > 0) && denoise32 (e->px, e->g.ow, b - a, e->nlum, e->ncol, e->nscale))
         {
           snprintf (e->err, sizeof e->err, "Not enough memory");

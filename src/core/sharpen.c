@@ -5,6 +5,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include "sharpen.h"
+#include "mt.h"
 #include "simd.h"
 
 #define KMAX 32                        /* kernel half-width limit */
@@ -134,73 +135,106 @@ static void down_neon (const uint16_t *tmp, int w, int h, int y, int m, const in
 #pragma GCC pop_options
 #endif
 
-int sharpen32 (uint32_t *px, int w, int h, int amount, double sigma)
+/* sharpen32 in bands (mt_bands): luminance and the blur across, a band
+   of rows at a time; then (when every row has its blur across) the blur
+   down and the mask, a band at a time, each band with a row of its own
+   for the blur. The same pixels however the rows are shared out. */
+typedef struct
 {
-  int m = sharpen_margin (sigma), k, x, y, neon = 0;
-  int wt[2 * KMAX + 1];
+  uint32_t *px;
+  int w, h, m, amount, neon;
+  const int *wt;
   uint8_t *lum;
-  uint16_t *tmp, *blur;                /* horizontal blur, luminance * 64; one row of the whole blur */
-  if (amount <= 0 || w <= 0 || h <= 0)
-    return 0;
-  lum = malloc ((size_t) w * h);
-  tmp = malloc ((size_t) w * h * sizeof *tmp);
-  blur = malloc ((size_t) w * sizeof *blur);
-  if (!lum || !tmp || !blur)
+  uint16_t *tmp, *blur;                /* blur: a row for each band slot */
+} sharp32_job;
+
+static void sharp32_across (void *arg, int y0, int y1, int slot)
+{
+  sharp32_job *j = arg;
+  int w = j->w, y;
+  size_t k;
+  (void) slot;
+  for (k = (size_t) y0 * w; k < (size_t) y1 * w; k++)
     {
-      free (lum);
-      free (tmp);
-      free (blur);
-      return -1;
+      uint32_t p = j->px[k];
+      j->lum[k] = (uint8_t) (((p & 255) * 54 + (p >> 8 & 255) * 183 + (p >> 16 & 255) * 19) >> 8);
     }
-#if defined(__arm__)
-  neon = simd_neon ();
-#endif
-  (void) neon;
-  kernel (m, sigma, wt);
-  for (k = 0; k < w * h; k++)
-    {
-      uint32_t p = px[k];
-      lum[k] = (uint8_t) (((p & 255) * 54 + (p >> 8 & 255) * 183 + (p >> 16 & 255) * 19) >> 8);
-    }
-  for (y = 0; y < h; y++)
+  for (y = y0; y < y1; y++)
     {
 #if defined(__arm__)
-      if (neon)
-        across_neon (lum + (size_t) y * w, tmp + (size_t) y * w, w, m, wt);
+      if (j->neon)
+        across_neon (j->lum + (size_t) y * w, j->tmp + (size_t) y * w, w, j->m, j->wt);
       else
 #endif
-        across_c (lum + (size_t) y * w, tmp + (size_t) y * w, w, m, wt, 0, w);
+        across_c (j->lum + (size_t) y * w, j->tmp + (size_t) y * w, w, j->m, j->wt, 0, w);
     }
-  /* Down, then the mask. */
-  for (y = 0; y < h; y++)
+}
+
+static void sharp32_down (void *arg, int y0, int y1, int slot)
+{
+  sharp32_job *j = arg;
+  int w = j->w, x, y;
+  uint16_t *blur = j->blur + (size_t) slot * w;
+  for (y = y0; y < y1; y++)
     {
 #if defined(__arm__)
-      if (neon)
-        down_neon (tmp, w, h, y, m, wt, blur);
+      if (j->neon)
+        down_neon (j->tmp, w, j->h, y, j->m, j->wt, blur);
       else
 #endif
-        down_c (tmp, w, h, y, m, wt, blur);
+        down_c (j->tmp, w, j->h, y, j->m, j->wt, blur);
       for (x = 0; x < w; x++)
         {
           int d, c, adj;
-          uint32_t p = px[(size_t) y * w + x], out = 0;
+          uint32_t p = j->px[(size_t) y * w + x], out = 0;
           /* luminance * 64 minus its blur * 64 */
-          d = lum[(size_t) y * w + x] * 64 - blur[x];
+          d = j->lum[(size_t) y * w + x] * 64 - blur[x];
           if (d >= -64 && d <= 64)
             continue;                  /* a level or less: leave it */
-          adj = d * amount / 6400;
+          adj = d * j->amount / 6400;
           for (c = 0; c < 24; c += 8)
             {
               int v = (int) (p >> c & 255) + adj;
               v = v < 0 ? 0 : v > 255 ? 255 : v;
               out |= (uint32_t) v << c;
             }
-          px[(size_t) y * w + x] = out;
+          j->px[(size_t) y * w + x] = out;
         }
     }
-  free (lum);
-  free (tmp);
-  free (blur);
+}
+
+int sharpen32 (uint32_t *px, int w, int h, int amount, double sigma)
+{
+  sharp32_job j;
+  int wt[2 * KMAX + 1];
+  if (amount <= 0 || w <= 0 || h <= 0)
+    return 0;
+  j.px = px;
+  j.w = w;
+  j.h = h;
+  j.m = sharpen_margin (sigma);
+  j.amount = amount;
+  j.wt = wt;
+  j.neon = 0;
+#if defined(__arm__)
+  j.neon = simd_neon ();
+#endif
+  j.lum = malloc ((size_t) w * h);
+  j.tmp = malloc ((size_t) w * h * sizeof *j.tmp);
+  j.blur = malloc ((size_t) w * mt_band_slots () * sizeof *j.blur);
+  if (!j.lum || !j.tmp || !j.blur)
+    {
+      free (j.lum);
+      free (j.tmp);
+      free (j.blur);
+      return -1;
+    }
+  kernel (j.m, sigma, wt);
+  mt_bands (sharp32_across, &j, 0, h, 16);
+  mt_bands (sharp32_down, &j, 0, h, 16);
+  free (j.lum);
+  free (j.tmp);
+  free (j.blur);
   return 0;
 }
 
@@ -278,56 +312,58 @@ static void down16_neon (const uint16_t *tmp, int w, int h, int y, int m, const 
 #pragma GCC pop_options
 #endif
 
-int sharpen48 (uint16_t *rgb, int w, int h, int amount, double sigma)
+/* sharpen48 in bands, as sharpen32. */
+typedef struct
 {
-  int m = sharpen_margin (sigma), k, x, y, neon = 0;
-  int wt[2 * KMAX + 1];
+  uint16_t *rgb;
+  int w, h, m, amount, neon;
+  const int *wt;
   uint16_t *lum, *tmp, *blur;
-  if (amount <= 0 || w <= 0 || h <= 0)
-    return 0;
-  lum = malloc ((size_t) w * h * sizeof *lum);
-  tmp = malloc ((size_t) w * h * sizeof *tmp);
-  blur = malloc ((size_t) w * sizeof *blur);
-  if (!lum || !tmp || !blur)
+} sharp48_job;
+
+static void sharp48_across (void *arg, int y0, int y1, int slot)
+{
+  sharp48_job *j = arg;
+  int w = j->w, y;
+  size_t k;
+  (void) slot;
+  for (k = (size_t) y0 * w; k < (size_t) y1 * w; k++)
     {
-      free (lum); free (tmp); free (blur);
-      return -1;
+      const uint16_t *p = j->rgb + k * 3;
+      j->lum[k] = (uint16_t) (((uint32_t) p[0] * 54 + (uint32_t) p[1] * 183 + (uint32_t) p[2] * 19) >> 8);
     }
-#if defined(__arm__)
-  neon = simd_neon ();
-#endif
-  (void) neon;
-  kernel (m, sigma, wt);
-  for (k = 0; k < w * h; k++)
-    {
-      const uint16_t *p = rgb + (size_t) k * 3;
-      lum[k] = (uint16_t) (((uint32_t) p[0] * 54 + (uint32_t) p[1] * 183 + (uint32_t) p[2] * 19) >> 8);
-    }
-  for (y = 0; y < h; y++)
+  for (y = y0; y < y1; y++)
     {
 #if defined(__arm__)
-      if (neon)
-        across16_neon (lum + (size_t) y * w, tmp + (size_t) y * w, w, m, wt);
+      if (j->neon)
+        across16_neon (j->lum + (size_t) y * w, j->tmp + (size_t) y * w, w, j->m, j->wt);
       else
 #endif
-        across16_c (lum + (size_t) y * w, tmp + (size_t) y * w, w, m, wt, 0, w);
+        across16_c (j->lum + (size_t) y * w, j->tmp + (size_t) y * w, w, j->m, j->wt, 0, w);
     }
-  for (y = 0; y < h; y++)
+}
+
+static void sharp48_down (void *arg, int y0, int y1, int slot)
+{
+  sharp48_job *j = arg;
+  int w = j->w, x, y;
+  uint16_t *blur = j->blur + (size_t) slot * w;
+  for (y = y0; y < y1; y++)
     {
 #if defined(__arm__)
-      if (neon)
-        down16_neon (tmp, w, h, y, m, wt, blur);
+      if (j->neon)
+        down16_neon (j->tmp, w, j->h, y, j->m, j->wt, blur);
       else
 #endif
-        down16_c (tmp, w, h, y, m, wt, blur, 0);
+        down16_c (j->tmp, w, j->h, y, j->m, j->wt, blur, 0);
       for (x = 0; x < w; x++)
         {
           /* As sharpen32, in 16-bit steps: a level is 257 of them. */
-          int d = (int) lum[(size_t) y * w + x] - (int) blur[x], c, adj;
-          uint16_t *p = rgb + ((size_t) y * w + x) * 3;
+          int d = (int) j->lum[(size_t) y * w + x] - (int) blur[x], c, adj;
+          uint16_t *p = j->rgb + ((size_t) y * w + x) * 3;
           if (d >= -257 && d <= 257)
             continue;
-          adj = (int) ((long long) d * amount / 100);
+          adj = (int) ((long long) d * j->amount / 100);
           for (c = 0; c < 3; c++)
             {
               int v = p[c] + adj;
@@ -335,8 +371,37 @@ int sharpen48 (uint16_t *rgb, int w, int h, int amount, double sigma)
             }
         }
     }
-  free (lum);
-  free (tmp);
-  free (blur);
+}
+
+int sharpen48 (uint16_t *rgb, int w, int h, int amount, double sigma)
+{
+  sharp48_job j;
+  int wt[2 * KMAX + 1];
+  if (amount <= 0 || w <= 0 || h <= 0)
+    return 0;
+  j.rgb = rgb;
+  j.w = w;
+  j.h = h;
+  j.m = sharpen_margin (sigma);
+  j.amount = amount;
+  j.wt = wt;
+  j.neon = 0;
+#if defined(__arm__)
+  j.neon = simd_neon ();
+#endif
+  j.lum = malloc ((size_t) w * h * sizeof *j.lum);
+  j.tmp = malloc ((size_t) w * h * sizeof *j.tmp);
+  j.blur = malloc ((size_t) w * mt_band_slots () * sizeof *j.blur);
+  if (!j.lum || !j.tmp || !j.blur)
+    {
+      free (j.lum); free (j.tmp); free (j.blur);
+      return -1;
+    }
+  kernel (j.m, sigma, wt);
+  mt_bands (sharp48_across, &j, 0, h, 16);
+  mt_bands (sharp48_down, &j, 0, h, 16);
+  free (j.lum);
+  free (j.tmp);
+  free (j.blur);
   return 0;
 }
