@@ -543,6 +543,125 @@ static void viewer (void)
   free (rgb); free (lin); free (half); free (vgeo); free (vdev); free (m);
 }
 
+/* --- f: FITS pictures as the Viewer opens them (at most 1600 pixels, kept
+   linear), a change of stretch (made again, then developed and
+   sharpened), and one full-size 16-bit TIFF export each, all on this
+   thread and then in bands --- */
+static void fits_one (const char *path, const char *outdir, int k)
+{
+  int pass;
+  double t[2][5];
+  uint32_t *keep[2] = { NULL, NULL };
+  int kw = 0, kh = 0;
+  for (pass = 0; pass < 2; pass++)
+    {
+      char err[300], out[1100], leaf[16];
+      thumbgen *tg;
+      fits_linear fl;
+      rgb16_image img;
+      uint16_t *lin, *hl;
+      int w, h, hw, hh, x, y, r;
+      double t0;
+      recipe rc;
+      export_opts o;
+      exporter *e;
+      mt_bands_switch (pass);
+      /* open, as the Viewer does */
+      t0 = now_s ();
+      tg = thumbgen_start_ex (path, NULL, 1600, 1, THUMBGEN_DEEP, err, sizeof err);
+      if (!tg)
+        {
+          printf ("f: %s: %s\n", path, err);
+          return;
+        }
+      while ((r = thumbgen_step (tg, 64)) == 0)
+        ;
+      if (r < 0 || thumbgen_take_fits (tg, &fl))
+        {
+          printf ("f: %s: %s\n", path, r < 0 ? thumbgen_error (tg) : "not FITS");
+          thumbgen_free (tg);
+          return;
+        }
+      thumbgen_free (tg);
+      t[pass][0] = now_s () - t0;
+      /* the stretch changed: made again, to linear, the half-size copy, the H&S map */
+      t0 = now_s ();
+      thumbgen_fits_render16 (&fl, 140, 10, &img);
+      w = img.w; h = img.h; hw = w / 2; hh = h / 2;
+      lin = malloc ((size_t) w * h * 6);
+      hl = malloc ((size_t) hw * hh * 6);
+      dev16_to_linear (img.rgb, lin, (size_t) w * h);
+      free (img.rgb);
+      for (y = 0; y < hh; y++)
+        for (x = 0; x < hw; x++)
+          memcpy (hl + ((size_t) y * hw + x) * 3, lin + ((size_t) y * 2 * w + x * 2) * 3, 6);
+      t[pass][1] = now_s () - t0;
+      /* developed (with shadows: the map) and sharpened, full proxy */
+      t0 = now_s ();
+      recipe_default (&rc);
+      recipe_set (&rc, P_SHADOWS, 30);
+      recipe_set (&rc, P_CONTRAST, 15);
+      recipe_set (&rc, P_SATURATION, 20);
+      if (!vdev)
+        vdev = malloc (sizeof *vdev);
+      develop_prepare (vdev, &rc);
+      if (develop_needs_mask (vdev))
+        {
+          dev_lummap *m = malloc (sizeof *m);
+          dev_lummap_lin (m, lin, w, h);
+          develop_mask (vdev, m, NULL, w, h);
+          free (m);
+        }
+      develop_region (vdev, w, h, 0, 0);
+      vsrc = lin; vw = w; vh = h;
+      vpx = keep[pass] = malloc ((size_t) w * h * 4);
+      mt_bands (v_dev_band, NULL, 0, h, 8);
+      sharpen32 (vpx, w, h, 60, 1.0);
+      t[pass][2] = now_s () - t0;
+      kw = w; kh = h;
+      free (lin);
+      free (hl);
+      fits_linear_free (&fl);
+      /* full size, as 100% and export read it */
+      t0 = now_s ();
+      tg = thumbgen_start_ex (path, NULL, 0, 1, THUMBGEN_DEEP, err, sizeof err);
+      while (tg && (r = thumbgen_step (tg, 64)) == 0)
+        ;
+      thumbgen_free (tg);
+      t[pass][3] = now_s () - t0;
+      /* an export: 16-bit TIFF with the same look, sharpened */
+      memset (&o, 0, sizeof o);
+      o.format = EXPORT_TIFF;
+      o.bits16 = 1;
+      o.out_sharpen = EXPORT_SHARP_STANDARD;
+      snprintf (leaf, sizeof leaf, "F%d%d", k, pass);
+      fsys_join (out, sizeof out, outdir, leaf);
+      t0 = now_s ();
+      e = export_start (path, 0, 0, 1, &rc, out, &o, err, sizeof err);
+      while (e && (r = export_step (e, 64)) == 0)
+        ;
+      if (!e || r < 0)
+        printf ("f: export: %s\n", e ? export_error (e) : err);
+      export_free (e);
+      t[pass][4] = now_s () - t0;
+    }
+  mt_bands_switch (1);
+  printf ("f: %s, %d x %d shown\n", path, kw, kh);
+  for (pass = 0; pass < 2; pass++)
+    printf ("f:   %s: open %.2f s, stretch changed %.3f s, develop+sharpen %.3f s; full size read %.2f s, 16-bit TIFF export %.2f s\n",
+            pass ? "in bands  " : "one thread", t[pass][0], t[pass][1], t[pass][2], t[pass][3], t[pass][4]);
+  printf ("f:   the same pixels both ways: %s\n", keep[0] && keep[1] && memcmp (keep[0], keep[1], (size_t) kw * kh * 4) == 0 ? "yes" : "NO");
+  free (keep[0]);
+  free (keep[1]);
+}
+
+static void fits_bench (const char *outdir)
+{
+  int k;
+  for (k = 0; k < nfiles; k++)
+    fits_one (files[k], outdir, k);
+}
+
 /* --- x: one export of the first photo, full size, with noise reduction,
    sharpening and straightening, all on this thread and then in bands --- */
 static void one_export (const char *outdir)
@@ -640,6 +759,8 @@ int main (int argc, char **argv)
     viewer ();
   if (strchr (what, 'x'))
     one_export (argv[2]);
+  if (strchr (what, 'f'))
+    fits_bench (argv[2]);
   if (strchr (what, 'r'))
     {
       reads (0);

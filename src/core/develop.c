@@ -84,21 +84,46 @@ static void make_tables16 (void)
 const uint16_t *dev_srgb16_to_linear (void) { make_tables16 (); return s2l16; }
 const uint16_t *dev_linear_to_srgb16 (void) { make_tables16 (); return l2s16; }
 
+/* The conversions to linear, in pieces of 64K pixels on every core
+   (mt_bands). */
+#define CONV_PIECE 65536
+typedef struct { const uint16_t *enc16; const unsigned char *enc8; uint16_t *lin; size_t pixels; } conv_job;
+
+static void conv16_band (void *arg, int a, int b, int slot)
+{
+  conv_job *j = arg;
+  size_t i = (size_t) a * CONV_PIECE * 3, e = (size_t) b * CONV_PIECE;
+  (void) slot;
+  if (e > j->pixels)
+    e = j->pixels;
+  for (e *= 3; i < e; i++)
+    j->lin[i] = s2l16[j->enc16[i]];
+}
+
 void dev16_to_linear (const uint16_t *enc, uint16_t *lin, size_t pixels)
 {
-  size_t i;
+  conv_job j = { enc, NULL, lin, pixels };
   make_tables16 ();
-  for (i = 0; i < pixels * 3; i++)
-    lin[i] = s2l16[enc[i]];
+  mt_bands (conv16_band, &j, 0, (int) ((pixels + CONV_PIECE - 1) / CONV_PIECE), 1);
 }
 const uint8_t *dev_linear_to_srgb (void) { make_tables (); return l2s; }
 
+static void conv8_band (void *arg, int a, int b, int slot)
+{
+  conv_job *j = arg;
+  size_t i = (size_t) a * CONV_PIECE * 3, e = (size_t) b * CONV_PIECE;
+  (void) slot;
+  if (e > j->pixels)
+    e = j->pixels;
+  for (e *= 3; i < e; i++)
+    j->lin[i] = s2l[j->enc8[i]];
+}
+
 void dev_to_linear (const unsigned char *rgb, uint16_t *lin, size_t pixels)
 {
-  size_t i;
+  conv_job j = { NULL, rgb, lin, pixels };
   make_tables ();
-  for (i = 0; i < pixels * 3; i++)
-    lin[i] = s2l[rgb[i]];
+  mt_bands (conv8_band, &j, 0, (int) ((pixels + CONV_PIECE - 1) / CONV_PIECE), 1);
 }
 
 static double clamp01 (double v)
@@ -514,12 +539,18 @@ static void map_size (dev_lummap *m, int w, int h)
 }
 
 /* Lightness (Rec. 709 luminance, sRGB-encoded) averaged over each cell. */
-static void make_map (dev_lummap *m, const unsigned char *rgb, const uint16_t *lin, int w, int h)
+/* The maps, a band of cell rows at a time (mt_bands): each cell on its own. */
+typedef struct { dev_lummap *m; const unsigned char *rgb; const uint16_t *lin; int w, h; } map_job;
+
+static void map_lum_band (void *arg, int c0, int c1, int slot)
 {
-  int cx, cy;
-  make_tables ();
-  map_size (m, w, h);
-  for (cy = 0; cy < m->h; cy++)
+  map_job *j = arg;
+  dev_lummap *m = j->m;
+  const unsigned char *rgb = j->rgb;
+  const uint16_t *lin = j->lin;
+  int w = j->w, h = j->h, cx, cy;
+  (void) slot;
+  for (cy = c0; cy < c1; cy++)
     {
       int y0 = (int) ((long long) cy * h / m->h), y1 = (int) ((long long) (cy + 1) * h / m->h);
       for (cx = 0; cx < m->w; cx++)
@@ -549,21 +580,17 @@ static void make_map (dev_lummap *m, const unsigned char *rgb, const uint16_t *l
           m->l[cy * m->w + cx] = (float) srgb_encode (n ? (double) sum / n / 65535.0 : 0);
         }
     }
-  blur_map (m);
-  /* The colour map, for the glow: each cell's average, in linear light. */
-  if (w >= h)
-    {
-      m->cw = GLOW_MAP;
-      m->ch = (int) ((long long) GLOW_MAP * h / (w > 0 ? w : 1));
-    }
-  else
-    {
-      m->ch = GLOW_MAP;
-      m->cw = (int) ((long long) GLOW_MAP * w / (h > 0 ? h : 1));
-    }
-  if (m->cw < 1) m->cw = 1;
-  if (m->ch < 1) m->ch = 1;
-  for (cy = 0; cy < m->ch; cy++)
+}
+
+static void map_col_band (void *arg, int c0, int c1, int slot)
+{
+  map_job *j = arg;
+  dev_lummap *m = j->m;
+  const unsigned char *rgb = j->rgb;
+  const uint16_t *lin = j->lin;
+  int w = j->w, h = j->h, cx, cy;
+  (void) slot;
+  for (cy = c0; cy < c1; cy++)
     {
       int y0 = (int) ((long long) cy * h / m->ch), y1 = (int) ((long long) (cy + 1) * h / m->ch);
       for (cx = 0; cx < m->cw; cx++)
@@ -594,6 +621,29 @@ static void make_map (dev_lummap *m, const unsigned char *rgb, const uint16_t *l
           o[2] = (uint16_t) (n ? sb / n : 0);
         }
     }
+}
+
+static void make_map (dev_lummap *m, const unsigned char *rgb, const uint16_t *lin, int w, int h)
+{
+  map_job j = { m, rgb, lin, w, h };
+  make_tables ();
+  map_size (m, w, h);
+  mt_bands (map_lum_band, &j, 0, m->h, 1);
+  blur_map (m);
+  /* The colour map, for the glow: each cell's average, in linear light. */
+  if (w >= h)
+    {
+      m->cw = GLOW_MAP;
+      m->ch = (int) ((long long) GLOW_MAP * h / (w > 0 ? w : 1));
+    }
+  else
+    {
+      m->ch = GLOW_MAP;
+      m->cw = (int) ((long long) GLOW_MAP * w / (h > 0 ? h : 1));
+    }
+  if (m->cw < 1) m->cw = 1;
+  if (m->ch < 1) m->ch = 1;
+  mt_bands (map_col_band, &j, 0, m->ch, 1);
 }
 
 void dev_lummap_rgb8 (dev_lummap *m, const unsigned char *rgb, int w, int h) { make_map (m, rgb, NULL, w, h); }

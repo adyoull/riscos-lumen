@@ -2153,10 +2153,13 @@ static void make_half (void)
   make_half_from (src);
 }
 
-static void make_half_from (const uint16_t *src)
+/* A band of the half-size copy's rows (mt_bands). */
+static void half_band (void *arg, int y0, int y1, int slot)
 {
+  const uint16_t *src = arg;
   int x, y;
-  for (y = 0; y < hh; y++)
+  (void) slot;
+  for (y = y0; y < y1; y++)
     for (x = 0; x < hw; x++)
       {
         int c;
@@ -2166,6 +2169,11 @@ static void make_half_from (const uint16_t *src)
         for (c = 0; c < 3; c++)
           half[((size_t) y * hw + x) * 3 + c] = (uint16_t) ((a[c] + a[c + dx] + b[c] + b[c + dx] + 2) >> 2);
       }
+}
+
+static void make_half_from (const uint16_t *src)
+{
+  mt_bands (half_band, (void *) src, 0, hh, 8);
 }
 
 /* The proxy with the spots the recipe has now (src from src_orig): 1 if

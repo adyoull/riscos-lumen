@@ -1425,6 +1425,24 @@ static int fits_stretch_into (const fits_stats *st, float amount, float black, c
   return 0;
 }
 
+/* The stretch, a band of rows at a time (mt_bands): each pixel on its
+   own, so the same whoever does it. */
+typedef struct
+{
+  const fits_stretch *st;
+  const float *in;
+  uint16_t *out;
+  int w;
+} stretch_job;
+
+static void stretch_band (void *arg, int y0, int y1, int slot)
+{
+  stretch_job *j = arg;
+  size_t o = (size_t) y0 * j->w * 3;
+  (void) slot;
+  fits_stretch_rowf (j->st, j->in + o, j->out + o, (size_t) (y1 - y0) * j->w);
+}
+
 int thumbgen_fits_render16 (const fits_linear *fl, float amount, float black, rgb16_image *img)
 {
   fits_stretch st;
@@ -1435,7 +1453,10 @@ int thumbgen_fits_render16 (const fits_linear *fl, float amount, float black, rg
   if (!img->rgb)
     return -1;
   fits_stretch_make (&fl->st, amount / 100.0, black / 100.0, &st);
-  fits_stretch_rowf (&st, fl->px, img->rgb, n);
+  {
+    stretch_job j = { &st, fl->px, img->rgb, fl->w };
+    mt_bands (stretch_band, &j, 0, fl->h, 8);   /* on every core (mt.h) */
+  }
   if (img_orient16 (img, fl->orientation))
     {
       free (img->rgb);
