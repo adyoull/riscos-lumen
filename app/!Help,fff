@@ -1,4 +1,4 @@
-Lumen 0.0.46 (5 Dec 2026, test build 10)
+Lumen 0.0.46 (5 Dec 2026, test build 11)
 ============================
 Copyright (c) 2026 Andrew Youll. Released under the MIT licence: see
 !Lumen.Licences.Lumen.
@@ -574,6 +574,11 @@ window says "3 at once" beside Making thumbnails, and an export's line
 in the history ends "on 3 cores". Without MWC (another machine, or MWC
 not loaded) Lumen works as before, on one core. *Set Lumen$NoMWC 1 before
 starting Lumen to compare; *Set Lumen$Workers 1 or 2 uses fewer cores.
+The Viewer's work is shared out across all four cores too: moving a
+slider, the full picture, 100%, the loupe, straightening, sharpening and
+noise reduction. A 12 MP photo straightened, developed and sharpened
+takes about 0.8 s rather than 3.1 on a Pi 4, with the same pixels.
+*Set Lumen$NoBands 1 before starting Lumen keeps that on one core.
 Exports at once are kept to about 30 million pixels of originals between
 them (two 12 MP photos, one 24 MP), so memory isn't run out of. This needs
 UnixLib 5.0.3.13, a test version: Lumen 0.0.46's test builds are made

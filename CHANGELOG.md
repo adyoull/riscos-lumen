@@ -111,6 +111,21 @@
   retouch) are now each call's own; libtiff's messages are each file's
   own; the ProPhoto transforms have no shared cache. make check runs the
   tests with three worker threads too, and under ThreadSanitizer.
+- Adjustments on every core: with MWC, the Viewer's work is shared out
+  across all four cores at once, the first core working too (band
+  helpers on the workers, mt_bands). Moving a slider redraws the
+  half-size picture that much sooner; the full picture, 100% and the
+  loupe follow sooner too. On a Pi 4, a 12 MP photo straightened,
+  developed and sharpened: straightening 1.71 s to 0.47, developing 0.85
+  to 0.21, sharpening 0.56 to 0.16; the half-size picture developed in
+  0.10 s rather than 0.23 (mtbench v). The same pixels as on one core.
+  Noise reduction is shared out too, but gains little yet (0.88 s to
+  0.80 at half size: it streams through four big float buffers per
+  layer). A single export alone on a worker shares its rows out: a 12 MP
+  16-bit TIFF with noise reduction, sharpening and straightening in 15.1
+  s rather than 19.7 (decoding and compressing are still on one core).
+  Lumen$NoBands set before Lumen starts keeps all this on one core, to
+  compare.
 - LumenRaw 1.7 and LumenHEIF 1.4 use the other cores too. LumenRaw's
   LibRaw is built with OpenMP (GCC 10's libgomp ported to MWC, from the
   SolveSpace work), so AHD and PPG demosaicing run on all four cores: a
