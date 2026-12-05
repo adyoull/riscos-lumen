@@ -7,6 +7,7 @@
 #include <string.h>
 #include "fsys.h"
 #include "rawjob.h"
+#include "mt.h"
 #ifdef __riscos
 #include "swis.h"
 #endif
@@ -505,7 +506,16 @@ long long rawjob_cache_used (int *photos)
 }
 
 /* Down to the limit, the least recently used first, never keep's. */
+static void cache_trim_ (unsigned keep);
+
 static void cache_trim (unsigned keep)
+{
+  mt_lock ();                          /* (MT: see rawjob_cache_fits_end) */
+  cache_trim_ (keep);
+  mt_unlock ();
+}
+
+static void cache_trim_ (unsigned keep)
 {
   for (;;)
     {
@@ -629,16 +639,19 @@ void rawjob_cache_fits_end (const char *src, const char *tmp, int whole)
   unsigned key = fits_key (src, &size);
   fsys_entry e;
   fits_path (key, path, sizeof path);
+  mt_lock ();                          /* (an export's reading may end on a worker thread, MT) */
   if (whole && fsys_stat (tmp, &e) == 0 && e.size == size)
     {
       remove (path);
       if (rename (tmp, path) == 0)
         {
           cache_trim (key);
+          mt_unlock ();
           return;
         }
     }
   remove (tmp);
+  mt_unlock ();
 }
 
 static int read_details (rawjob *j);

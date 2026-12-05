@@ -5,6 +5,7 @@
    qemu-arm-aligntrap). Usage: test_develop WORKDIR */
 #include <math.h>
 #include <stdio.h>
+#include "../src/core/mt.h"
 #include "bus_trap.h"
 #include <stdlib.h>
 #include <string.h>
@@ -3643,6 +3644,8 @@ static void test_bits16 (const char *work)
 int main (int argc, char **argv)
 {
   bus_trap_install ();
+  if (mt_start (-1) > 0)               /* LUMEN_WORKERS: the same tests with worker threads */
+    printf ("%s: %d worker threads\n", argv[0], mt_workers ());
   if (argc < 2)
     return 2;
   fsys_mkdirs (argv[1]);

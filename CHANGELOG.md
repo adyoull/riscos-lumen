@@ -90,6 +90,18 @@
   - Photo > Adjust > Straighten automatically finds the photo's longest
     nearly level or upright line (a Hough transform of its edges) and
     sets Straighten to level it.
+- The other cores: on a Raspberry Pi 4 with MWC loaded, thumbnails,
+  exports and Combine photos' two exports run on the three worker cores,
+  several at once, while the desktop carries on on the first (up to three
+  or four times as fast for a big import or a batch of exports). Without
+  MWC nothing changes. Lumen$NoMWC turns it off; Lumen$Workers uses fewer
+  cores. Built with UnixLib 5.0.3.13-rc24 (riscos-crossdev 1.15-mwc2,
+  its libraries rebuilt with the new headers). The tables Lumen makes when
+  first wanted are made under a lock, and the buffers that were static
+  (developing's rows, curves, export headers, EXIF, FITS statistics,
+  retouch) are now each call's own; libtiff's messages are each file's
+  own; the ProPhoto transforms have no shared cache. make check runs the
+  tests with three worker threads too, and under ThreadSanitizer.
 
 ## 0.0.45 (1 December 2026): faster FITS, FITS in the scratch cache
 

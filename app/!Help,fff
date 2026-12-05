@@ -1,4 +1,4 @@
-Lumen 0.0.46 (4 Dec 2026, test build 9)
+Lumen 0.0.46 (5 Dec 2026, test build 10)
 ============================
 Copyright (c) 2026 Andrew Youll. Released under the MIT licence: see
 !Lumen.Licences.Lumen.
@@ -560,6 +560,20 @@ running Bench or Lumen use the plain code; *Unset them to put NEON back.
 size (3/8 for a 6000-pixel photo shown at 1600) rather than only a half,
 a quarter or an eighth. That is fewer pixels, but the NEON code covers
 only the halvings, so Bench times both: use it if it's quicker for you.
+
+The other cores (MWC): on a Raspberry Pi 4 with the MWC module loaded
+(0.14 or later), Lumen makes thumbnails, exports and the two halves of
+Combine photos on the Pi's other three cores, several at once, while the
+desktop carries on as usual on the first. A big import's thumbnails and
+a batch of exports go up to three or four times as fast. The Activity
+window says "3 at once" beside Making thumbnails, and an export's line
+in the history ends "on 3 cores". Without MWC (another machine, or MWC
+not loaded) Lumen works as before, on one core. *Set Lumen$NoMWC 1 before
+starting Lumen to compare; *Set Lumen$Workers 1 or 2 uses fewer cores.
+Exports at once are kept to about 30 million pixels of originals between
+them (two 12 MP photos, one 24 MP), so memory isn't run out of. This needs
+UnixLib 5.0.3.13, a test version: Lumen 0.0.46's test builds are made
+with it.
 
 The Viewer: a change shows the new picture over the old one (it is made
 at the size shown before it is drawn, so nothing flickers). For a camera

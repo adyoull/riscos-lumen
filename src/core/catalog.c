@@ -1051,12 +1051,21 @@ int cat_list (cat *c, const cat_source *src, cat_item **items, int *count)
 int cat_next_thumb (cat *c, cat_id *version, char *path, size_t n, int *orientation,
                     char *recipe, size_t rn)
 {
+  return cat_next_thumb_skip (c, NULL, 0, version, path, n, orientation, recipe, rn);
+}
+
+int cat_next_thumb_skip (cat *c, const cat_id *skip, int nskip, cat_id *version, char *path, size_t n,
+                         int *orientation, char *recipe, size_t rn)
+{
   sqlite3_stmt *s = prep (c, "SELECT v.id, o.path, o.orientation, v.recipe FROM version v"
                              " JOIN original o ON o.id = v.original WHERE v.thumb = 0"
+                             " AND v.id NOT IN (?1, ?2, ?3, ?4)"
                              " ORDER BY o.batch DESC, " TAKEN_KEY ("o") ", v.name LIMIT 1");
-  int r = 0;
+  int r = 0, k;
   if (!s)
     return -1;
+  for (k = 0; k < 4; k++)
+    sqlite3_bind_int64 (s, k + 1, k < nskip ? skip[k] : -1);
   if (sqlite3_step (s) == SQLITE_ROW)
     {
       *version = sqlite3_column_int64 (s, 0);

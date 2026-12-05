@@ -14,6 +14,7 @@
 #include "develop.h"
 #include "export.h"
 #include "rawjob.h"
+#include "mt.h"
 #include "exifout.h"
 #include "xmp.h"
 #include "fsys.h"
@@ -274,15 +275,41 @@ static size_t make_exif (exporter *e, unsigned char *exif)
                           EXIFOUT_MAX);
 }
 
+/* open_output's buffers: allocated for each file, not static (exports
+   run on worker threads, MT). */
+typedef struct
+{
+  unsigned char exif[6 + EXIFOUT_MAX];
+  char sw[80], cs[80];
+  unsigned char icc[COLOUR_ICC_MAX];
+  unsigned char app1[sizeof XMP_NAMESPACE + XMP_MAX];
+} out_scratch;
+
+static int open_output_ (exporter *e, out_scratch *z);
+
 static int open_output (exporter *e)
 {
-  static unsigned char exif[6 + EXIFOUT_MAX];
+  out_scratch *z = malloc (sizeof *z);
+  int r;
+  if (!z)
+    {
+      snprintf (e->err, sizeof e->err, "Not enough memory");
+      return -1;
+    }
+  r = open_output_ (e, z);
+  free (z);
+  return r;
+}
+
+static int open_output_ (exporter *e, out_scratch *z)
+{
+  unsigned char *exif = z->exif;
   size_t exif_len;
   if (e->o.format == EXPORT_FITS)
     {
       /* RGB, floating point, the values as seen (sRGB, 0-1): what Siril
          and other astronomy programs read without losing anything. */
-      static char sw[80], cs[80];
+      char *sw = z->sw, *cs = z->cs;
       const char *cards[4];
       int n = 0;
       if (e->o.software[0])
@@ -297,10 +324,10 @@ static int open_output (exporter *e)
               q[k++] = e->o.software[i];
             }
           q[k] = 0;
-          snprintf (sw, sizeof sw, "CREATOR = '%s'", q);
+          snprintf (sw, sizeof z->sw, "CREATOR = '%s'", q);
           cards[n++] = sw;
         }
-      snprintf (cs, sizeof cs, "COLORSPC= '%s'", colour_name (e->o.colour));
+      snprintf (cs, sizeof z->cs, "COLORSPC= '%s'", colour_name (e->o.colour));
       cards[n++] = cs;
       cards[n] = NULL;
       e->fw = fits_writer_open (e->dst, e->g.ow, e->g.oh, 3, -32, cards, e->err, sizeof e->err);
@@ -360,15 +387,15 @@ static int open_output (exporter *e)
       if (colour_has_profile (e->o.colour))
         {
           /* The profile, in APP2 ICC_PROFILE segments (libjpeg-turbo writes them). */
-          static unsigned char icc[COLOUR_ICC_MAX];
-          size_t n = colour_icc_profile (e->o.colour, icc, sizeof icc);
+          unsigned char *icc = z->icc;
+          size_t n = colour_icc_profile (e->o.colour, icc, COLOUR_ICC_MAX);
           if (n)
             jpeg_write_icc_profile (&e->jc, icc, (unsigned) n);
         }
       if (e->xmp)
         {
           /* The caption and keywords: APP1, the XMP namespace and the packet. */
-          static unsigned char app1[sizeof XMP_NAMESPACE + XMP_MAX];
+          unsigned char *app1 = z->app1;
           memcpy (app1, XMP_NAMESPACE, sizeof XMP_NAMESPACE);
           memcpy (app1 + sizeof XMP_NAMESPACE, e->xmp, e->xmp_len);
           jpeg_write_marker (&e->jc, JPEG_APP0 + 1, app1, (unsigned) (sizeof XMP_NAMESPACE + e->xmp_len));
@@ -387,8 +414,8 @@ static int open_output (exporter *e)
       if (!e->tw)
         return -1;
       {
-        static unsigned char icc[COLOUR_ICC_MAX];
-        size_t n = colour_has_profile (e->o.colour) ? colour_icc_profile (e->o.colour, icc, sizeof icc) : 0;
+        unsigned char *icc = z->icc;
+        size_t n = colour_has_profile (e->o.colour) ? colour_icc_profile (e->o.colour, icc, COLOUR_ICC_MAX) : 0;
         tiff_write_extras (e->tw, n ? icc : NULL, n, (const unsigned char *) e->xmp, e->xmp ? e->xmp_len : 0,
                            exif_len ? exif + 6 : NULL, exif_len);
       }
@@ -409,8 +436,8 @@ static int open_output (exporter *e)
                     PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
       if (colour_has_profile (e->o.colour))
         {
-          static unsigned char icc[COLOUR_ICC_MAX];
-          size_t n = colour_icc_profile (e->o.colour, icc, sizeof icc);
+          unsigned char *icc = z->icc;
+          size_t n = colour_icc_profile (e->o.colour, icc, COLOUR_ICC_MAX);
           if (n)
             png_set_iCCP (e->png, e->pinfo, colour_name (e->o.colour),
                           PNG_COMPRESSION_TYPE_BASE, icc, (png_uint_32) n);
@@ -778,6 +805,70 @@ int export_progress (const exporter *e)
   if (e->tg)
     return thumbgen_progress (e->tg) * 40 / 100;   /* decoding: the first 40% */
   return e->g.oh > 0 ? 40 + (int) ((long long) e->y * 60 / e->g.oh) : 40;
+}
+
+/* --- on a worker thread (mt.h) */
+struct export_bg
+{
+  exporter *e;
+  mt_job *job;
+  int r;
+};
+
+static void bg_work (void *arg, mt_job *self)
+{
+  export_bg *b = arg;
+  int r;
+  while ((r = export_step (b->e, 32)) == 0)
+    if (mt_stopping (self))
+      return;
+  b->r = r;
+}
+
+static void bg_free (void *arg)
+{
+  export_bg *b = arg;
+  export_free (b->e);
+  free (b);
+}
+
+export_bg *export_in_background (exporter *e)
+{
+  export_bg *b;
+  if (!mt_workers () || export_on_main (e) || !(b = calloc (1, sizeof *b)))
+    return NULL;
+  b->e = e;
+  if (!(b->job = mt_run (bg_work, b, bg_free)))
+    {
+      free (b);
+      return NULL;
+    }
+  return b;
+}
+
+int export_bg_done (const export_bg *b)
+{
+  return mt_done (b->job) ? (b->r ? b->r : -1) : 0;
+}
+
+exporter *export_bg_exporter (const export_bg *b) { return b->e; }
+
+void export_bg_free (export_bg *b)
+{
+  if (!b)
+    return;
+  if (!mt_done (b->job))
+    mt_free (b->job);                  /* the worker frees it (and the unfinished file) when it stops */
+  else
+    {
+      mt_free (b->job);
+      bg_free (b);
+    }
+}
+
+int export_on_main (const exporter *e)
+{
+  return e->tg && thumbgen_on_main (e->tg);
 }
 
 int export_phase (const exporter *e)

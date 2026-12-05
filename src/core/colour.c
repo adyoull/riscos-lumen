@@ -14,6 +14,7 @@
 #include "colour.h"
 #include "develop.h"
 #include "exif.h"
+#include "mt.h"
 
 static unsigned long be32 (const unsigned char *p)
 {
@@ -180,8 +181,14 @@ static const conv *get_conv (int cs)
 {
   conv *c = &convs[cs];
   int i;
-  if (c->ready)
+  if (MT_READY (c->ready))
     return c;
+  mt_lock ();
+  if (c->ready)
+    {
+      mt_unlock ();
+      return c;
+    }
   for (i = 0; i < 256; i++)
     {
       double v = i / 255.0, l;
@@ -193,7 +200,8 @@ static const conv *get_conv (int cs)
     }
   for (i = 0; i < 9; i++)
     c->m[i] = (int) lround (mats[cs][i] * 4096);
-  c->ready = 1;
+  MT_SET (c->ready);
+  mt_unlock ();
   return c;
 }
 
@@ -245,8 +253,14 @@ static const conv_out *get_out (int cs)
 {
   conv_out *c = &outs[cs];
   int i;
-  if (c->ready)
+  if (MT_READY (c->ready))
     return c;
+  mt_lock ();
+  if (c->ready)
+    {
+      mt_unlock ();
+      return c;
+    }
   for (i = 0; i < 256; i++)
     {
       double v = i / 255.0;
@@ -264,7 +278,8 @@ static const conv_out *get_out (int cs)
       c->enc[i] = (uint8_t) lround (v * 255);
     }
   c->enc[0] = 0;
-  c->ready = 1;
+  MT_SET (c->ready);
+  mt_unlock ();
   return c;
 }
 
@@ -295,18 +310,26 @@ void colour_row_from_srgb (int cs, unsigned char *rgb, int w)
 /* --- at 16 bits: each colour space's curve both ways in 65536 steps,
    made when first wanted (Adobe RGB's and sRGB's; P3 uses sRGB's). */
 static uint16_t *dec16[2], *enc16[2];  /* [0] sRGB's curve, [1] Adobe RGB's */
+static int made16[2];
 
 static int curves16 (int adobe)
 {
   int i;
-  if (dec16[adobe])
+  if (MT_READY (made16[adobe]))
     return 0;
+  mt_lock ();
+  if (made16[adobe])
+    {
+      mt_unlock ();
+      return 0;
+    }
   dec16[adobe] = malloc (65536 * sizeof (uint16_t));
   enc16[adobe] = malloc (65536 * sizeof (uint16_t));
   if (!dec16[adobe] || !enc16[adobe])
     {
       free (dec16[adobe]); free (enc16[adobe]);
       dec16[adobe] = enc16[adobe] = NULL;
+      mt_unlock ();
       return -1;
     }
   for (i = 0; i < 65536; i++)
@@ -325,6 +348,8 @@ static int curves16 (int adobe)
       dec16[adobe][i] = (uint16_t) lround (l * 65535);
       enc16[adobe][i] = (uint16_t) lround (e * 65535);
     }
+  MT_SET (made16[adobe]);
+  mt_unlock ();
   return 0;
 }
 

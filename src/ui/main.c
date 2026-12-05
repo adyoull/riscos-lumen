@@ -9,10 +9,46 @@
 #include <swis.h>
 #include <unixlib/local.h>
 #include "ui.h"
+#include "mt.h"
 
 /* Pathnames are native RISC OS ones throughout: UnixLib passes them on
    unchanged (see fsys.h). */
 int __riscosify_control = __RISCOSIFY_NO_PROCESS;
+
+/* With worker threads (mt.h): MWC's forward word (MWC 0.14's interface
+   level 7). MWC sets it whenever one of Lumen's worker threads hands a
+   SWI to core 0, which is served in Lumen's turn: given to Wimp_Poll as
+   the poll word, it gets Lumen its turn at once, even while it's waiting
+   in Wimp_PollIdle. A word in the RMA (outside application space). */
+static int *fwd, fwd_swi;
+
+static void forward_word_off (void)
+{
+  if (fwd)
+    {
+      _swix (fwd_swi, _IN (0), 0);
+      _swix (OS_Module, _INR (0, 2), 7, 0, fwd);
+      fwd = NULL;
+    }
+}
+
+static void forward_word_on (void)
+{
+  void *w;
+  if (!mt_workers () || _swix (OS_SWINumberFromString, _IN (1) | _OUT (0), "MWC_SetForwardWord", &fwd_swi))
+    return;
+  if (_swix (OS_Module, _INR (0, 3) | _OUT (2), 6, 0, 0, 4, &w))
+    return;
+  fwd = w;
+  *fwd = 0;
+  if (_swix (fwd_swi, _IN (0), fwd))
+    {
+      _swix (OS_Module, _INR (0, 2), 7, 0, fwd);
+      fwd = NULL;
+      return;
+    }
+  atexit (forward_word_off);
+}
 
 int main (int argc, char **argv)
 {
@@ -42,6 +78,7 @@ int main (int argc, char **argv)
     case 2: return 0;                  /* handed over to the Lumen already running */
     default: return 1;
     }
+  forward_word_on ();
   while (!quit)
     {
       int b[64], reason = 0, sender = 0, busy = app_busy ();
@@ -53,16 +90,23 @@ int main (int argc, char **argv)
          spare time: Wimp_PollIdle between slices. */
       if (busy && app_background_wait (&wake))
         {
-          if (_swix (Wimp_PollIdle, _INR (0, 2) | _OUT (0) | _OUT (2), 0x30, b, (int) wake, &reason, &sender))
+          if (_swix (Wimp_PollIdle, _INR (0, 3) | _OUT (0) | _OUT (2), 0x30 | (fwd ? 1u << 22 : 0), b, (int) wake, fwd,
+                     &reason, &sender))
             continue;
         }
       else if (!busy && app_next_wake (&wake))
         {
-          if (_swix (Wimp_PollIdle, _INR (0, 2) | _OUT (0) | _OUT (2), 0x30, b, (int) wake, &reason, &sender))
+          if (_swix (Wimp_PollIdle, _INR (0, 3) | _OUT (0) | _OUT (2), 0x30 | (fwd ? 1u << 22 : 0), b, (int) wake, fwd,
+                     &reason, &sender))
             continue;
         }
-      else if (_swix (Wimp_Poll, _INR (0, 1) | _OUT (0) | _OUT (2), 0x30 | (busy ? 0 : 1), b, &reason, &sender))
+      else if (_swix (Wimp_Poll, _INR (0, 1) | _IN (3) | _OUT (0) | _OUT (2), 0x30 | (busy ? 0 : 1) | (fwd ? 1u << 22 : 0), b, fwd,
+                      &reason, &sender))
         continue;
+      if (fwd)
+        *fwd = 0;
+      if (reason == 13)                /* Poll_Word_NonZero: a worker's SWI served; see what's done */
+        reason = 0;
       quit = app_event (reason, b, sender);
     }
   app_quit ();

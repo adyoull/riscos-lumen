@@ -7,6 +7,7 @@
 #include <string.h>
 #include "retouch.h"
 #include "simd.h"
+#include "mt.h"
 
 #define PI 3.14159265358979
 #define MASK_GRID_MAX 2048             /* a mask's coverage: cells across the longer side, at most */
@@ -317,7 +318,7 @@ static void apply_redeye (const pic *p, const recipe_spot *s)
 
 static void apply_spot (const pic *p, const recipe *r, const recipe_spot *s)
 {
-  static double pts[RECIPE_STROKE_MAX * 2];
+  double pts[RECIPE_STROKE_MAX * 2];  /* (not static: worker threads, MT) */
   int longer = p->w > p->h ? p->w : p->h, n, x0, x1, y0, y1, x, y, c, bw, bh, j;
   double R = s->r * longer, ox = (s->sx - s->x) * p->w, oy = (s->sy - s->y) * p->h;
   double feather = s->f < 0.02f ? 0.02 : s->f, inner;
@@ -419,11 +420,19 @@ static double srgb_encode (double v)
   return 255 * (v <= 0.0031308 ? v * 12.92 : 1.055 * pow (v, 1 / 2.4) - 0.055);
 }
 
+static int tables_made;
+
 static void tables (void)
 {
   int i;
-  if (lin_of8[255] > 0)
+  if (MT_READY (tables_made))
     return;
+  mt_lock ();
+  if (tables_made)
+    {
+      mt_unlock ();
+      return;
+    }
   for (i = 0; i < 256; i++)
     {
       double v = i / 255.0;
@@ -437,6 +446,8 @@ static void tables (void)
   /* A pixel a layer leaves as it was comes back as it was. */
   for (i = 0; i < 256; i++)
     srgb8[(int) (lin_of8[i] * SRGB8_STEPS + 0.5f)] = (unsigned char) i;
+  MT_SET (tables_made);
+  mt_unlock ();
 }
 
 /* A pixel's channel in linear light, 0..1, and back (the photo as 8-bit
@@ -1136,7 +1147,7 @@ static void apply_mask (const pic *p, const recipe *r, int mi)
   float kc = mk->v[M_CONTRAST] / 100.0f, kh = mk->v[M_HIGHLIGHTS] / 100.0f * 1.2f, ks = mk->v[M_SHADOWS] / 100.0f * 1.2f;
   float kl = mk->v[M_CLARITY] / 100.0f * 0.8f, kp = mk->v[M_SHARPNESS] / 100.0f * 1.2f, ksat = mk->v[M_SATURATION] / 100.0f;
   int k;
-  static float gain[3][1025];          /* by coverage, 1024ths */
+  float gain[3][1025];                 /* by coverage, 1024ths */
   memset (&cs, 0, sizeof cs);
   for (k = 0; k < M_COUNT && mk->v[k] == 0; k++)
     ;
@@ -1709,7 +1720,7 @@ void retouch_auto_offset (const uint16_t *lin, int w, int h, const float *xy, in
   pic p = { w, h, 65535, get16, put16, (void *) lin };
   int longer = w > h ? w : h, k, j, ring, ns = 0, nm = 0;
   double R = r * longer, best = -1;
-  static double sx_[64], sy_[64], sv[64][3], mx_[32], my_[32], mside[32][2];
+  double sx_[64], sy_[64], sv[64][3], mx_[32], my_[32], mside[32][2];
   *odx = r * 2.5f * (float) longer / w;   /* to the right, if nothing better */
   *ody = 0;
   if (w <= 0 || h <= 0 || n <= 0)

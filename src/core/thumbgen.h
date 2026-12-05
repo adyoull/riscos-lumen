@@ -41,6 +41,10 @@ int thumbgen_colour (const thumbgen *t);
 /* A camera raw file (through the LibRaw plug-in, rawjob.h): 1 and its
    details (size, orientation, camera...) once the plug-in has given them. */
 int thumbgen_raw_details (const thumbgen *t, img_info *info);
+/* 1 if its steps must be on the main thread (a plug-in does the work:
+   rawjob). Otherwise, once started, it may be stepped to the end and
+   taken on a worker thread (mt.h); started and freed on the main one. */
+int thumbgen_on_main (const thumbgen *t);
 /* A camera raw file gives its camera's preview for a picture of at most
    THUMBGEN_PREVIEW_SIDE (thumbnails), and is developed by the plug-in for
    anything bigger (the viewer, 100%, export, print): the preview can look

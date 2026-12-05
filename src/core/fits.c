@@ -740,16 +740,18 @@ static double nth (double *v, size_t n, size_t k)
 /* The median and MAD of a 0-65535 histogram, as 0-1. */
 static void hist_stats (const uint32_t *hist, uint32_t total, double *med, double *mad)
 {
-  static uint32_t dev[65536];
+  uint32_t *dev = calloc (65536, sizeof *dev);   /* (not static: worker threads, MT) */
   uint32_t acc = 0;
   int i, m = 0;
+  *med = *mad = 0;
+  if (!dev)
+    return;
   for (i = 0; i < 65536; i++)
     if ((acc += hist[i]) * 2 >= total)
       {
         m = i;
         break;
       }
-  memset (dev, 0, sizeof dev);
   for (i = 0; i < 65536; i++)
     dev[abs (i - m)] += hist[i];
   acc = 0;
@@ -765,6 +767,7 @@ static void hist_stats (const uint32_t *hist, uint32_t total, double *med, doubl
      (the deviation 0 over half a step), which gives the MAD between. */
   if (i == 0 && dev[0] > 0)
     *mad = 0.5 * (total / 2.0) / dev[0] / 65535.0;
+  free (dev);
 }
 
 /* Samples the picture: its range (for floating point and 32-bit data),

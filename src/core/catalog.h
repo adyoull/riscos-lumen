@@ -110,6 +110,9 @@ void cat_set_order (cat *c, int order, int reverse);
    EXIF orientation and recipe. 1 if found, 0 if none, -1 on error. */
 int cat_next_thumb (cat *c, cat_id *version, char *path, size_t n, int *orientation,
                     char *recipe, size_t rn);
+/* The same, passing over up to 4 versions (thumbnails on their way). */
+int cat_next_thumb_skip (cat *c, const cat_id *skip, int nskip, cat_id *version, char *path, size_t n,
+                         int *orientation, char *recipe, size_t rn);
 
 /* The same for one version, if it still needs its thumbnail: 1 if so. */
 int cat_thumb_source (cat *c, cat_id version, char *path, size_t n, int *orientation, char *recipe, size_t rn);

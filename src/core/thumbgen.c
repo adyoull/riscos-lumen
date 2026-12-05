@@ -305,6 +305,7 @@ struct thumbgen
   int orientation, max_side;
   char dst[1024];
   char err[200];
+  char tiff_msg[160];                  /* libtiff's last error */
   FILE *f;
   scaler sc;
   int y;                               /* next source row */
@@ -346,6 +347,7 @@ struct thumbgen
   /* The copy being made in the scratch cache as it's read (rawjob.h) */
   FILE *tee;
   char tee_tmp[1100], tee_src[1024];
+  int tee_ended, tee_whole;            /* read: into the cache when freed */
   long long tee_size;
   /* A sprite: read whole (sprite.c), then given to the scaler a row at a time */
   rgb_image spr;
@@ -449,7 +451,11 @@ static void fits_tee_end (thumbgen *t, int read_all)
   if (fclose (t->tee) != 0)
     whole = 0;
   t->tee = NULL;
-  rawjob_cache_fits_end (t->tee_src, t->tee_tmp, whole);
+  /* Into the cache (or removed) by thumbgen_free: that's on the main
+     thread, and the cache is the main thread's (a thumbgen may be read on
+     a worker thread, MT). */
+  t->tee_ended = 1;
+  t->tee_whole = whole;
 }
 
 /* Decoding JPEGs at any eighth of their size (not only 1/2, 1/4, 1/8). */
@@ -457,21 +463,23 @@ static int eighths = -1;
 
 void thumbgen_eighths (int on)
 {
-  eighths = on < 0 ? -1 : on != 0;
+  __atomic_store_n (&eighths, on < 0 ? -1 : on != 0, __ATOMIC_RELEASE);
 }
 
 int thumbgen_eighths_on (void)
 {
-  if (eighths < 0)
+  int e = __atomic_load_n (&eighths, __ATOMIC_ACQUIRE);   /* (worker threads too, MT) */
+  if (e < 0)
     {
 #ifdef __riscos
       const char *v = getenv ("Lumen$JPEGEighths");
 #else
       const char *v = getenv ("LUMEN_JPEG_EIGHTHS");
 #endif
-      eighths = v && *v == '1';
+      e = v && *v == '1';
+      __atomic_store_n (&eighths, e, __ATOMIC_RELEASE);
     }
-  return eighths;
+  return e;
 }
 
 /* The scale (m/8) to decode a JPEG whose longer side is longer at, so
@@ -596,30 +604,27 @@ static void png_warn (png_structp p, png_const_charp msg)
 
 /* --- TIFF (libtiff) */
 
-static char tiff_msg[160];
-
-static void tiff_error (const char *module, const char *fmt, va_list ap)
+/* libtiff's messages, for each file on its own (thumbgens run on worker
+   threads at the same time, MT): the last error is kept in its thumbgen;
+   warnings aren't wanted. Returning 1 keeps libtiff's own handlers out. */
+static int tiff_error (TIFF *tif, void *user, const char *module, const char *fmt, va_list ap)
 {
-  (void) module;
-  vsnprintf (tiff_msg, sizeof tiff_msg, fmt, ap);
+  thumbgen *t = user;
+  (void) tif; (void) module;
+  vsnprintf (t->tiff_msg, sizeof t->tiff_msg, fmt, ap);
+  return 1;
 }
 
-static void tiff_warning (const char *module, const char *fmt, va_list ap)
+static int tiff_warning (TIFF *tif, void *user, const char *module, const char *fmt, va_list ap)
 {
-  (void) module; (void) fmt; (void) ap;
-}
-
-static void tiff_quiet (void)
-{
-  TIFFSetErrorHandler (tiff_error);
-  TIFFSetWarningHandler (tiff_warning);
-  tiff_msg[0] = '\0';
+  (void) tif; (void) user; (void) module; (void) fmt; (void) ap;
+  return 1;
 }
 
 static void tiff_seterr (thumbgen *t, const char *what)
 {
-  if (tiff_msg[0])
-    snprintf (t->err, sizeof t->err, "%s: %s", what, tiff_msg);
+  if (t->tiff_msg[0])
+    snprintf (t->err, sizeof t->err, "%s: %s", what, t->tiff_msg);
   else
     seterr (t, what);
 }
@@ -634,13 +639,21 @@ static int start_tiff (thumbgen *t, const char *src)
   uint32_t icc_len = 0;
   void *icc = NULL;
   char emsg[1024];
-  tiff_quiet ();
+  TIFFOpenOptions *opts;
   if (t->f)
     {
       fclose (t->f);
       t->f = NULL;
     }
-  t->tif = TIFFOpen (src, "rm");     /* m: read, not mapped into memory */
+  t->tiff_msg[0] = '\0';
+  opts = TIFFOpenOptionsAlloc ();
+  if (opts)
+    {
+      TIFFOpenOptionsSetErrorHandlerExtR (opts, tiff_error, t);
+      TIFFOpenOptionsSetWarningHandlerExtR (opts, tiff_warning, t);
+    }
+  t->tif = TIFFOpenExt (src, "rm", opts);   /* m: read, not mapped into memory */
+  TIFFOpenOptionsFree (opts);
   if (!t->tif)
     {
       tiff_seterr (t, "Can't read this TIFF file");
@@ -1805,6 +1818,8 @@ void thumbgen_hurry (thumbgen *t)
     rawjob_hurry (t->rj);
 }
 
+int thumbgen_on_main (const thumbgen *t) { return t->rj != NULL; }
+
 void thumbgen_free (thumbgen *t)
 {
   if (!t)
@@ -1824,6 +1839,8 @@ void thumbgen_free (thumbgen *t)
     TIFFClose (t->tif);
   free (t->tif_line);
   fits_tee_end (t, 0);                 /* not finished: not kept */
+  if (t->tee_ended)
+    rawjob_cache_fits_end (t->tee_src, t->tee_tmp, t->tee_whole);
   fits_reader_free (t->fits);
   if (t->f)
     fclose (t->f);

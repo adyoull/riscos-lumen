@@ -28,7 +28,10 @@ struct combine_job
   char path[2][1100];
   char out[1100], tmp[2][1100];
   int mode, phase, wrote_tmp[2], wrote_out;
-  exporter *e;
+  exporter *e;                         /* being exported here (ek: which) */
+  int ek;
+  export_bg *bg[2];                    /* or on a worker thread (mt.h) */
+  int got[2];                          /* exported */
   png_in in[2];
   FILE *fo;
   png_structp po;
@@ -136,6 +139,68 @@ static int start_export (combine_job *j, int k)
     }
   j->wrote_tmp[k] = 1;
   return 0;
+}
+
+/* The two exports: each on a worker thread when there are any (both at
+   once if the two photos together aren't too big), else here, one after
+   the other. -1 failed, 0 going, 1 both done. */
+#define BOTH_PIXELS (30LL * 1000 * 1000)
+static int exports_step (combine_job *j)
+{
+  int k;
+  for (k = 0; k < 2; k++)
+    {
+      if (j->got[k])
+        continue;
+      if (j->bg[k])
+        {
+          int r = export_bg_done (j->bg[k]);
+          if (!r)
+            continue;
+          if (r < 0)
+            {
+              snprintf (j->err, sizeof j->err, "%s: %s", fsys_leaf (j->ph[k].path),
+                        export_error (export_bg_exporter (j->bg[k])));
+              return -1;
+            }
+          export_bg_free (j->bg[k]);
+          j->bg[k] = NULL;
+          j->got[k] = 1;
+          continue;
+        }
+      if (j->e)
+        {
+          int r;
+          if (j->ek != k)
+            continue;
+          r = export_step (j->e, 16);
+          if (r < 0)
+            {
+              snprintf (j->err, sizeof j->err, "%s: %s", fsys_leaf (j->ph[k].path), export_error (j->e));
+              return -1;
+            }
+          if (r > 0)
+            {
+              export_free (j->e);
+              j->e = NULL;
+              j->got[k] = 1;
+            }
+          return 0;
+        }
+      /* Not started. The second waits for the first, unless the first is
+         on a worker and there's room for both. */
+      if (k == 1 && !j->got[0]
+          && (!j->bg[0] || (long long) j->ph[0].w * j->ph[0].h + (long long) j->ph[1].w * j->ph[1].h > BOTH_PIXELS))
+        return 0;
+      if (start_export (j, k))
+        return -1;
+      if ((j->bg[k] = export_in_background (j->e)) != NULL)
+        j->e = NULL;
+      else
+        j->ek = k;
+      return 0;
+    }
+  return j->got[0] && j->got[1];
 }
 
 static int open_in (combine_job *j, png_in *p, const char *path)
@@ -297,7 +362,11 @@ static void tidy (combine_job *j, int failed)
     export_free (j->e);
   j->e = NULL;
   for (k = 0; k < 2; k++)
-    close_in (&j->in[k]);
+    {
+      export_bg_free (j->bg[k]);       /* (one still going is stopped, and its file removed, on its worker) */
+      j->bg[k] = NULL;
+      close_in (&j->in[k]);
+    }
   if (j->po)
     png_destroy_write_struct (&j->po, &j->pi);
   if (j->fo)
@@ -329,20 +398,15 @@ int combine_step (combine_job *j, unsigned (*now) (void), unsigned deadline)
         case PH_BASE:
         case PH_OVER:
           {
-            int k = j->phase == PH_OVER, r;
-            if (!j->e && start_export (j, k))
-              goto fail;
-            r = export_step (j->e, 16);
+            int r = exports_step (j);
             if (r < 0)
-              {
-                snprintf (j->err, sizeof j->err, "%s: %s", fsys_leaf (j->ph[k].path), export_error (j->e));
-                goto fail;
-              }
+              goto fail;
             if (r > 0)
+              j->phase = PH_OPEN;
+            else if (j->bg[0] || j->bg[1])
               {
-                export_free (j->e);
-                j->e = NULL;
-                j->phase++;
+                if (!j->e)
+                  return 0;            /* the workers are at it: back to the desktop */
               }
             break;
           }
@@ -394,8 +458,8 @@ int combine_progress (const combine_job *j)
     return 0;
   switch (j->phase)
     {
-    case PH_BASE: return j->e ? export_progress (j->e) * 40 / 100 : 0;
-    case PH_OVER: return 40 + (j->e ? export_progress (j->e) * 40 / 100 : 0);
+    case PH_BASE:
+    case PH_OVER: return (j->got[0] + j->got[1]) * 40 + (j->e ? export_progress (j->e) * 40 / 100 : 0);
     case PH_OPEN: return 80;
     case PH_BLEND: return 80 + (j->h ? j->y * 20 / j->h : 0);
     default: return 100;

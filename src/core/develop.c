@@ -10,6 +10,7 @@
 #include "retouch.h"
 #include "geometry.h"
 #include "simd.h"
+#include "mt.h"
 
 static uint16_t s2l[256];
 static uint8_t l2s[65536];
@@ -31,8 +32,14 @@ static double srgb_encode (double v)  /* linear 0-1 to sRGB-encoded */
 static void make_tables (void)
 {
   int i;
-  if (tables_made)
+  if (MT_READY (tables_made))
     return;
+  mt_lock ();
+  if (tables_made)
+    {
+      mt_unlock ();
+      return;
+    }
   for (i = 0; i < 256; i++)
     s2l[i] = (uint16_t) lround (srgb_decode (i / 255.0) * 65535);
   for (i = 0; i < 65536; i++)
@@ -41,25 +48,37 @@ static void make_tables (void)
     recip[i] = 65536 / (i + 1);
   for (i = 1; i < 256; i++)
     inv_span[i] = (uint32_t) (((1ull << 32) + i - 1) / i);
-  tables_made = 1;
+  MT_SET (tables_made);
+  mt_unlock ();
 }
 
 const uint16_t *dev_srgb_to_linear (void) { make_tables (); return s2l; }
 
+static int tables16_made;
+
 static void make_tables16 (void)
 {
   int i;
-  if (s2l16)
+  uint16_t *a, *b;
+  if (MT_READY (tables16_made))
     return;
-  s2l16 = malloc (65536 * sizeof *s2l16);
-  l2s16 = malloc (65536 * sizeof *l2s16);
-  if (!s2l16 || !l2s16)
-    abort ();                          /* 256 KB, at start: nothing can go on without */
-  for (i = 0; i < 65536; i++)
+  mt_lock ();
+  if (!tables16_made)
     {
-      s2l16[i] = (uint16_t) lround (srgb_decode (i / 65535.0) * 65535);
-      l2s16[i] = (uint16_t) lround (srgb_encode (i / 65535.0) * 65535);
+      a = malloc (65536 * sizeof *a);
+      b = malloc (65536 * sizeof *b);
+      if (!a || !b)
+        abort ();                      /* 256 KB, at start: nothing can go on without */
+      for (i = 0; i < 65536; i++)
+        {
+          a[i] = (uint16_t) lround (srgb_decode (i / 65535.0) * 65535);
+          b[i] = (uint16_t) lround (srgb_encode (i / 65535.0) * 65535);
+        }
+      s2l16 = a;
+      l2s16 = b;
+      MT_SET (tables16_made);
     }
+  mt_unlock ();
 }
 
 const uint16_t *dev_srgb16_to_linear (void) { make_tables16 (); return s2l16; }
@@ -87,11 +106,17 @@ static double clamp01 (double v)
   return v < 0 ? 0 : v > 1 ? 1 : v;
 }
 
-static float (*curve_tab)[1024];
-static int curve_has[CURVE_COUNT];
-
-static double curve_at (int c, double p)
+/* The curves' tables while develop_prepare works (its own: a worker
+   thread may be preparing another at the same time). */
+typedef struct
 {
+  float t[CURVE_COUNT][1024];
+  int has[CURVE_COUNT];
+} curves;
+
+static double curve_at_ (const curves *cv, int c, double p)
+{
+  const float (*curve_tab)[1024] = cv->t;
   double f = p * 1023;
   int i = (int) f;
   if (i >= 1023)
@@ -107,6 +132,11 @@ void develop_prepare (develop *d, const recipe *r)
   double gamma = pow (2.0, -r->v[P_MID] / 100.0);   /* +100: midtones a stop-ish brighter */
   double k = r->v[P_CONTRAST] / 100.0;
   int c, i;
+  curves *cv = malloc (sizeof *cv);
+#define curve_has cv->has
+#define curve_at(c, p) curve_at_ (cv, c, p)
+  if (!cv)
+    abort ();                          /* 16 KB */
   make_tables ();
   /* Warmer: more red, less blue. Tint: magenta (+) takes green down.
      Scaled so mid grey keeps its luminance. */
@@ -122,16 +152,9 @@ void develop_prepare (develop *d, const recipe *r)
     white = black + 0.05;
   /* Curves, on the value as seen (after levels and contrast): RGB, then
      the channel's own. Tables of 1024 steps, read with interpolation. */
-  {
-    static float ct[CURVE_COUNT][1024];
-    int has[CURVE_COUNT];
-    for (c = 0; c < CURVE_COUNT; c++)
-      if ((has[c] = !recipe_curve_is_identity (&r->curve[c])))
-        recipe_curve_table (&r->curve[c], ct[c], 1024);
-    curve_tab = ct;
-    for (c = 0; c < CURVE_COUNT; c++)
-      curve_has[c] = has[c];
-  }
+  for (c = 0; c < CURVE_COUNT; c++)
+    if ((cv->has[c] = !recipe_curve_is_identity (&r->curve[c])))
+      recipe_curve_table (&r->curve[c], cv->t[c], 1024);
   for (c = 0; c < 3; c++)
     for (i = 0; i <= DEV_LUT_SIZE; i++)
       {
@@ -183,6 +206,9 @@ void develop_prepare (develop *d, const recipe *r)
       v = lround (d->tone[c][DEV_LUT_SIZE - 1] + (last - d->tone[c][DEV_LUT_SIZE - 1]) * 16.0 / 15.0);
       d->tone[c][DEV_LUT_SIZE] = (uint16_t) (v < 0 ? 0 : v > 65535 ? 65535 : v);
     }
+#undef curve_has
+#undef curve_at
+  free (cv);
   d->hs_hl = r->v[P_HIGHLIGHTS] / 100.0f;
   d->hs_sh = r->v[P_SHADOWS] / 100.0f;
   d->hs = d->hs_hl > 0 || d->hs_sh > 0;
@@ -984,38 +1010,25 @@ static void rows_impl (const develop *d, const uint16_t *src, int w, int y0, int
                        uint32_t *dst, uint16_t *dst16, dev_hist *hist)
 {
   int y, x, glow = d->glow && d->ggw;
-  static unsigned *rowbuf;             /* a row's H&S gains, then the glow's red, green and blue */
-  static int roww;
-  static int *vcol;                    /* the vignette's part for each column (vignette_q) */
-  static int vcolw;
+  unsigned *rowbuf = NULL;             /* a row's H&S gains, then the glow's red, green and blue */
+  int *vcol = NULL;                    /* the vignette's part for each column (vignette_q) */
+  /* (Made for each call, not kept: worker threads develop at the same
+     time, MT. A call is a band of rows.) */
   make_tables ();
   if (d->vig)
     {
-      if (!vcol || vcolw < w)
-        {
-          free (vcol);
-          vcolw = w;
-          if (!(vcol = malloc (sizeof *vcol * (size_t) w)))
-            {
-              vcolw = 0;
-              return;
-            }
-        }
+      if (!(vcol = malloc (sizeof *vcol * (size_t) w)))
+        return;
       for (x = 0; x < w; x++)
         {
           float cx = (float) (x + d->rx) + 0.5f - d->fw * 0.5f, nx = cx * (2.0f / d->fw), f = nx * nx * 128 * 65536;
           vcol[x] = f > 300 * 65536.0f ? 300 * 65536 : (int) f;
         }
     }
-  if ((d->hs || glow) && (!rowbuf || roww < w))
+  if ((d->hs || glow) && !(rowbuf = malloc (sizeof *rowbuf * (size_t) w * 4)))
     {
-      free (rowbuf);
-      roww = w;
-      if (!(rowbuf = malloc (sizeof *rowbuf * (size_t) w * 4)))
-        {
-          roww = 0;
-          return;
-        }
+      free (vcol);
+      return;
     }
   for (y = y0; y < y1; y++)
     {
@@ -1103,6 +1116,8 @@ static void rows_impl (const develop *d, const uint16_t *src, int w, int y0, int
       for (; x < w; x++)
         row_pixel (d, s + (size_t) x * 3, x, w, hsg, glw, vx, vrow, o, o16, hist);
     }
+  free (rowbuf);
+  free (vcol);
 }
 
 void develop_rows (const develop *d, const uint16_t *src, int w, int y0, int y1,

@@ -51,6 +51,21 @@ void export_set_known (exporter *e, const img_info *known);
 /* The photo's caption and keywords ("a, b"), written as XMP (xmp.h). */
 void export_set_tags (exporter *e, const char *caption, const char *keywords);
 /* Does up to rows rows of work. 0: more to do; 1: written; -1: failed. */
+/* 1 if its steps must be on the main thread (a plug-in reads the photo);
+   otherwise, once started, export_step may be called to the end on a
+   worker thread (mt.h). Started and freed on the main thread. */
+int export_on_main (const exporter *e);
+/* Its steps to the end on a worker thread, while the main thread goes on:
+   NULL if that can't be (no workers, export_on_main, no memory: step it
+   here as before). Then export_bg_done: 0 still working, 1 written, -1
+   failed (export_error (export_bg_exporter (b)) says why, once done).
+   export_bg_free frees the exporter too (stopping it, and removing its
+   unfinished file, if it isn't done). */
+typedef struct export_bg export_bg;
+export_bg *export_in_background (exporter *e);
+int export_bg_done (const export_bg *b);
+exporter *export_bg_exporter (const export_bg *b);
+void export_bg_free (export_bg *b);
 int export_step (exporter *e, int rows);
 int export_progress (const exporter *e);   /* 0-100 */
 /* What it is doing: EXPORT_PLUGIN (a raw file's plug-in developing it),

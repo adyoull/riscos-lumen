@@ -6,6 +6,7 @@
    the original's byte order and written little-endian. */
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "exifout.h"
 
@@ -327,12 +328,24 @@ static int write_ifd (const builder *b, const ifd *d, unsigned char *out, size_t
   return 0;
 }
 
-static builder bld;                    /* 62 KB: not on the stack */
+static size_t build (builder *b, const unsigned char *src, size_t src_len, const img_info *known,
+                     int w, int h, const char *software, int colour_space, unsigned char *out, size_t cap);
 
 size_t exif_for_export (const unsigned char *src, size_t src_len, const img_info *known,
                         int w, int h, const char *software, int colour_space, unsigned char *out, size_t cap)
 {
-  builder *b = &bld;
+  /* 62 KB: not on the stack, and not static (exports run on worker threads, MT). */
+  builder *b = malloc (sizeof *b);
+  size_t n = 0;
+  if (b)
+    n = build (b, src, src_len, known, w, h, software, colour_space, out, cap);
+  free (b);
+  return n;
+}
+
+static size_t build (builder *b, const unsigned char *src, size_t src_len, const img_info *known,
+                     int w, int h, const char *software, int colour_space, unsigned char *out, size_t cap)
+{
   size_t off_exif, off_gps, total;
   int have = 0;
   memset (b, 0, sizeof *b);

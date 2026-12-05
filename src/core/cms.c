@@ -11,6 +11,7 @@
 #include <string.h>
 #include "lcms2.h"
 #include "cms.h"
+#include "mt.h"
 
 #define MAX_PROFILE (16L * 1024 * 1024)
 
@@ -28,11 +29,16 @@ static void log_error (cmsContext id, cmsUInt32Number code, const char *text)
 static void init (void)
 {
   static int done;
-  if (done)
+  if (MT_READY (done))
     return;
-  done = 1;
-  cmsSetLogErrorHandler (log_error);
-  srgb = cmsCreate_sRGBProfile ();
+  mt_lock ();
+  if (!done)
+    {
+      cmsSetLogErrorHandler (log_error);
+      srgb = cmsCreate_sRGBProfile ();
+      MT_SET (done);
+    }
+  mt_unlock ();
 }
 
 static void drop_display_transforms (void);
@@ -325,40 +331,53 @@ static cmsHPROFILE prophoto_profile (void)
   return prophoto;
 }
 
-void cms_srgb_to_prophoto (unsigned char *rgb, size_t n)
+/* The ProPhoto transforms, made when first wanted (under mt_lock: a
+   worker thread may want one too), without Little CMS's one-pixel cache,
+   so that several threads can use one at once. */
+static cmsHTRANSFORM to_pp16, from_pp16;
+static int made_to_pp, made_from_pp, made_to_pp16, made_from_pp16;
+
+static cmsHTRANSFORM pp_transform (cmsHTRANSFORM *t, int *made, int to_prophoto, cmsUInt32Number type)
 {
-  init ();
-  if (!to_pp)
-    to_pp = cmsCreateTransform (srgb, TYPE_RGB_8, prophoto_profile (), TYPE_RGB_8, INTENT_RELATIVE_COLORIMETRIC, 0);
-  if (to_pp && n)
-    cmsDoTransform (to_pp, rgb, rgb, (cmsUInt32Number) n);
+  if (!MT_READY (*made))
+    {
+      mt_lock ();
+      if (!*made)
+        {
+          init ();
+          *t = to_prophoto ? cmsCreateTransform (srgb, type, prophoto_profile (), type, INTENT_RELATIVE_COLORIMETRIC, cmsFLAGS_NOCACHE)
+                           : cmsCreateTransform (prophoto_profile (), type, srgb, type, INTENT_RELATIVE_COLORIMETRIC, cmsFLAGS_NOCACHE);
+          MT_SET (*made);
+        }
+      mt_unlock ();
+    }
+  return *t;
 }
 
-static cmsHTRANSFORM to_pp16, from_pp16;
+void cms_srgb_to_prophoto (unsigned char *rgb, size_t n)
+{
+  cmsHTRANSFORM t = pp_transform (&to_pp, &made_to_pp, 1, TYPE_RGB_8);
+  if (t && n)
+    cmsDoTransform (t, rgb, rgb, (cmsUInt32Number) n);
+}
 
 void cms_srgb16_to_prophoto (uint16_t *rgb, size_t n)
 {
-  init ();
-  if (!to_pp16)
-    to_pp16 = cmsCreateTransform (srgb, TYPE_RGB_16, prophoto_profile (), TYPE_RGB_16, INTENT_RELATIVE_COLORIMETRIC, 0);
-  if (to_pp16 && n)
-    cmsDoTransform (to_pp16, rgb, rgb, (cmsUInt32Number) n);
+  cmsHTRANSFORM t = pp_transform (&to_pp16, &made_to_pp16, 1, TYPE_RGB_16);
+  if (t && n)
+    cmsDoTransform (t, rgb, rgb, (cmsUInt32Number) n);
 }
 
 void cms_prophoto16_to_srgb (uint16_t *rgb, size_t n)
 {
-  init ();
-  if (!from_pp16)
-    from_pp16 = cmsCreateTransform (prophoto_profile (), TYPE_RGB_16, srgb, TYPE_RGB_16, INTENT_RELATIVE_COLORIMETRIC, 0);
-  if (from_pp16 && n)
-    cmsDoTransform (from_pp16, rgb, rgb, (cmsUInt32Number) n);
+  cmsHTRANSFORM t = pp_transform (&from_pp16, &made_from_pp16, 0, TYPE_RGB_16);
+  if (t && n)
+    cmsDoTransform (t, rgb, rgb, (cmsUInt32Number) n);
 }
 
 void cms_prophoto_to_srgb (unsigned char *rgb, size_t n)
 {
-  init ();
-  if (!from_pp)
-    from_pp = cmsCreateTransform (prophoto_profile (), TYPE_RGB_8, srgb, TYPE_RGB_8, INTENT_RELATIVE_COLORIMETRIC, 0);
-  if (from_pp && n)
-    cmsDoTransform (from_pp, rgb, rgb, (cmsUInt32Number) n);
+  cmsHTRANSFORM t = pp_transform (&from_pp, &made_from_pp, 0, TYPE_RGB_8);
+  if (t && n)
+    cmsDoTransform (t, rgb, rgb, (cmsUInt32Number) n);
 }

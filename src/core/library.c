@@ -19,6 +19,7 @@
 #include "tiffmeta.h"
 #include "sprite.h"
 #include "fits.h"
+#include "mt.h"
 
 #define HEAD_BYTES (128 * 1024)       /* enough for EXIF in nearly every camera's files */
 #define PROBE_BYTES 4200              /* enough to tell what a file is (plug-ins' signatures are in the first 4 KB) */
@@ -52,6 +53,7 @@ struct library
   cat_id verify_after;
   unsigned char *head;
   /* thumbnails */
+  struct thumb_slot *slot[MT_MAX];     /* with worker threads (mt.h): several at once */
   thumbgen *tg;
   cat_id tg_version;
   char tg_recipe[RECIPE_TEXT_MAX];               /* applied when the thumbnail is finished */
@@ -79,6 +81,27 @@ struct library
   int geo_more, geo_found;
   char err[256];
 };
+
+/* A thumbnail on its way with worker threads (mt.h): its thumbgen is
+   stepped to the end on a worker (or here, for a plug-in's), then the
+   slot is finished on the main thread (the catalogue is the main
+   thread's). Heap-allocated: if the library closes first, the worker
+   frees it (slot_drop). */
+typedef struct thumb_slot
+{
+  thumbgen *tg;
+  mt_job *job;                         /* NULL: stepped on the main thread */
+  cat_id v;
+  int wanted, r;                       /* r: 0 working, 1 made, -1 failed */
+  char recipe[RECIPE_TEXT_MAX];
+  char dst[1100];
+  char err[256];
+} thumb_slot;
+
+static void slot_drop (thumb_slot *s);
+static int slot_has (const library *l, cat_id v);
+static int slots_used (const library *l);
+static int slots_wanted (const library *l);
 
 int lib_open (library **out, const char *root, char *err, size_t errlen)
 {
@@ -306,6 +329,11 @@ void lib_close (library *l)
     free (l->stack[--l->nstack]);
   free (l->stack);
   fsys_closedir (l->dir);
+  {
+    int k;
+    for (k = 0; k < MT_MAX; k++)
+      slot_drop (l->slot[k]);
+  }
   thumbgen_free (l->tg);
   thumbgen_free (l->pv_tg);
   cat_close (l->db);
@@ -377,7 +405,7 @@ void lib_set_lazy_thumbs (library *l, int lazy)
 void lib_want_thumb (library *l, cat_id v)
 {
   int k;
-  if (!l->lazy || v <= 0 || (l->tg && l->tg_version == v))
+  if (!l->lazy || v <= 0 || (l->tg && l->tg_version == v) || slot_has (l, v))
     return;
   for (k = 0; k < l->nwant; k++)
     if (l->want[k] == v)
@@ -402,6 +430,8 @@ int lib_background_only (library *l)
     return 0;
   if (l->tg)
     return !l->tg_wanted;
+  if (slots_used (l))
+    return !slots_wanted (l);
   if (l->thumbs_pending < 0)
     l->thumbs_pending = cat_count_thumbs_pending (l->db);
   return l->thumbs_pending > 0;
@@ -409,7 +439,7 @@ int lib_background_only (library *l)
 
 int lib_busy (library *l)
 {
-  if (l->roots || l->nstack || l->dir || l->tg)
+  if (l->roots || l->nstack || l->dir || l->tg || slots_used (l))
     return 1;
   if (l->lazy && l->nwant > 0)
     return 1;
@@ -920,9 +950,115 @@ static int import_step (library *l)
 
 /* --- thumbnails ---------------------------------------------------------- */
 
-/* One thumbnail step. 1 if a thumbnail finished (done called), 0 if
-   working, -1 when idle. */
-static int thumb_step (library *l, lib_thumb_fn *done, void *ctx)
+/* A thumbnail read: with a recipe, its pixels developed, then saved.
+   r is thumbgen_step's answer; 1 if made, -1 if not (err says why). On
+   whichever thread read it. */
+static int thumb_finish (thumbgen *tg, int r, const char *recipe_text, const char *dst, char *err, size_t n)
+{
+  if (r < 0)
+    {
+      snprintf (err, n, "Thumbnail: %s", thumbgen_error (tg));
+      return -1;
+    }
+  if (recipe_text[0])
+    {
+      rgb_image img;
+      recipe rc;
+      char e[200] = "Not enough memory";
+      r = -1;
+      if (thumbgen_take (tg, &img) == 0)
+        {
+          recipe_parse (&rc, recipe_text);
+          r = develop_image (&rc, &img);
+          if (r == 0)
+            r = img_save_jpeg (&img, dst, 85, e, sizeof e) == 0 ? 1 : -1;
+          free (img.rgb);
+        }
+      if (r < 0)
+        snprintf (err, n, "Thumbnail: %s", e);
+    }
+  return r;
+}
+
+/* A thumbgen started for version v: NULL with l->err set if it can't
+   be (marked failed). */
+static thumbgen *thumb_begin (library *l, cat_id v, const char *src, int orient, const char *recipe_text,
+                              char *dst, size_t dn)
+{
+  thumbgen *tg;
+  char e[200];
+  if (!l->shard_made[v & 0xFF])
+    {
+      char dir[1100];
+      lib_thumb_path (l, v, dir, sizeof dir);
+      *(char *) fsys_leaf (dir) = '\0';
+      dir[strlen (dir) - 1] = '\0';      /* drop the separator */
+      fsys_mkdirs (dir);
+      l->shard_made[v & 0xFF] = 1;
+    }
+  lib_thumb_path (l, v, dst, dn);
+  /* With a recipe, take the pixels, develop them, then save. */
+  if (recipe_text[0])
+    {
+      /* A FITS picture's stretch is in its recipe, and is made as
+         it's read. */
+      static recipe rs;
+      recipe_parse (&rs, recipe_text);
+      thumbgen_set_fits_stretch (rs.v[P_FITS_AMOUNT], rs.v[P_FITS_BLACK]);
+    }
+  tg = thumbgen_start (src, recipe_text[0] ? NULL : dst, THUMB_SIDE, orient, e, sizeof e);
+  thumbgen_set_fits_stretch (100, 0);
+  if (!tg)
+    {
+      snprintf (l->err, sizeof l->err, "%s: %s", fsys_leaf (src), e);
+      cat_set_thumb (l->db, v, THUMB_FAILED);
+      if (l->thumbs_pending > 0)
+        l->thumbs_pending--;
+    }
+  return tg;
+}
+
+/* A thumbnail finished (r 1) or failed (-1): in the catalogue. */
+static void thumb_done (library *l, thumbgen *tg, cat_id v, int r, lib_thumb_fn *done, void *ctx)
+{
+  /* A raw file: its size, orientation and camera, from the plug-in. */
+  img_info ri;
+  if (r > 0 && thumbgen_raw_details (tg, &ri))
+    {
+      cat_set_original_info (l->db, v, &ri);
+      l->geo_more = 1;                  /* its EXIF can be read for its place now */
+    }
+  cat_set_thumb (l->db, v, r > 0 ? THUMB_READY : THUMB_FAILED);
+  if (l->thumbs_pending > 0)
+    l->thumbs_pending--;
+  if (done && r > 0)
+    done (ctx, v);
+}
+
+/* The next thumbnail to make: the newest request that still needs one,
+   then the rest. 1 if there is one. */
+static int thumb_next (library *l, cat_id *v, char *src, size_t n, int *orient, char *recipe_text, size_t rn,
+                       int *wanted)
+{
+  cat_id skip[MT_MAX + 1];
+  int nskip = 0, k;
+  *wanted = 0;
+  if (l->lazy)
+    while (l->nwant > 0)
+      {
+        *v = l->want[--l->nwant];
+        if (!slot_has (l, *v) && cat_thumb_source (l->db, *v, src, n, orient, recipe_text, rn) == 1)
+          return *wanted = 1;
+      }
+  for (k = 0; k < MT_MAX; k++)
+    if (l->slot[k])
+      skip[nskip++] = l->slot[k]->v;
+  return cat_next_thumb_skip (l->db, skip, nskip, v, src, n, orient, recipe_text, rn) == 1;
+}
+
+/* One thumbnail step, on the main thread alone (no worker threads). 1
+   if a thumbnail finished (done called), 0 if working, -1 when idle. */
+static int thumb_step_main (library *l, lib_thumb_fn *done, void *ctx)
 {
   int r;
   if (l->tg && l->lazy && !l->tg_wanted && l->nwant > 0)
@@ -934,102 +1070,173 @@ static int thumb_step (library *l, lib_thumb_fn *done, void *ctx)
     }
   if (!l->tg)
     {
-      char src[1024], dst[1100], e[200];
-      int orient = 1, found = 0;
+      char src[1024];
+      int orient = 1;
       cat_id v = 0;
-      l->tg_wanted = 0;
-      if (l->lazy)
-        {
-          /* The newest request that still needs one. */
-          while (l->nwant > 0 && !found)
-            {
-              v = l->want[--l->nwant];
-              found = cat_thumb_source (l->db, v, src, sizeof src, &orient, l->tg_recipe, sizeof l->tg_recipe) == 1;
-            }
-          l->tg_wanted = found;
-        }
-      if (found)
-        ;
-      else if (cat_next_thumb (l->db, &v, src, sizeof src, &orient, l->tg_recipe, sizeof l->tg_recipe) != 1)
+      if (!thumb_next (l, &v, src, sizeof src, &orient, l->tg_recipe, sizeof l->tg_recipe, &l->tg_wanted))
         {
           l->thumbs_pending = 0;
           return -1;
         }
-      if (!l->shard_made[v & 0xFF])
-        {
-          char dir[1100];
-          lib_thumb_path (l, v, dst, sizeof dst);
-          snprintf (dir, sizeof dir, "%s", dst);
-          *(char *) fsys_leaf (dir) = '\0';
-          dir[strlen (dir) - 1] = '\0';      /* drop the separator */
-          fsys_mkdirs (dir);
-          l->shard_made[v & 0xFF] = 1;
-        }
-      lib_thumb_path (l, v, dst, sizeof dst);
-      snprintf (l->tg_dst, sizeof l->tg_dst, "%s", dst);
-      /* With a recipe, take the pixels, develop them, then save. */
-      if (l->tg_recipe[0])
-        {
-          /* A FITS picture's stretch is in its recipe, and is made as
-             it's read. */
-          static recipe rs;
-          recipe_parse (&rs, l->tg_recipe);
-          thumbgen_set_fits_stretch (rs.v[P_FITS_AMOUNT], rs.v[P_FITS_BLACK]);
-        }
-      l->tg = thumbgen_start (src, l->tg_recipe[0] ? NULL : dst, THUMB_SIDE, orient, e, sizeof e);
-      thumbgen_set_fits_stretch (100, 0);
-      if (!l->tg)
-        {
-          snprintf (l->err, sizeof l->err, "%s: %s", fsys_leaf (src), e);
-          cat_set_thumb (l->db, v, THUMB_FAILED);
-          if (l->thumbs_pending > 0)
-            l->thumbs_pending--;
-          return 0;
-        }
+      l->tg = thumb_begin (l, v, src, orient, l->tg_recipe, l->tg_dst, sizeof l->tg_dst);
       l->tg_version = v;
       return 0;
     }
   r = thumbgen_step (l->tg, ROWS_PER_STEP);
   if (r == 0)
     return 0;
-  if (r < 0)
-    snprintf (l->err, sizeof l->err, "Thumbnail: %s", thumbgen_error (l->tg));
-  else if (l->tg_recipe[0])
-    {
-      rgb_image img;
-      recipe rc;
-      develop *d = malloc (sizeof *d);
-      char e[200] = "Not enough memory";
-      r = -1;
-      if (d && thumbgen_take (l->tg, &img) == 0)
-        {
-          recipe_parse (&rc, l->tg_recipe);
-          r = develop_image (&rc, &img);
-          if (r == 0)
-            r = img_save_jpeg (&img, l->tg_dst, 85, e, sizeof e) == 0 ? 1 : -1;
-          if (r < 0)
-            snprintf (l->err, sizeof l->err, "Thumbnail: %s", e);
-          free (img.rgb);
-        }
-      free (d);
-    }
-  {
-    /* A raw file: its size, orientation and camera, from the plug-in. */
-    img_info ri;
-    if (r > 0 && thumbgen_raw_details (l->tg, &ri))
-      {
-        cat_set_original_info (l->db, l->tg_version, &ri);
-        l->geo_more = 1;                /* its EXIF can be read for its place now */
-      }
-  }
-  cat_set_thumb (l->db, l->tg_version, r > 0 ? THUMB_READY : THUMB_FAILED);
-  if (l->thumbs_pending > 0)
-    l->thumbs_pending--;
+  r = thumb_finish (l->tg, r, l->tg_recipe, l->tg_dst, l->err, sizeof l->err);
+  thumb_done (l, l->tg, l->tg_version, r, done, ctx);
   thumbgen_free (l->tg);
   l->tg = NULL;
-  if (done && r > 0)
-    done (ctx, l->tg_version);
   return 1;
+}
+
+/* --- with worker threads */
+
+static void slot_free (void *arg)
+{
+  thumb_slot *s = arg;
+  thumbgen_free (s->tg);
+  free (s);
+}
+
+static void slot_drop (thumb_slot *s)
+{
+  if (!s)
+    return;
+  if (s->job && !mt_done (s->job))
+    mt_free (s->job);                  /* the worker frees the slot when it stops */
+  else
+    {
+      mt_free (s->job);
+      slot_free (s);
+    }
+}
+
+static int slot_has (const library *l, cat_id v)
+{
+  int k;
+  for (k = 0; k < MT_MAX; k++)
+    if (l->slot[k] && l->slot[k]->v == v)
+      return 1;
+  return 0;
+}
+
+static int slots_used (const library *l)
+{
+  int k, n = 0;
+  for (k = 0; k < MT_MAX; k++)
+    n += l->slot[k] != NULL;
+  return n;
+}
+
+static int slots_wanted (const library *l)
+{
+  int k;
+  for (k = 0; k < MT_MAX; k++)
+    if (l->slot[k] && l->slot[k]->wanted)
+      return 1;
+  return 0;
+}
+
+/* On a worker: the whole thumbnail. */
+static void slot_work (void *arg, mt_job *self)
+{
+  thumb_slot *s = arg;
+  int r;
+  while ((r = thumbgen_step (s->tg, 64)) == 0)
+    if (mt_stopping (self))
+      {
+        s->r = -1;
+        return;
+      }
+  s->r = thumb_finish (s->tg, r, s->recipe, s->dst, s->err, sizeof s->err);
+}
+
+/* One step with worker threads: finished slots into the catalogue, then
+   empty ones filled. 1 if a thumbnail finished, 0 if one was started, 2
+   if there's only waiting for the workers to do, -1 when idle. */
+static int thumb_step_mt (library *l, lib_thumb_fn *done, void *ctx)
+{
+  int k, finished = 0, started = 0, stepped = 0, n = mt_workers ();
+  if (l->lazy && l->nwant > 0)
+    for (k = 0; k < n; k++)
+      if (l->slot[k] && !l->slot[k]->wanted)
+        {
+          /* Photos have come on screen: put the background ones down (still
+             wanted, so they're picked up again later), as thumb_step_main. */
+          slot_drop (l->slot[k]);
+          l->slot[k] = NULL;
+        }
+  for (k = 0; k < n; k++)
+    {
+      thumb_slot *s = l->slot[k];
+      if (!s)
+        continue;
+      if (!s->job)
+        {
+          /* A plug-in's: stepped here. */
+          int r = thumbgen_step (s->tg, ROWS_PER_STEP);
+          stepped = 1;
+          if (r == 0)
+            continue;
+          s->r = thumb_finish (s->tg, r, s->recipe, s->dst, s->err, sizeof s->err);
+        }
+      else if (!mt_done (s->job))
+        continue;
+      if (s->r < 0)
+        snprintf (l->err, sizeof l->err, "%s", s->err);
+      thumb_done (l, s->tg, s->v, s->r, done, ctx);
+      l->slot[k] = NULL;
+      slot_drop (s);
+      finished = 1;
+    }
+  for (k = 0; k < n; k++)
+    {
+      thumb_slot *s;
+      char src[1024];
+      int orient = 1, wanted;
+      cat_id v = 0;
+      if (l->slot[k])
+        continue;
+      if (!(s = calloc (1, sizeof *s)))
+        break;
+      if (!thumb_next (l, &v, src, sizeof src, &orient, s->recipe, sizeof s->recipe, &wanted)
+          || (!wanted && slots_wanted (l)))
+        {
+          /* (Ones on screen first: none in the background until they're done.) */
+          free (s);
+          break;
+        }
+      s->v = v;
+      s->wanted = wanted;
+      if (!(s->tg = thumb_begin (l, v, src, orient, s->recipe, s->dst, sizeof s->dst)))
+        {
+          free (s);
+          return 0;                      /* failed: counted; next time on */
+        }
+      if (!thumbgen_on_main (s->tg) && !(s->job = mt_run (slot_work, s, slot_free)))
+        {
+          slot_free (s);                 /* no memory: try again next time */
+          return 0;
+        }
+      l->slot[k] = s;
+      started = 1;
+    }
+  if (finished)
+    return 1;
+  if (!slots_used (l))
+    {
+      l->thumbs_pending = 0;
+      return -1;
+    }
+  return started || stepped ? 0 : 2;
+}
+
+static int thumb_step (library *l, lib_thumb_fn *done, void *ctx)
+{
+  return mt_workers () > 0 && !l->tg ? thumb_step_mt (l, done, ctx) : thumb_step_main (l, done, ctx);
 }
 
 int lib_work (library *l, unsigned (*now) (void), unsigned deadline,
@@ -1048,6 +1255,8 @@ int lib_work (library *l, unsigned (*now) (void), unsigned deadline,
       if (r >= 0)
         continue;
       r = thumb_step (l, done, ctx);
+      if (r == 2)
+        break;                           /* the workers are at it: back to the desktop */
       if (r > 0)
         changed |= LIB_THUMBS_CHANGED;
       if (r < 0)

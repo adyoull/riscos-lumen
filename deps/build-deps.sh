@@ -7,10 +7,10 @@
 #   host     - x86-64 Linux (fast unit tests)
 #   linuxarm - arm-linux-gnueabihf (tests under qemu with RISC OS alignment rules)
 set -e
-RCD=/build/riscos-crossdev
+RCD=${RCD:-/build/riscos-crossdev}
 SRC=/build/src
-OUT=/build/lumen-deps
-for t in riscos host linuxarm; do
+OUT=${OUT:-/build/lumen-deps}
+for t in ${TARGETS:-riscos host linuxarm}; do
   P=$OUT/$t; mkdir -p $P
   case $t in
     riscos)   TC="-DCMAKE_TOOLCHAIN_FILE=$RCD/cmake/riscos.cmake"; ZINC=$RCD/devkit/env/include; ZLIB=$RCD/devkit/env/lib/libz.a ;;

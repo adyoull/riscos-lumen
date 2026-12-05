@@ -19,7 +19,8 @@ int simd_built (void)
 
 int simd_neon (void)
 {
-  if (neon < 0)
+  int n = __atomic_load_n (&neon, __ATOMIC_ACQUIRE);   /* (worker threads too, MT) */
+  if (n < 0)
     {
 #ifdef __riscos
       const char *v = getenv ("Lumen$NEON");
@@ -27,16 +28,17 @@ int simd_neon (void)
       const char *v = getenv ("LUMEN_NEON");
 #endif
       if (!simd_built ())
-        neon = 0;
+        n = 0;
       else if (v && (*v == '0' || *v == '1'))
-        neon = *v == '1';
+        n = *v == '1';
       else
-        neon = fsys_neon ();
+        n = fsys_neon ();
+      __atomic_store_n (&neon, n, __ATOMIC_RELEASE);
     }
-  return neon;
+  return n;
 }
 
 void simd_force (int on)
 {
-  neon = on < 0 ? -1 : simd_built () ? on != 0 : 0;
+  __atomic_store_n (&neon, on < 0 ? -1 : simd_built () ? on != 0 : 0, __ATOMIC_RELEASE);
 }

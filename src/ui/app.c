@@ -15,6 +15,7 @@
 #include <string.h>
 #include <kernel.h>
 #include <swis.h>
+#include "mt.h"
 #include "libxfer.h"
 #include "cms.h"
 #include "ui.h"
@@ -831,6 +832,9 @@ int app_init (const char *library_path, const char *start_file)
   }
   ensure_sprites ();
   draw_init_mode ();
+  /* The worker cores (MWC), if there are any: thumbnails and exports go
+     to them, several at once. Before anything is made. */
+  mt_start (-1);
   thumbcache_init (64u << 20);
   if (open_library (library_path, err, sizeof err))
     {

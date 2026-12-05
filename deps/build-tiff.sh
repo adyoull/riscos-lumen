@@ -13,9 +13,9 @@
 # Source: /build/src/libtiff-4.7.1 (git tag v4.7.1).
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
-RCD=/build/riscos-crossdev
+RCD=${RCD:-/build/riscos-crossdev}
 SRC=/build/src/libtiff-4.7.1
-OUT=/build/lumen-deps
+OUT=${OUT:-/build/lumen-deps}
 for t in ${TARGETS:-riscos host linuxarm host32}; do
   P=$OUT/$t
   case $t in

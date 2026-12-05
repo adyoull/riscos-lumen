@@ -25,6 +25,7 @@
 #include <time.h>
 #include <kernel.h>
 #include <swis.h>
+#include "mt.h"
 #include "ui.h"
 #include "rawjob.h"
 #include "fsys.h"
@@ -267,7 +268,10 @@ int activity_now (act_job *jobs, int max)
   if (p.thumbs_pending > 0 && n < max)
     {
       int done = thumbs_made, total = done + p.thumbs_pending;
-      snprintf (jobs[n].text, sizeof jobs[n].text, "Making thumbnails: %d to go%s", p.thumbs_pending,
+      char cores[40] = "";
+      if (mt_workers () > 0)
+        snprintf (cores, sizeof cores, ", %d at once", mt_workers ());   /* on the worker cores (MWC) */
+      snprintf (jobs[n].text, sizeof jobs[n].text, "Making thumbnails: %d to go%s%s", p.thumbs_pending, cores,
                 app_has_focus () || p.importing ? "" : ", in spare time");
       jobs[n++].pct = total > 0 ? done * 100 / total : 0;
     }

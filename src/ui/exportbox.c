@@ -34,6 +34,7 @@
 #include <swis.h>
 #include "colour.h"
 #include "export.h"
+#include "mt.h"
 #include "naming.h"
 #include "fsys.h"
 #include "ui.h"
@@ -67,8 +68,15 @@ static int dragging, save_ref;
 /* The queue */
 typedef struct { cat_id id; char dst[1024]; } job;
 static job *jobs;
-static int njobs, ijob, failed;
-static exporter *cur;
+static int njobs, ijob, failed;       /* ijob: the next to start */
+static int ndone;                      /* finished (or failed) */
+static exporter *cur;                  /* the one being stepped here */
+/* With worker threads (mt.h): several at once, each on a worker, as
+   many as there are workers and the memory allows (MT_PIXELS of
+   originals at once; one always). */
+#define MT_PIXELS (30 * 1000 * 1000)
+static struct { export_bg *bg; long long pixels; } bgs[MT_MAX];
+static unsigned mt_t0;                 /* when the first went to a worker */
 static export_opts job_opts;
 static char first_error[200];
 static int reply_task, reply_block[64], reply_pending;   /* scrap transfer to another program */
@@ -250,9 +258,18 @@ static void close_box (void)
 }
 
 /* --- the queue */
+static int bgs_running (void)
+{
+  int k;
+  for (k = 0; k < MT_MAX; k++)
+    if (bgs[k].bg)
+      return 1;
+  return 0;
+}
+
 int exports_busy (void)
 {
-  return njobs > 0 || cur != NULL;     /* until all_done has reported and tidied up */
+  return njobs > 0 || cur != NULL || bgs_running ();   /* until all_done has reported and tidied up */
 }
 
 /* "Exporting 2 of 5" while busy, else "". */
@@ -265,7 +282,7 @@ void exports_status (char *out, size_t n)
     }
   /* The photo being exported (or about to be); how far the whole queue
      has got is the status area's donut (exports_percent). */
-  snprintf (out, n, "Exporting %d of %d", ijob + 1 < njobs ? ijob + 1 : njobs, njobs);
+  snprintf (out, n, "Exporting %d of %d", ndone + 1 < njobs ? ndone + 1 : njobs, njobs);
 }
 
 static int exists (const char *path)
@@ -278,7 +295,7 @@ int exports_percent (void)
 {
   if (!exports_busy () || njobs <= 0)
     return 0;
-  return (ijob * 100 + (cur ? export_progress (cur) : 0)) / njobs;
+  return (ndone * 100 + (cur ? export_progress (cur) : 0)) / njobs;
 }
 
 /* Queues the box's photos for dst: one file, or (several) a directory of them. */
@@ -394,6 +411,13 @@ static void all_done (void)
       else
         snprintf (how, sizeof how, " in %s (read %s, adjusted and written %s)", t, b, c);
     }
+  else if (mt_t0)
+    {
+      char t[24];
+      secs (t, sizeof t, app_now () - mt_t0);
+      snprintf (how, sizeof how, " in %s (on %d cores)", t, mt_workers ());
+    }
+  mt_t0 = 0;
   spent[0] = spent[1] = spent[2] = 0;
   phase = -1;
 
@@ -432,7 +456,7 @@ static void all_done (void)
   reply_pending = 0;
   free (jobs);
   jobs = NULL;
-  njobs = ijob = failed = 0;
+  njobs = ijob = ndone = failed = 0;
   first_error[0] = '\0';
 }
 
@@ -442,56 +466,136 @@ static void job_failed (const char *why)
     snprintf (first_error, sizeof first_error, "%s", why);
 }
 
+/* The next job's exporter (ijob moved on): NULL if there are none left,
+   or if it failed (counted) - *more says which. */
+static exporter *next_exporter (int *more, long long *pixels)
+{
+  cat_details d;
+  char text[RECIPE_TEXT_MAX], err[200];
+  recipe rc;
+  exporter *e;
+  int k = ijob;
+  *more = ijob < njobs;
+  if (!*more)
+    return NULL;
+  ijob++;
+  if (cat_get_details (lib_cat (app_library ()), jobs[k].id, &d)
+      || cat_get_recipe (lib_cat (app_library ()), jobs[k].id, text, sizeof text))
+    {
+      job_failed ("the photo is no longer in the library");
+      ndone++;
+      return NULL;
+    }
+  recipe_parse (&rc, text);
+  e = export_start (d.path, d.width, d.height, d.orientation, &rc, jobs[k].dst, &job_opts, err, sizeof err);
+  if (!e)
+    {
+      job_failed (err);
+      ndone++;
+      return NULL;
+    }
+  {
+    /* For originals with no EXIF of their own (a PNG, a CR3...). */
+    img_info known;
+    char cap[CAT_CAPTION_MAX], kw[CAT_KEYWORDS_MAX];
+    memset (&known, 0, sizeof known);
+    snprintf (known.make, sizeof known.make, "%s", d.make);
+    snprintf (known.model, sizeof known.model, "%s", d.model);
+    snprintf (known.taken, sizeof known.taken, "%s", d.taken);
+    known.exposure = d.exposure;
+    known.fnumber = d.fnumber;
+    known.focal = d.focal;
+    known.iso = d.iso;
+    export_set_known (e, &known);
+    if (cat_get_tags (lib_cat (app_library ()), jobs[k].id, cap, sizeof cap, kw, sizeof kw) == 0)
+      export_set_tags (e, cap, kw);
+  }
+  *pixels = (long long) d.width * d.height;
+  return e;
+}
+
+/* Job k's original's size, in pixels (0 if it can't be said). */
+static long long jobs_pixels (int k)
+{
+  cat_details d;
+  return cat_get_details (lib_cat (app_library ()), jobs[k].id, &d) ? 0 : (long long) d.width * d.height;
+}
+
+/* With worker threads: the finished ones counted, then the free workers
+   given more (a plug-in's photo to cur, stepped here). 1 if there's
+   something for the main thread to do now. */
+static int bg_jobs (void)
+{
+  int k, n = mt_workers ();
+  long long in_flight = 0;
+  for (k = 0; k < n; k++)
+    if (bgs[k].bg)
+      {
+        int r = export_bg_done (bgs[k].bg);
+        if (!r)
+          {
+            in_flight += bgs[k].pixels;
+            continue;
+          }
+        if (r < 0)
+          job_failed (export_error (export_bg_exporter (bgs[k].bg)));
+        export_bg_free (bgs[k].bg);
+        bgs[k].bg = NULL;
+        ndone++;
+      }
+  for (k = 0; k < n && !cur; k++)
+    if (!bgs[k].bg)
+      {
+        int more;
+        long long px = 0;
+        exporter *e;
+        if (ijob >= njobs || (in_flight > 0 && in_flight + (long long) jobs_pixels (ijob) > MT_PIXELS))
+          break;
+        e = next_exporter (&more, &px);
+        if (!e)
+          {
+            if (!more)
+              break;
+            k--;                         /* failed: try the next in this one */
+            continue;
+          }
+        if (!(bgs[k].bg = export_in_background (e)))
+          {
+            cur = e;                     /* here, as before */
+            break;
+          }
+        bgs[k].pixels = px;
+        in_flight += px;
+        if (!mt_t0)
+          mt_t0 = app_now () | 1;
+      }
+  return cur != NULL;
+}
+
 void exports_idle (unsigned deadline)
 {
   while ((int) (app_now () - deadline) < 0)
     {
       int r;
+      if (mt_workers () && !bg_jobs ())
+        {
+          if (ijob >= njobs && !bgs_running () && njobs)
+            all_done ();
+          return;                        /* the workers are at it: back to the desktop */
+        }
       if (!cur)
         {
-          cat_details d;
-          char text[RECIPE_TEXT_MAX], err[200];
-          recipe rc;
-          if (ijob >= njobs)
+          int more;
+          long long px;
+          if (ijob >= njobs && !bgs_running ())
             {
               if (njobs)
                 all_done ();
               return;
             }
-          if (cat_get_details (lib_cat (app_library ()), jobs[ijob].id, &d)
-              || cat_get_recipe (lib_cat (app_library ()), jobs[ijob].id, text, sizeof text))
-            {
-              job_failed ("the photo is no longer in the library");
-              ijob++;
-              continue;
-            }
-          recipe_parse (&rc, text);
-          cur = export_start (d.path, d.width, d.height, d.orientation, &rc, jobs[ijob].dst, &job_opts, err, sizeof err);
-          if (cur)
-            {
-              /* For originals with no EXIF of their own (a PNG, a CR3...). */
-              img_info known;
-              memset (&known, 0, sizeof known);
-              snprintf (known.make, sizeof known.make, "%s", d.make);
-              snprintf (known.model, sizeof known.model, "%s", d.model);
-              snprintf (known.taken, sizeof known.taken, "%s", d.taken);
-              known.exposure = d.exposure;
-              known.fnumber = d.fnumber;
-              known.focal = d.focal;
-              known.iso = d.iso;
-              export_set_known (cur, &known);
-              {
-                char cap[CAT_CAPTION_MAX], kw[CAT_KEYWORDS_MAX];
-                if (cat_get_tags (lib_cat (app_library ()), jobs[ijob].id, cap, sizeof cap, kw, sizeof kw) == 0)
-                  export_set_tags (cur, cap, kw);
-              }
-            }
+          cur = next_exporter (&more, &px);
           if (!cur)
-            {
-              job_failed (err);
-              ijob++;
-              continue;
-            }
+            continue;
         }
       if (phase != export_phase (cur))
         phase_now (export_phase (cur));
@@ -505,7 +609,7 @@ void exports_idle (unsigned deadline)
             job_failed (export_error (cur));
           export_free (cur);
           cur = NULL;
-          ijob++;
+          ndone++;
         }
     }
 }

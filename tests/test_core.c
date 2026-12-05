@@ -7,6 +7,7 @@
    imports them and checks the catalogue, the thumbnails and the time
    slicing. Usage: test_core WORKDIR */
 #include <stdio.h>
+#include "../src/core/mt.h"
 #include "bus_trap.h"
 #include <stdlib.h>
 #include <string.h>
@@ -39,6 +40,7 @@
 #include "../src/core/astro.h"
 #include "../src/core/stack.h"
 #include "../src/core/combine.h"
+#include "../src/core/export.h"
 #include "../src/core/plugins.h"
 #include "../src/core/prefs.h"
 #include <math.h>
@@ -378,6 +380,17 @@ static void p (char *out, const char *rel)
 static unsigned clock_cs;
 static unsigned fake_now (void) { return clock_cs += 1; }  /* every call: 10 ms later */
 static unsigned frozen_now (void) { return 0; }            /* never moves */
+
+/* With worker threads (LUMEN_WORKERS), lib_work comes back at once while
+   they work: give them a moment each time, so that loops counting calls
+   still finish. */
+static int lib_work_ (library *l, unsigned (*now) (void), unsigned deadline, lib_thumb_fn *done, void *ctx)
+{
+  if (mt_busy ())
+    usleep (200);
+  return lib_work (l, now, deadline, done, ctx);
+}
+#define lib_work lib_work_
 
 /* An RGB PNG of w x h, every pixel c. */
 static void flat_png (const char *path, int w, int h, const unsigned char *c)
@@ -5565,9 +5578,117 @@ static void test_geo (void)
   lib_close (l);
 }
 
+/* --- worker threads (mt.h): run with LUMEN_WORKERS set (make check does both) */
+
+static int mt_count, mt_cleaned;
+
+static void mt_add (void *arg, mt_job *self)
+{
+  (void) self;
+  __atomic_add_fetch ((int *) arg, 1, __ATOMIC_SEQ_CST);
+  __atomic_add_fetch (&mt_count, 1, __ATOMIC_SEQ_CST);
+}
+
+static void mt_until_stopped (void *arg, mt_job *self)
+{
+  (void) arg;
+  while (!mt_stopping (self))
+    usleep (100);
+}
+
+static void mt_note_cleanup (void *arg)
+{
+  (void) arg;
+  __atomic_store_n (&mt_cleaned, 1, __ATOMIC_SEQ_CST);
+}
+
+static void test_mt (void)
+{
+  int k, each[20], all, guard;
+  mt_job *j[20];
+  char src[1024], a[1024], b[1024], err[300];
+  export_opts o;
+  exporter *e;
+  export_bg *bg;
+  recipe r;
+  if (!mt_workers ())
+    {
+      mt_job *none = mt_run (mt_add, each, NULL);
+      CHECK (none == NULL && !mt_busy (), "mt: no workers, nothing runs on one (done as before)");
+      return;
+    }
+  memset (each, 0, sizeof each);
+  for (k = 0; k < 20; k++)
+    j[k] = mt_run (mt_add, &each[k], NULL);
+  for (guard = 0, all = 0; !all && guard < 100000; guard++)
+    {
+      all = 1;
+      for (k = 0; k < 20; k++)
+        all &= j[k] && mt_done (j[k]);
+      if (!all)
+        usleep (100);
+    }
+  CHECK (all, "mt: 20 jobs all done");
+  for (k = 0; k < 20; k++)
+    {
+      CHECK (each[k] == 1, "mt: each job ran once");
+      mt_free (j[k]);
+    }
+  CHECK (__atomic_load_n (&mt_count, __ATOMIC_SEQ_CST) == 20, "mt: 20 ran");
+  /* Given up before it's done: asked to stop, cleaned up on its worker. */
+  j[0] = mt_run (mt_until_stopped, NULL, mt_note_cleanup);
+  usleep (2000);
+  CHECK (j[0] && !mt_done (j[0]) && mt_busy (), "mt: a long job is running");
+  mt_free (j[0]);
+  for (guard = 0; !__atomic_load_n (&mt_cleaned, __ATOMIC_SEQ_CST) && guard < 100000; guard++)
+    usleep (100);
+  CHECK (mt_cleaned, "mt: given up: it stopped and was cleaned up on its worker");
+  for (guard = 0; mt_busy () && guard < 100000; guard++)
+    usleep (100);
+  CHECK (!mt_busy (), "mt: nothing left running");
+  /* An export on a worker: the same file as one made here, a step at a time. */
+  p (src, "mt-src.jpg");
+  make_jpeg (src, 640, 480, 6, "2025:03:04 05:06:07");
+  p (a, "mt-here.jpg");
+  p (b, "mt-worker.jpg");
+  recipe_default (&r);
+  r.v[P_EV] = 0.5;
+  r.v[P_SATURATION] = 30;
+  memset (&o, 0, sizeof o);
+  o.format = EXPORT_JPEG;
+  o.quality = 90;
+  e = export_start (src, 640, 480, 6, &r, a, &o, err, sizeof err);
+  while (e && export_step (e, 16) == 0)
+    ;
+  export_free (e);
+  e = export_start (src, 640, 480, 6, &r, b, &o, err, sizeof err);
+  bg = e ? export_in_background (e) : NULL;
+  CHECK (bg != NULL, "mt: an export goes to a worker");
+  for (guard = 0; bg && !export_bg_done (bg) && guard < 100000; guard++)
+    usleep (100);
+  CHECK (bg && export_bg_done (bg) == 1, "mt: and is written");
+  export_bg_free (bg);
+  CHECK (files_same (a, b), "mt: the same file as one exported here");
+  /* Given up half way: no file left. */
+  p (b, "mt-gone.jpg");
+  p (src, "mt-big.jpg");
+  make_jpeg (src, 3000, 2000, 1, NULL);    /* long enough to be given up half way */
+  e = export_start (src, 3000, 2000, 1, &r, b, &o, err, sizeof err);
+  bg = e ? export_in_background (e) : NULL;
+  export_bg_free (bg);
+  for (guard = 0; mt_busy () && guard < 100000; guard++)
+    usleep (100);
+  {
+    fsys_entry fe;
+    CHECK (fsys_stat (b, &fe) != 0, "mt: an export given up leaves no file");
+  }
+}
+
 int main (int argc, char **argv)
 {
   bus_trap_install ();
+  if (mt_start (-1) > 0)               /* LUMEN_WORKERS: the same tests with worker threads */
+    printf ("%s: %d worker threads\n", argv[0], mt_workers ());
   if (argc < 2)
     {
       fprintf (stderr, "usage: test_core WORKDIR\n");
@@ -5593,6 +5714,7 @@ int main (int argc, char **argv)
   test_align ();
   test_stack ();
   test_combine ();
+  test_mt ();
   test_prefs ();
   rawjob_set_switched_off (1);
   checks++; if (!strstr (rawjob_missing_message (), "switched off")) { fails++; fprintf (stderr, "FAIL: raw plug-in off: says so\n"); }
