@@ -22,6 +22,7 @@
 #include "rawjob.h"
 #include "fsys.h"
 #include "sprite.h"
+#include "mt.h"
 
 /* --- Box-filter downscaler: rows in at the source size, out at the target. */
 typedef struct
@@ -306,6 +307,11 @@ struct thumbgen
   char dst[1024];
   char err[200];
   char tiff_msg[160];                  /* libtiff's last error */
+  /* THUMBGEN_PRELOAD: the whole file, read a slice at a time into
+     mem_own, then decoded from there (as mem, below) */
+  unsigned char *mem_own;
+  size_t mem_got;
+  int loading;
   FILE *f;
   scaler sc;
   int y;                               /* next source row */
@@ -512,7 +518,10 @@ static int start_jpeg (thumbgen *t)
     }
   jpeg_create_decompress (&t->jd);
   t->jd_live = 1;
-  jpeg_stdio_src (&t->jd, t->f);
+  if (t->mem)
+    jpeg_mem_src (&t->jd, t->mem, (unsigned long) t->mem_len);
+  else
+    jpeg_stdio_src (&t->jd, t->f);
   /* Keep the ICC profile (APP2) and EXIF (APP1): the colour space. */
   jpeg_save_markers (&t->jd, JPEG_APP0 + 2, 0xFFFF);
   jpeg_save_markers (&t->jd, JPEG_APP0 + 1, 0xFFFF);
@@ -1158,6 +1167,16 @@ int thumbgen_raw_details (const thumbgen *t, img_info *info)
   return 1;
 }
 
+/* PNG from memory (THUMBGEN_PRELOAD). */
+static void png_mem_read (png_structp p, png_bytep out, size_t n)
+{
+  thumbgen *t = png_get_io_ptr (p);
+  if (n > t->mem_len - t->mem_pos)
+    png_error (p, "The file ends early");
+  memcpy (out, t->mem + t->mem_pos, n);
+  t->mem_pos += n;
+}
+
 static int start_png (thumbgen *t)
 {
   png_uint_32 w, h;
@@ -1170,7 +1189,10 @@ static int start_png (thumbgen *t)
     }
   if (setjmp (png_jmpbuf (t->png)))
     return -1;
-  png_init_io (t->png, t->f);
+  if (t->mem)
+    png_set_read_fn (t->png, t, png_mem_read);
+  else
+    png_init_io (t->png, t->f);
   png_read_info (t->png, t->pinfo);
   png_get_IHDR (t->png, t->pinfo, &w, &h, &depth, &ctype, &ilace, NULL, NULL);
   t->cs = CS_SRGB;
@@ -1587,8 +1609,19 @@ thumbgen *thumbgen_start_ex (const char *src, const char *dst, int max_side, int
       return NULL;
     }
   /* libjpeg asks for 4 KB at a time; a bigger buffer means far fewer
-     calls to the filing system. */
-  setvbuf (t->f, NULL, _IOFBF, 64 * 1024);
+     calls to the filing system (with worker threads, one: mt.h). Read
+     into memory first (THUMBGEN_PRELOAD): unbuffered, a slice a step. */
+  {
+    fsys_entry fe;
+    long long size = fsys_stat (src, &fe) == 0 ? fe.size : 0;
+    if ((flags & THUMBGEN_PRELOAD) && size > 0 && size < (256LL << 20))
+      {
+        setvbuf (t->f, NULL, _IONBF, 0);
+        t->mem_len = (size_t) size;
+      }
+    else
+      mt_file_buffer (t->f, size, 0);
+  }
   got = fread (head, 1, sizeof head, t->f);
   rewind (t->f);
   t->format = img_probe_named (head, got, src);
@@ -1612,6 +1645,13 @@ thumbgen *thumbgen_start_ex (const char *src, const char *dst, int max_side, int
       free (t);
       return NULL;
     }
+  if (t->mem_len && (t->format == IMG_JPEG || t->format == IMG_PNG) && (t->mem_own = malloc (t->mem_len)))
+    {
+      t->mem = t->mem_own;
+      t->loading = 1;                  /* read by thumbgen_step, then started */
+      return t;
+    }
+  t->mem_len = 0;
   if (t->format == IMG_UNKNOWN)
     seterr (t, "Not a JPEG, PNG, TIFF, FITS or Sprite file");
   else if ((t->format == IMG_JPEG ? start_jpeg (t) : t->format == IMG_TIFF ? start_tiff (t, src)
@@ -1700,12 +1740,39 @@ static int finish_deep (thumbgen *t)
   return 1;
 }
 
+/* THUMBGEN_PRELOAD: a slice of the file read; once it's all in, the
+   decoder started from memory. 0 more to do (or started), -1 failed. */
+#define PRELOAD_SLICE (512 * 1024)
+static int load_step (thumbgen *t)
+{
+  size_t want = t->mem_len - t->mem_got, got;
+  if (want > PRELOAD_SLICE)
+    want = PRELOAD_SLICE;
+  got = fread (t->mem_own + t->mem_got, 1, want, t->f);
+  if (got != want)
+    {
+      seterr (t, "Can't read the file");
+      return -1;
+    }
+  t->mem_got += got;
+  if (t->mem_got < t->mem_len)
+    return 0;
+  fclose (t->f);
+  t->f = NULL;
+  t->loading = 0;
+  return (t->format == IMG_JPEG ? start_jpeg (t) : start_png (t)) == 0 ? 0 : -1;
+}
+
+int thumbgen_loading (const thumbgen *t) { return t->loading; }
+
 int thumbgen_step (thumbgen *t, int rows)
 {
   int r;
   rgb_image img;
   if (t->done)
     return t->done;
+  if (t->loading)
+    return load_step (t) == 0 ? 0 : (t->done = -1);
   if (img_is_plugin_format (t->format))
     {
       int j = rawjob_poll (t->rj);
@@ -1818,7 +1885,12 @@ void thumbgen_hurry (thumbgen *t)
     rawjob_hurry (t->rj);
 }
 
-int thumbgen_on_main (const thumbgen *t) { return t->rj != NULL; }
+int thumbgen_on_main (const thumbgen *t)
+{
+  /* A plug-in's; and a TIFF, which libtiff reads a strip at a time, each a
+     call to the filing system: slow from a worker (mt.h). */
+  return t->rj != NULL || t->tif != NULL;
+}
 
 void thumbgen_free (thumbgen *t)
 {
@@ -1844,6 +1916,7 @@ void thumbgen_free (thumbgen *t)
   fits_reader_free (t->fits);
   if (t->f)
     fclose (t->f);
+  free (t->mem_own);
   rawjob_free (t->rj);
   scaler_free (&t->sc);
   free (t->row);
@@ -1940,6 +2013,8 @@ int img_save_png16 (const rgb16_image *img, const char *path, char *err, size_t 
   unsigned char *volatile row;
   char e[200] = "";
   int y, x, bad;
+  if (f)
+    mt_file_buffer (f, 0, 1);
   if (!f)
     {
       snprintf (err, errlen, "Can't write %s", path);
@@ -1996,6 +2071,63 @@ int img_save_png16 (const rgb16_image *img, const char *path, char *err, size_t 
   return 0;
 }
 
+int img_encode_jpeg (const rgb_image *img, int quality, unsigned char **out, unsigned long *len, char *err, size_t errlen)
+{
+  struct jpeg_compress_struct c;
+  jerr e;
+  int y;
+  *out = NULL;
+  *len = 0;
+  c.err = jpeg_std_error (&e.pub);
+  e.pub.error_exit = jerr_exit;
+  if (setjmp (e.jb))
+    {
+      snprintf (err, errlen, "%s", e.msg);
+      jpeg_destroy_compress (&c);
+      free (*out);
+      *out = NULL;
+      return -1;
+    }
+  jpeg_create_compress (&c);
+  jpeg_mem_dest (&c, out, len);
+  c.image_width = (JDIMENSION) img->w;
+  c.image_height = (JDIMENSION) img->h;
+  c.input_components = 3;
+  c.in_color_space = JCS_RGB;
+  jpeg_set_defaults (&c);
+  jpeg_set_quality (&c, quality, TRUE);
+  jpeg_start_compress (&c, TRUE);
+  for (y = 0; y < img->h; y++)
+    {
+      JSAMPROW r = img->rgb + (size_t) y * img->w * 3;
+      jpeg_write_scanlines (&c, &r, 1);
+    }
+  jpeg_finish_compress (&c);
+  jpeg_destroy_compress (&c);
+  return 0;
+}
+
+int img_write_file (const char *path, const void *data, size_t len, char *err, size_t errlen)
+{
+  FILE *f = fopen (path, "wb");
+  int bad;
+  if (!f)
+    {
+      snprintf (err, errlen, "Can't write %s", path);
+      return -1;
+    }
+  setvbuf (f, NULL, _IONBF, 0);
+  bad = fwrite (data, 1, len, f) != len;
+  bad |= fclose (f) != 0;
+  if (bad)
+    {
+      remove (path);
+      snprintf (err, errlen, "Can't write %s", path);
+      return -1;
+    }
+  return 0;
+}
+
 int img_save_jpeg (const rgb_image *img, const char *path, int quality, char *err, size_t errlen)
 {
   struct jpeg_compress_struct c;
@@ -2007,6 +2139,7 @@ int img_save_jpeg (const rgb_image *img, const char *path, int quality, char *er
       snprintf (err, errlen, "Can't write %s", path);
       return -1;
     }
+  mt_file_buffer (f, 0, 1);
   c.err = jpeg_std_error (&e.pub);
   e.pub.error_exit = jerr_exit;
   if (setjmp (e.jb))

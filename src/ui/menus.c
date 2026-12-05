@@ -1444,12 +1444,27 @@ static void group_choice (const int *c)
     }
 }
 
+/* A menu's height on screen, OS units: its items, and 24 for each
+   dotted line (the Wimp's). */
+static int menu_extent (const menu *m)
+{
+  int k, h = 0;
+  for (k = 0;; k++)
+    {
+      h += m->height + m->gap + (m->it[k].flags & MF_DOTTED ? 24 : 0);
+      if (m->it[k].flags & MF_LAST)
+        break;
+    }
+  return h;
+}
+
 void menus_open_iconbar_menu (int x)
 {
   menu *m = build_iconbar_menu ();
   which = 2;
   open_x = x - 64;
-  open_y = 96 + 7 * 44;
+  /* The style guide: its bottom 96 OS units up from the screen's. */
+  open_y = 96 + (m ? menu_extent (m) : 7 * 44);
   if (m)
     _swix (Wimp_CreateMenu, _INR (1, 3), m, open_x, open_y);
 }

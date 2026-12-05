@@ -53,6 +53,14 @@ struct exporter
   double nscale;                       /* the output's scale against the full size */
   double osigma;
   int done, file_open, created;
+  /* On a worker thread (mt.h), a JPEG or PNG is made in memory, then
+     written by the main thread a slice at a time (export_bg_done): a
+     worker's calls to the filing system are served slowly. */
+  int mem_out;
+  unsigned char *obuf;
+  size_t olen, ocap, owritten;
+  unsigned long jlen;
+  FILE *wf;
   int full_w, full_h;                  /* the original as shown, full size */
   uint16_t *lin;                       /* BAND rows after geometry */
   uint32_t *px;                        /* BAND rows developed */
@@ -253,7 +261,8 @@ exporter *export_start (const char *src, int src_w, int src_h, int orientation,
   rawjob_set_raw_noise ((int) r->v[P_NOISE_RAW]);   /* a raw photo's own noise reduction, in the plug-in */
   thumbgen_set_fits_stretch (r->v[P_FITS_AMOUNT], r->v[P_FITS_BLACK]);   /* a FITS picture's stretch */
   e->out16 = (e->o.bits16 && (e->o.format == EXPORT_TIFF || e->o.format == EXPORT_PNG)) || e->o.format == EXPORT_FITS;
-  e->tg = thumbgen_start_ex (src, NULL, decode_side, orientation, THUMBGEN_DEEP, err, errlen);
+  e->tg = thumbgen_start_ex (src, NULL, decode_side, orientation, THUMBGEN_DEEP | (mt_workers () ? THUMBGEN_PRELOAD : 0),
+                             err, errlen);
   thumbgen_set_fits_stretch (100, 0);
   rawjob_set_raw_noise (0);
   if (!e->tg)
@@ -286,6 +295,27 @@ typedef struct
 } out_scratch;
 
 static int open_output_ (exporter *e, out_scratch *z);
+
+/* PNG into memory (mem_out). */
+static void png_mem_write (png_structp p, png_bytep data, size_t n)
+{
+  exporter *e = png_get_io_ptr (p);
+  if (e->olen + n > e->ocap)
+    {
+      size_t cap = e->ocap ? e->ocap * 2 : 1u << 20;
+      unsigned char *b;
+      while (cap < e->olen + n)
+        cap *= 2;
+      if (!(b = realloc (e->obuf, cap)))
+        png_error (p, "Not enough memory");
+      e->obuf = b;
+      e->ocap = cap;
+    }
+  memcpy (e->obuf + e->olen, data, n);
+  e->olen += n;
+}
+
+static void png_mem_flush (png_structp p) { (void) p; }
 
 static int open_output (exporter *e)
 {
@@ -345,14 +375,20 @@ static int open_output_ (exporter *e, out_scratch *z)
     }
   exif_len = make_exif (e, exif + 6);
   memcpy (exif, "Exif\0\0", 6);
-  e->f = fopen (e->dst, "wb");
-  if (!e->f)
+  if (e->mem_out && e->o.format != EXPORT_JPEG && e->o.format != EXPORT_PNG)
+    e->mem_out = 0;
+  if (!e->mem_out)
     {
-      snprintf (e->err, sizeof e->err, "Can't write %s", e->dst);
-      return -1;
+      e->f = fopen (e->dst, "wb");
+      if (!e->f)
+        {
+          snprintf (e->err, sizeof e->err, "Can't write %s", e->dst);
+          return -1;
+        }
+      mt_file_buffer (e->f, 0, 1);     /* (with workers, the file written in a few calls: mt.h) */
+      e->file_open = 1;
+      e->created = 1;
     }
-  e->file_open = 1;
-  e->created = 1;
   if (e->o.format == EXPORT_JPEG)
     {
       e->jc.err = jpeg_std_error (&e->je.pub);
@@ -364,7 +400,10 @@ static int open_output_ (exporter *e, out_scratch *z)
         }
       jpeg_create_compress (&e->jc);
       e->jc_live = 1;
-      jpeg_stdio_dest (&e->jc, e->f);
+      if (e->mem_out)
+        jpeg_mem_dest (&e->jc, &e->obuf, &e->jlen);
+      else
+        jpeg_stdio_dest (&e->jc, e->f);
       e->jc.image_width = (JDIMENSION) e->g.ow;
       e->jc.image_height = (JDIMENSION) e->g.oh;
       e->jc.input_components = 3;
@@ -431,7 +470,10 @@ static int open_output_ (exporter *e, out_scratch *z)
         }
       if (setjmp (png_jmpbuf (e->png)))
         return -1;
-      png_init_io (e->png, e->f);
+      if (e->mem_out)
+        png_set_write_fn (e->png, e, png_mem_write, png_mem_flush);
+      else
+        png_init_io (e->png, e->f);
       png_set_IHDR (e->png, e->pinfo, (png_uint_32) e->g.ow, (png_uint_32) e->g.oh, e->out16 ? 16 : 8, PNG_COLOR_TYPE_RGB,
                     PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT, PNG_FILTER_TYPE_DEFAULT);
       if (colour_has_profile (e->o.colour))
@@ -609,6 +651,12 @@ static int finish_output (exporter *e)
         return -1;
       png_write_end (e->png, e->pinfo);
       png_destroy_write_struct (&e->png, &e->pinfo);
+    }
+  if (e->mem_out)
+    {
+      if (e->o.format == EXPORT_JPEG)
+        e->olen = e->jlen;
+      return 0;                        /* written by the main thread (export_bg_done) */
     }
   bad = fclose (e->f) != 0;
   e->f = NULL;
@@ -811,8 +859,8 @@ int export_progress (const exporter *e)
 struct export_bg
 {
   exporter *e;
-  mt_job *job;
-  int r;
+  mt_job *job;                         /* NULL while the original is read into memory here */
+  int r;                               /* the worker's export_step answer */
 };
 
 static void bg_work (void *arg, mt_job *self)
@@ -838,17 +886,74 @@ export_bg *export_in_background (exporter *e)
   if (!mt_workers () || export_on_main (e) || !(b = calloc (1, sizeof *b)))
     return NULL;
   b->e = e;
-  if (!(b->job = mt_run (bg_work, b, bg_free)))
+  e->mem_out = 1;                      /* a JPEG or PNG made in memory, written here */
+  if (!(e->tg && thumbgen_loading (e->tg)) && !(b->job = mt_run (bg_work, b, bg_free)))
     {
+      e->mem_out = 0;
       free (b);
       return NULL;
     }
   return b;
 }
 
-int export_bg_done (const export_bg *b)
+/* The main thread's part of writing it: a slice of the file a call. 0
+   more to do, 1 written, -1 failed. */
+#define WRITE_SLICE (1024 * 1024)
+static int write_step (exporter *e)
 {
-  return mt_done (b->job) ? (b->r ? b->r : -1) : 0;
+  size_t n;
+  if (!e->mem_out || !e->obuf)
+    return 1;                          /* written by the worker itself */
+  if (!e->wf)
+    {
+      if (!(e->wf = fopen (e->dst, "wb")))
+        {
+          snprintf (e->err, sizeof e->err, "Can't write %s", e->dst);
+          return -1;
+        }
+      setvbuf (e->wf, NULL, _IONBF, 0);
+    }
+  n = e->olen - e->owritten < WRITE_SLICE ? e->olen - e->owritten : WRITE_SLICE;
+  if (n && fwrite (e->obuf + e->owritten, 1, n, e->wf) != n)
+    {
+      snprintf (e->err, sizeof e->err, "Can't write %s (is the disc full?)", e->dst);
+      return -1;                       /* (export_free removes it) */
+    }
+  e->owritten += n;
+  if (e->owritten < e->olen)
+    return 0;
+  n = fclose (e->wf) != 0;
+  e->wf = NULL;
+  if (n)
+    {
+      remove (e->dst);
+      snprintf (e->err, sizeof e->err, "Can't write %s (is the disc full?)", e->dst);
+      return -1;
+    }
+  free (e->obuf);
+  e->obuf = NULL;
+  fsys_settype (e->dst, e->o.format == EXPORT_JPEG ? FT_JPEG : FT_PNG);
+  return 1;
+}
+
+int export_bg_done (export_bg *b)
+{
+  if (!b->job)
+    {
+      /* Reading the original into memory, here; then to a worker. */
+      int r = export_step (b->e, 16);
+      if (r)
+        return r < 0 ? -1 : write_step (b->e);   /* (finished here: it wasn't loading after all) */
+      if (b->e->tg && thumbgen_loading (b->e->tg))
+        return 0;
+      b->job = mt_run (bg_work, b, bg_free);   /* (NULL, no memory: tried again next time) */
+      return 0;
+    }
+  if (!mt_done (b->job))
+    return 0;
+  if (b->r <= 0)
+    return -1;
+  return write_step (b->e);
 }
 
 exporter *export_bg_exporter (const export_bg *b) { return b->e; }
@@ -857,7 +962,7 @@ void export_bg_free (export_bg *b)
 {
   if (!b)
     return;
-  if (!mt_done (b->job))
+  if (b->job && !mt_done (b->job))
     mt_free (b->job);                  /* the worker frees it (and the unfinished file) when it stops */
   else
     {
@@ -908,6 +1013,12 @@ void export_free (exporter *e)
   free (e->rowf);
   if (e->f)
     fclose (e->f);
+  if (e->wf)
+    {
+      fclose (e->wf);                  /* not all written: removed */
+      remove (e->dst);
+    }
+  free (e->obuf);
   if (e->done != 1 && e->created)
     remove (e->dst);
   free (e->img.rgb);

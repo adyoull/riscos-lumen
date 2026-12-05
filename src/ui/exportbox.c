@@ -49,7 +49,7 @@ enum
   I_FIT, I_BOX_W, I_BOX_X, I_BOX_H, I_BOX_PX,
   I_COLOUR_LABEL, I_SRGB, I_ADOBE, I_P3,
   I_SHARP_LABEL, I_SH_NONE, I_SH_LOW, I_SH_STD, I_SH_HIGH,
-  I_NAMES_LABEL, I_NAMES, I_NAMES_HINT, I_TIFF, I_SPRITE, I_PROPHOTO, I_BITS16, I_FITS, I_COUNT
+  I_NAMES_LABEL, I_NAMES, I_NAMES_HINT, I_TIFF, I_SPRITE, I_PROPHOTO, I_BITS16, I_FITS, I_EXT, I_COUNT
 };
 static const int size_choice[4] = { 0, 3840, 2048, 1024 };
 
@@ -61,6 +61,7 @@ static char name[256] = "Photo", quality[4] = "90", sprite_name[16] = "file_c85"
 static char box_w_text[6] = "1920", box_h_text[6] = "1080", names[128] = "{name}";
 static int fit_on;                     /* Size: Fit in the box */
 static export_opts opts = { EXPORT_JPEG, 90, 0, APP_NAME " " LUMEN_VERSION, 0, 0, CS_SRGB, EXPORT_SHARP_NONE, 0 };
+static int add_ext = 1;                /* names get an extension (photo/jpg) */
 static cat_id *box_ids;                /* the photos the box was opened for */
 static int box_n;
 static int dragging, save_ref;
@@ -160,8 +161,10 @@ int exportbox_create (void)
   /* Names, for several photos */
   icon_at (ic + 8 * I_NAMES_LABEL, 24, -552, 176, -508, T_LABEL, "Names", NULL, 6);
   icon_at (ic + 8 * I_NAMES, 196, -552, BOX_W - 24, -508, T_WRITE, names, v_name, (int) sizeof names);
-  icon_at (ic + 8 * I_NAMES_HINT, 196, -592, BOX_W - 24, -556, 0x17000111u,
+  icon_at (ic + 8 * I_NAMES_HINT, 196, -592, 740, -556, 0x17000111u,
            "For example {date}_{name}_{nnn}", NULL, 32);
+  /* An extension on the names (photo/jpg): for other computers. */
+  icon_at (ic + 8 * I_EXT, 754, -596, 1076, -552, 0x1700B113u, "Add extension", v_option, 14);
   icon_at (ic + 8 * I_CANCEL, BOX_W - 384, -700, BOX_W - 220, -644, T_BUTTON, "Cancel", v_cancel, 7);
   icon_at (ic + 8 * I_SAVE, BOX_W - 200, -704, BOX_W - 24, -640, T_BUTTON, "Save", v_save, 5);
   return _swix (Wimp_CreateWindow, _IN (1) | _OUT (0), b, &win) ? -1 : 0;
@@ -291,6 +294,38 @@ static int exists (const char *path)
   return fsys_stat (path, &e) == 0;
 }
 
+/* Extensions, for other computers: on RISC OS photo/jpg (the type is
+   the file's own), elsewhere photo.jpg. */
+#ifdef __riscos__
+#define EXT_SEP '/'
+#else
+#define EXT_SEP '.'
+#endif
+static const char *ext_for (int format)
+{
+  return format == EXPORT_PNG ? "png" : format == EXPORT_TIFF ? "tif" : format == EXPORT_SPRITE ? "spr"
+         : format == EXPORT_FITS ? "fits" : "jpg";
+}
+
+/* A name with its extension, if it's wanted and isn't there already (any
+   case; jpeg, tiff and fit too). */
+static void with_ext (char *name, size_t n)
+{
+  const char *e = ext_for (opts.format), *dot = strrchr (fsys_leaf (name), EXT_SEP);
+  if (!add_ext)
+    return;
+  if (dot && (!strcasecmp (dot + 1, e) || (opts.format == EXPORT_JPEG && !strcasecmp (dot + 1, "jpeg"))
+              || (opts.format == EXPORT_TIFF && !strcasecmp (dot + 1, "tiff"))
+              || (opts.format == EXPORT_FITS && (!strcasecmp (dot + 1, "fit") || !strcasecmp (dot + 1, "fts")))))
+    return;
+  if (strlen (name) + strlen (e) + 2 <= n)
+    {
+      size_t k = strlen (name);
+      name[k] = EXT_SEP;
+      strcpy (name + k + 1, e);
+    }
+}
+
 int exports_percent (void)
 {
   if (!exports_busy () || njobs <= 0)
@@ -353,11 +388,14 @@ static int queue (const char *dst)
                 snprintf (l2, sizeof l2, "%s", leaf);
               else
                 snprintf (l2, sizeof l2, "%s_%d", leaf, n);
-#ifndef __riscos__
-              strncat (l2, opts.format == EXPORT_PNG ? ".png" : opts.format == EXPORT_TIFF ? ".tif"
-                       : opts.format == EXPORT_SPRITE ? ".spr" : opts.format == EXPORT_FITS ? ".fits" : ".jpg",
-                       sizeof l2 - strlen (l2) - 1);
+#ifdef __riscos__
+              if (add_ext)
 #endif
+                {
+                  char e[8];
+                  snprintf (e, sizeof e, "%c%s", EXT_SEP, ext_for (opts.format));
+                  strncat (l2, e, sizeof l2 - strlen (l2) - 1);
+                }
               fsys_join (path, sizeof path, dst, l2);
               clash = exists (path);
               for (j = start; j < njobs && !clash; j++)
@@ -641,9 +679,22 @@ static void read_options (void)
 }
 
 /* Save to a full pathname (typed, or from the receiver). */
-int exportbox_save_to (const char *path)
+int exportbox_save_to (const char *given)
 {
+  char path[1024];
   read_options ();
+  snprintf (path, sizeof path, "%s", given);
+  if (box_n == 1 && !reply_pending)
+    {
+      with_ext (path, sizeof path);
+      if (exists (path))
+        {
+          char m[1200];
+          snprintf (m, sizeof m, "%s already exists. Replace it?", fsys_leaf (path));
+          if (!app_confirm (m, "Replace"))
+            return -1;
+        }
+    }
   if (queue (path))
     return -1;
   save_as_prefs ();                    /* the next export (and Choices) start from these */
@@ -694,6 +745,7 @@ void exportbox_click (int *b)
     case I_PROPHOTO: opts.colour = CS_PROPHOTO; break;
     case I_SH_NONE: case I_SH_LOW: case I_SH_STD: case I_SH_HIGH: opts.out_sharpen = i - I_SH_NONE; break;
     case I_BITS16: opts.bits16 = !opts.bits16; show_options (); break;
+    case I_EXT: add_ext = !add_ext; show_options (); break;
     case I_CANCEL: close_box (); break;
     case I_SAVE: save_clicked (); break;
     case I_FILE:
@@ -743,7 +795,13 @@ void exportbox_drag_end (void)
   if (ptr[3] == win)
     return;                            /* dropped back on the box */
   read_options ();
-  leaf = fsys_leaf (name);
+  {
+    static char named[256];
+    snprintf (named, sizeof named, "%s", fsys_leaf (name));
+    if (box_n == 1)
+      with_ext (named, sizeof named);
+    leaf = named;
+  }
   len = strlen (leaf);
   if (len > 200)
     len = 200;
@@ -814,6 +872,10 @@ static void show_options (void)
     st[2] = (opts.bits16 ? 1 << 21 : 0) | (can ? 0 : 1 << 22);
     st[3] = (1 << 21) | (1 << 22);
     _swix (Wimp_SetIconState, _IN (1), st);
+    st[1] = I_EXT;
+    st[2] = add_ext ? 1 << 21 : 0;
+    st[3] = 1 << 21;
+    _swix (Wimp_SetIconState, _IN (1), st);
   }
 }
 
@@ -829,6 +891,7 @@ void exportbox_use_prefs (const prefs *p)
   opts.colour = colour_has_profile (p->export_colour) ? p->export_colour : CS_SRGB;
   opts.out_sharpen = p->export_sharpen >= 0 && p->export_sharpen <= 3 ? p->export_sharpen : 0;
   opts.bits16 = p->export_bits16 != 0;
+  add_ext = p->export_ext != 0;
   snprintf (quality, sizeof quality, "%d", p->export_quality);
   snprintf (box_w_text, sizeof box_w_text, "%d", p->export_box_w > 0 ? p->export_box_w : 1920);
   snprintf (box_h_text, sizeof box_h_text, "%d", p->export_box_h > 0 ? p->export_box_h : 1080);
@@ -858,6 +921,7 @@ static void save_as_prefs (void)
   p.export_colour = opts.colour;
   p.export_sharpen = opts.out_sharpen;
   p.export_bits16 = opts.bits16;
+  p.export_ext = add_ext;
   snprintf (p.export_names, sizeof p.export_names, "%s", names);
   if (memcmp (&p, app_prefs (), sizeof p))
     app_keep_prefs (&p);

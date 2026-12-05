@@ -96,6 +96,8 @@ typedef struct thumb_slot
   char recipe[RECIPE_TEXT_MAX];
   char dst[1100];
   char err[256];
+  unsigned char *jpg;                  /* made in memory by the worker, written here */
+  unsigned long jlen;
 } thumb_slot;
 
 static void slot_drop (thumb_slot *s);
@@ -953,14 +955,15 @@ static int import_step (library *l)
 /* A thumbnail read: with a recipe, its pixels developed, then saved.
    r is thumbgen_step's answer; 1 if made, -1 if not (err says why). On
    whichever thread read it. */
-static int thumb_finish (thumbgen *tg, int r, const char *recipe_text, const char *dst, char *err, size_t n)
+static int thumb_finish_ (thumbgen *tg, int r, const char *recipe_text, const char *dst, char *err, size_t n,
+                          unsigned char **jpg, unsigned long *jlen)
 {
   if (r < 0)
     {
       snprintf (err, n, "Thumbnail: %s", thumbgen_error (tg));
       return -1;
     }
-  if (recipe_text[0])
+  if (recipe_text[0] || jpg)
     {
       rgb_image img;
       recipe rc;
@@ -968,10 +971,15 @@ static int thumb_finish (thumbgen *tg, int r, const char *recipe_text, const cha
       r = -1;
       if (thumbgen_take (tg, &img) == 0)
         {
-          recipe_parse (&rc, recipe_text);
-          r = develop_image (&rc, &img);
+          r = 0;
+          if (recipe_text[0])
+            {
+              recipe_parse (&rc, recipe_text);
+              r = develop_image (&rc, &img);
+            }
           if (r == 0)
-            r = img_save_jpeg (&img, dst, 85, e, sizeof e) == 0 ? 1 : -1;
+            r = (jpg ? img_encode_jpeg (&img, 85, jpg, jlen, e, sizeof e) : img_save_jpeg (&img, dst, 85, e, sizeof e)) == 0 ? 1
+                                                                                                                       : -1;
           free (img.rgb);
         }
       if (r < 0)
@@ -980,10 +988,15 @@ static int thumb_finish (thumbgen *tg, int r, const char *recipe_text, const cha
   return r;
 }
 
+static int thumb_finish (thumbgen *tg, int r, const char *recipe_text, const char *dst, char *err, size_t n)
+{
+  return thumb_finish_ (tg, r, recipe_text, dst, err, n, NULL, NULL);
+}
+
 /* A thumbgen started for version v: NULL with l->err set if it can't
    be (marked failed). */
 static thumbgen *thumb_begin (library *l, cat_id v, const char *src, int orient, const char *recipe_text,
-                              char *dst, size_t dn)
+                              char *dst, size_t dn, int in_memory)
 {
   thumbgen *tg;
   char e[200];
@@ -1006,7 +1019,9 @@ static thumbgen *thumb_begin (library *l, cat_id v, const char *src, int orient,
       recipe_parse (&rs, recipe_text);
       thumbgen_set_fits_stretch (rs.v[P_FITS_AMOUNT], rs.v[P_FITS_BLACK]);
     }
-  tg = thumbgen_start (src, recipe_text[0] ? NULL : dst, THUMB_SIDE, orient, e, sizeof e);
+  /* With worker threads, read into memory here first (THUMBGEN_PRELOAD). */
+  tg = thumbgen_start_ex (src, recipe_text[0] || in_memory ? NULL : dst, THUMB_SIDE, orient, in_memory ? THUMBGEN_PRELOAD : 0, e,
+                          sizeof e);
   thumbgen_set_fits_stretch (100, 0);
   if (!tg)
     {
@@ -1078,7 +1093,7 @@ static int thumb_step_main (library *l, lib_thumb_fn *done, void *ctx)
           l->thumbs_pending = 0;
           return -1;
         }
-      l->tg = thumb_begin (l, v, src, orient, l->tg_recipe, l->tg_dst, sizeof l->tg_dst);
+      l->tg = thumb_begin (l, v, src, orient, l->tg_recipe, l->tg_dst, sizeof l->tg_dst, 0);
       l->tg_version = v;
       return 0;
     }
@@ -1098,6 +1113,7 @@ static void slot_free (void *arg)
 {
   thumb_slot *s = arg;
   thumbgen_free (s->tg);
+  free (s->jpg);
   free (s);
 }
 
@@ -1151,7 +1167,7 @@ static void slot_work (void *arg, mt_job *self)
         s->r = -1;
         return;
       }
-  s->r = thumb_finish (s->tg, r, s->recipe, s->dst, s->err, sizeof s->err);
+  s->r = thumb_finish_ (s->tg, r, s->recipe, s->dst, s->err, sizeof s->err, &s->jpg, &s->jlen);
 }
 
 /* One step with worker threads: finished slots into the catalogue, then
@@ -1176,15 +1192,19 @@ static int thumb_step_mt (library *l, lib_thumb_fn *done, void *ctx)
         continue;
       if (!s->job)
         {
-          /* A plug-in's: stepped here. */
-          int r = thumbgen_step (s->tg, ROWS_PER_STEP);
+          /* Being read into memory, or a plug-in's: stepped here. */
+          int loading = thumbgen_loading (s->tg), r = thumbgen_step (s->tg, ROWS_PER_STEP);
           stepped = 1;
+          if (r == 0 && loading && !thumbgen_loading (s->tg) && !thumbgen_on_main (s->tg))
+            s->job = mt_run (slot_work, s, slot_free);   /* read: to a worker (NULL: on here) */
           if (r == 0)
             continue;
-          s->r = thumb_finish (s->tg, r, s->recipe, s->dst, s->err, sizeof s->err);
+          s->r = thumb_finish_ (s->tg, r, s->recipe, s->dst, s->err, sizeof s->err, &s->jpg, &s->jlen);
         }
       else if (!mt_done (s->job))
         continue;
+      if (s->r > 0 && s->jpg && img_write_file (s->dst, s->jpg, s->jlen, s->err, sizeof s->err))
+        s->r = -1;                       /* written here: a worker's own writing is slow */
       if (s->r < 0)
         snprintf (l->err, sizeof l->err, "%s", s->err);
       thumb_done (l, s->tg, s->v, s->r, done, ctx);
@@ -1211,12 +1231,12 @@ static int thumb_step_mt (library *l, lib_thumb_fn *done, void *ctx)
         }
       s->v = v;
       s->wanted = wanted;
-      if (!(s->tg = thumb_begin (l, v, src, orient, s->recipe, s->dst, sizeof s->dst)))
+      if (!(s->tg = thumb_begin (l, v, src, orient, s->recipe, s->dst, sizeof s->dst, 1)))
         {
           free (s);
           return 0;                      /* failed: counted; next time on */
         }
-      if (!thumbgen_on_main (s->tg) && !(s->job = mt_run (slot_work, s, slot_free)))
+      if (!thumbgen_on_main (s->tg) && !thumbgen_loading (s->tg) && !(s->job = mt_run (slot_work, s, slot_free)))
         {
           slot_free (s);                 /* no memory: try again next time */
           return 0;

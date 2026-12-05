@@ -29,6 +29,13 @@ thumbgen *thumbgen_start (const char *src, const char *dst, int max_side,
    a sample (a 16-bit PNG, TIFF or PPM, or a FITS picture, stretched) is
    kept at 16 bits, for thumbgen_take16 (thumbgen_take still gives 8). */
 #define THUMBGEN_DEEP 1
+/* THUMBGEN_PRELOAD (with worker threads, mt.h): a JPEG or PNG is read
+   into memory first, a slice at a time by thumbgen_step on the main thread
+   (thumbgen_loading says while), then decoded from there, so a worker
+   that takes it over makes no calls to the filing system: each of a
+   worker's goes to core 0, which serves them within a budget, and reading
+   that way is several times slower than reading here. */
+#define THUMBGEN_PRELOAD 2
 thumbgen *thumbgen_start_ex (const char *src, const char *dst, int max_side, int orientation, int flags,
                              char *err, size_t errlen);
 /* Decodes up to rows source rows. 0: more to do; 1: finished, dst written;
@@ -45,6 +52,8 @@ int thumbgen_raw_details (const thumbgen *t, img_info *info);
    rawjob). Otherwise, once started, it may be stepped to the end and
    taken on a worker thread (mt.h); started and freed on the main one. */
 int thumbgen_on_main (const thumbgen *t);
+/* 1 while THUMBGEN_PRELOAD's reading is still to do (main thread). */
+int thumbgen_loading (const thumbgen *t);
 /* A camera raw file gives its camera's preview for a picture of at most
    THUMBGEN_PREVIEW_SIDE (thumbnails), and is developed by the plug-in for
    anything bigger (the viewer, 100%, export, print): the preview can look
@@ -120,6 +129,11 @@ int thumbgen_fits_render16 (const fits_linear *fl, float amount, float black, rg
 int img_load_jpeg (const char *path, rgb_image *img, char *err, size_t errlen);
 /* Writes img as a JPEG. 0 on success. */
 int img_save_jpeg (const rgb_image *img, const char *path, int quality, char *err, size_t errlen);
+/* The same into memory (a buffer from malloc, *out: free it). For a
+   worker thread (mt.h), whose own calls to the filing system are slow:
+   the main thread writes it, with img_write_file. 0, or -1. */
+int img_encode_jpeg (const rgb_image *img, int quality, unsigned char **out, unsigned long *len, char *err, size_t errlen);
+int img_write_file (const char *path, const void *data, size_t len, char *err, size_t errlen);
 /* Writes img as a 16-bit PNG (sRGB). 0 on success. */
 int img_save_png16 (const rgb16_image *img, const char *path, char *err, size_t errlen);
 /* Applies EXIF orientation 1-8 in place (may swap w and h). 0 on success. */

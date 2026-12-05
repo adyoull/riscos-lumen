@@ -50,6 +50,14 @@ int mt_stopping (const mt_job *j);     /* for fn: 1 when it's no longer wanted *
 void mt_free (mt_job *j);
 int mt_busy (void);                    /* jobs queued or running */
 
+/* A stdio buffer for a file a worker may read or write: with workers,
+   big enough that the whole file is one call to the filing system (each
+   SWI a worker makes waits for core 0 to serve it in Lumen's turn, 10-20
+   ms on a Pi, whatever its size); 64 KB otherwise. size: the file's, for
+   reading (0 if not known). */
+#include <stdio.h>
+void mt_file_buffer (FILE *f, long long size, int writing);
+
 /* The lock for tables made when first wanted (recursive). */
 void mt_lock (void);
 void mt_unlock (void);

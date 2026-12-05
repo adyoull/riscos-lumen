@@ -78,6 +78,8 @@ static const char *const exportbox[40] = {
   "16 bits a colour for TIFF and PNG files: 65,536 levels rather than 256, for editing further (a stretched astronomy "
   "picture, a photo to be pushed hard) without banding. Twice the size.",
   "Saves FITS files: RGB, 32-bit floating point, the photo as Lumen shows it, for Siril and other astronomy programs.",
+  "Ticked: names get an extension (photo/jpg, /png, /tif, /spr, /fits) unless they have one, as other computers "
+  "need. Saving one photo over a file that's there asks first.",
 };
 
 static const char *main_part (int part)

@@ -63,7 +63,7 @@ int export_on_main (const exporter *e);
    unfinished file, if it isn't done). */
 typedef struct export_bg export_bg;
 export_bg *export_in_background (exporter *e);
-int export_bg_done (const export_bg *b);
+int export_bg_done (export_bg *b);   /* (main thread: it reads and writes the files) */
 exporter *export_bg_exporter (const export_bg *b);
 void export_bg_free (export_bg *b);
 int export_step (exporter *e, int rows);

@@ -10,6 +10,7 @@
 #include <string.h>
 #include "simd.h"
 #include "fits.h"
+#include "mt.h"
 
 #define BLOCK 2880
 #define CARD 80
@@ -1515,6 +1516,8 @@ fits_writer *fits_writer_open (const char *path, int w, int h, int planes, int b
   snprintf (wr->path, sizeof wr->path, "%s", path);
   wr->w = w; wr->h = h; wr->planes = planes; wr->bitpix = bitpix;
   wr->f = fopen (path, "wb");
+  if (wr->f)
+    mt_file_buffer (wr->f, 0, 1);
   if (!wr->f)
     {
       free (wr->buf);

@@ -234,6 +234,23 @@ int mt_busy (void)
   return n > 0;
 }
 
+void mt_file_buffer (FILE *f, long long size, int writing)
+{
+  size_t n = 64 * 1024;
+  if (nworkers)
+    {
+      if (writing)
+        n = 4u << 20;
+      else if (size <= 0)
+        n = 1u << 20;
+      else
+        n = size > (32 << 20) ? 32u << 20 : (size_t) size + 64;
+      if (n < 64 * 1024)
+        n = 64 * 1024;
+    }
+  setvbuf (f, NULL, _IOFBF, n);
+}
+
 void mt_lock (void)
 {
   if (nworkers)

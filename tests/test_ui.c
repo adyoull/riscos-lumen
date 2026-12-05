@@ -75,6 +75,7 @@ static int map_running;
 static int shift_down;                 /* the fake keyboard's Shift (OS_Byte 121) */                /* a task handle the fake Task Manager lists as RiscOSM */
 static const int *menu_open;
 static char reported[256], asked[256], asked_button[32];
+static int menu_y;
 static int answer = 2;            /* Cancel */
 static int plugw_opens;
 static char started[300];               /* the last Wimp_StartTask command */
@@ -411,6 +412,7 @@ static const _kernel_oserror *wimp (int swi, int r[10])
       return NULL;
     case Wimp_CreateMenu:
       menu_open = b;
+      menu_y = r[3];
       return NULL;
     case Wimp_SpriteOp:                /* 40, read sprite information: the icon is there */
       CHECK (r[0] == 40 && (strcmp ((const char *) r[2], "!lumen") == 0 || strncmp ((const char *) r[2], "file_", 5) == 0),
@@ -2567,7 +2569,8 @@ int main (int argc, char **argv)
       ptr_window = FILER; ptr_icon = -1; ptr_x = 900; ptr_y = 500;
       app_event (User_Drag_Box, eb, 0);
       CHECK (sent_block[4] == 1 && sent_to == FILER && sent_block[10] == 0xB60
-             && strcmp ((const char *) &sent_block[11], "IMG_0002") == 0, "Message_DataSave to the Filer: PNG, IMG_0002");
+             && strcmp ((const char *) &sent_block[11], "IMG_0002.png") == 0,
+             "Message_DataSave to the Filer: PNG, IMG_0002 with its extension (Add extension, ticked to begin with)");
       memset (eb, 0, sizeof eb);
       memcpy (eb, sent_block, 44);
       eb[3] = 0x5151; eb[4] = 2; eb[9] = 4321;
@@ -2579,6 +2582,35 @@ int main (int argc, char **argv)
       f = fopen (path, "rb");
       CHECK (f != NULL, "Message_DataSaveAck: written where the Filer said");
       if (f) fclose (f);
+      /* Again to the same place: asked first. No: nothing written. */
+      {
+        struct stat st0, st1;
+        int sent_ref;
+        stat (path, &st0);
+        caret_window = BROWSER;
+        key (0x05);
+        memset (eb, 0, sizeof eb);
+        eb[2] = 64; eb[3] = EXPORTW; eb[4] = 0;
+        app_event (Mouse_Click, eb, 0);
+        app_event (User_Drag_Box, eb, 0);
+        sent_ref = sent_block[2];
+        memset (eb, 0, sizeof eb);
+        memcpy (eb, sent_block, 44);
+        eb[3] = sent_ref; eb[4] = 2; eb[9] = 4321;
+        strcpy ((char *) &eb[11], path);
+        eb[0] = 44 + (int) ((strlen (path) + 4) & ~3u);
+        asked[0] = '\0';
+        answer = 0;                    /* Cancel */
+        app_event (User_Message, eb, 0);
+        nulls_until_idle ();
+        stat (path, &st1);
+        CHECK (strstr (asked, "Dragged.png already exists") != NULL && !strcmp (asked_button, "Replace")
+               && st1.st_mtime == st0.st_mtime && st1.st_size == st0.st_size, "saving over a file: asked first; Cancel leaves it");
+        memset (eb, 0, sizeof eb);
+        eb[2] = Button_Select; eb[3] = EXPORTW; eb[4] = 12;
+        app_event (Mouse_Click, eb, 0);                /* the box's Cancel */
+        answer = 2;
+      }
       ptr_window = -1;
       caret_window = BROWSER;
       browser_select_all (0);
@@ -3201,6 +3233,8 @@ int main (int argc, char **argv)
            && strcmp (item_text (menu_open, 6), "Plug-ins") == 0 && strcmp (item_text (menu_open, 7), "File types") == 0
            && strcmp (item_text (menu_open, 8), "Quit") == 0,
            "icon bar menu: Info, Help..., User guide, Open library, Activity..., Choices..., Plug-ins, File types, Quit");
+    /* The style guide: its bottom 96 OS units up (9 items of 44, 3 dotted lines of 24). */
+    CHECK (menu_y == 96 + 9 * 44 + 3 * 24, "icon bar menu: its bottom 96 OS units from the screen's");
     pm = submenu (menu_open, 6);
     CHECK (strcmp (item_text (pm, 0), "LumenRaw 1.0") == 0 && (item (pm, 0)[0] & 1),
            "Plug-ins: LibRaw, ticked (on)");

@@ -85,6 +85,16 @@ $(OUT)/bench: tests/bench.c $(CORE) $(CORE_H) $(OUT)/riscos/sqlite3.o $(OUT)/ris
 	  src/core/export.c src/core/denoise.c src/core/xmp.c src/core/catalog.c src/core/sqlite_vfs.c $(OUT)/riscos/sqlite3.o $(OUT)/riscos/lcms2.a \
 	  -L$(DEPS)/riscos/lib -ltiff -ljpeg -lpng16 $(DEVKIT_LDFLAGS) -lz -lm
 
+# mtbench: thumbnails, exports and file reading on core 0 alone and on
+# MWC's workers, outside the desktop (for the Pi, in a task window).
+$(OUT)/mtbench: tests/mtbench.c $(CORE) $(CORE_H) $(OUT)/riscos/sqlite3.o $(OUT)/riscos/lcms2.a Makefile
+	$(RO_CC) $(RISCOS_CFLAGS) $(WARN) $(DEFS) -Isrc/core -Ithird_party/sqlite -Ithird_party/lcms2/include -I$(DEPS)/riscos/include \
+	  $(RISCOS_LDFLAGS) -o $@ tests/mtbench.c $(CORE) src/core/fsys_riscos.c $(OUT)/riscos/sqlite3.o $(OUT)/riscos/lcms2.a $(RO_LIBS)
+$(OUT)/mtbench,ff8: $(OUT)/mtbench
+	$(CHECK_ALL) $<
+	$(RO_STRIP) -o $<.stripped $<
+	$(ELF2AIF) -e $<.stripped $@ >/dev/null
+
 checks: $(OUT)/lumen $(OUT)/bench
 	$(CHECK_ALL) $(OUT)/bench
 	$(CHECK_ALL) $(OUT)/lumen
@@ -326,7 +336,7 @@ test-heif: $(OUT)/lumenheif-host $(OUT)/lumenheif-arm
 # stacks them in memory, timing each step): out/astrostack OUT REF FRAME...
 $(OUT)/astrostack: tests/astrostack.c src/core/fits.c src/core/astro.c src/core/fits.h src/core/astro.h
 	@mkdir -p $(OUT)
-	gcc -O2 -Wall -Wextra -Isrc/core -o $@ tests/astrostack.c src/core/fits.c src/core/astro.c -lm
+	gcc -O2 -Wall -Wextra -Isrc/core -o $@ tests/astrostack.c src/core/fits.c src/core/astro.c src/core/mt.c -lm -pthread
 
 # --- The WebP plug-in (LumenWebP), a separate program in its own package --
 # libwebp 1.6.0 (deps/build-webp.sh), its NEON code chosen at run time.

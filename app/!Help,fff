@@ -440,6 +440,9 @@ type a full pathname and click Save. In the box:
               {n} or {nnn} (a counter, padded), {date} {year} {month}
               {day} {time} (taken), {project}, {camera} and {rating},
               such as {date}_{name}_{nnn}
+  Add extension  names get photo/jpg (/png, /tif, /spr, /fits) unless
+              they have one, for other computers; saving one photo
+              over a file that's there asks first
 The photo is written with all its adjustments, crop and straightening,
 from the full-size original. With several photos selected, the icon is
 a directory: they are written into a new directory of that name, one

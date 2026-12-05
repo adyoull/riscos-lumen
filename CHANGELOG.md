@@ -90,6 +90,11 @@
   - Photo > Adjust > Straighten automatically finds the photo's longest
     nearly level or upright line (a Hough transform of its edges) and
     sets Straighten to level it.
+- Export has Add extension (ticked to begin with): names get photo/jpg
+  (/png, /tif, /spr, /fits) unless they have one, and saving one photo
+  over a file that's there asks first (asked for by Chris Terran).
+- The icon bar menu opens with its bottom 96 OS units up, as the style
+  guide says (it was placed for 7 items; it has 9).
 - The other cores: on a Raspberry Pi 4 with MWC loaded, thumbnails,
   exports and Combine photos' two exports run on the three worker cores,
   several at once, while the desktop carries on on the first (up to three
