@@ -568,8 +568,8 @@ The other cores (MWC): on a Raspberry Pi 4 with the MWC module loaded
 (0.14 or later), Lumen makes thumbnails, exports and the two halves of
 Combine photos on the Pi's other three cores, several at once, while the
 desktop carries on as usual on the first. On a Pi 4, 20 12 MP JPEGs
-made their thumbnails in 6 s rather than 11, and exported at full size
-in 25 s rather than 35. TIFFs are still read on the first core. The Activity
+made their thumbnails in 7 s rather than 10, and exported at full size
+in 17 s rather than 34. TIFFs are still read on the first core. The Activity
 window says "3 at once" beside Making thumbnails, and an export's line
 in the history ends "on 3 cores". Without MWC (another machine, or MWC
 not loaded) Lumen works as before, on one core. *Set Lumen$NoMWC 1 before
