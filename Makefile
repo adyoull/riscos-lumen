@@ -12,7 +12,7 @@
 # Needs riscos-crossdev (RCD_DIR) with its toolchain and devkit, and the
 # libraries from deps/build-deps.sh in DEPS (one prefix per target).
 # 0.0.46's test builds: riscos-crossdev 1.15-mwc2's toolchain with UnixLib
-# 5.0.3.13-rc24's library (MWC, the worker cores), and the libraries
+# 5.0.3.13-rc25's library (MWC, the worker cores), and the libraries
 # rebuilt with its headers (RCD=... OUT=... TARGETS=riscos deps/build-*.sh).
 RCD_DIR ?= /build/rcd-mwc
 DEPS ?= /build/lumen-deps-mwc

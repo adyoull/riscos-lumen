@@ -97,10 +97,14 @@
   guide says (it was placed for 7 items; it has 9).
 - The other cores: on a Raspberry Pi 4 with MWC loaded, thumbnails,
   exports and Combine photos' two exports run on the three worker cores,
-  several at once, while the desktop carries on on the first (up to three
-  or four times as fast for a big import or a batch of exports). Without
+  several at once, while the desktop carries on on the first (on a Pi 4,
+  20 12 MP JPEGs: thumbnails in 6 s rather than 11, full-size exports in
+  25 s rather than 35). A worker makes no calls to the filing system of
+  its own: the photo is read into memory, and the file made in memory,
+  by the main thread. Bigger file buffers speed up exports without MWC
+  too (57 s before). Without
   MWC nothing changes. Lumen$NoMWC turns it off; Lumen$Workers uses fewer
-  cores. Built with UnixLib 5.0.3.13-rc24 (riscos-crossdev 1.15-mwc2,
+  cores. Built with UnixLib 5.0.3.13-rc25 (riscos-crossdev 1.15-mwc2,
   its libraries rebuilt with the new headers). The tables Lumen makes when
   first wanted are made under a lock, and the buffers that were static
   (developing's rows, curves, export headers, EXIF, FITS statistics,
