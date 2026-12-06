@@ -17,10 +17,14 @@
   them a latitude and longitude or take it off, or put back the camera's.
   The file isn't changed; the Info tab says "(changed here)", re-reading
   a photo (relinking it) leaves the change alone, and exports write the
-  new date and a GPS block in their EXIF instead of the camera's.
-  Catalogue schema 9 (original.edited, camera_taken, dhash).
+  new date and a GPS block in their EXIF instead of the camera's, with
+  ImageHistory (and XMP photoshop:History) saying so: "Changed in Lumen
+  0.0.46: date taken (the camera said ...); place". Software is Lumen's
+  as on every export with EXIF.
+  Catalogue schema 9 (original.edited, camera_taken, dhash, dmask).
 - Show > Find duplicates: a fingerprint of each thumbnail (a difference
-  hash, kept in the library), worked out in the background, and the
+  hash, with a mask of its clear-cut bits so that a plain sky's toss-ups
+  don't count; kept in the library), worked out in the background, and the
   photos that look the same as another put in the album Possible
   duplicates. Photos taken at different seconds aren't counted, nor a
   folder's burst frames, nor FITS pictures, nor plain ones.

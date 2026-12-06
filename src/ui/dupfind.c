@@ -63,6 +63,7 @@ static void finish (void)
     {
       p[i].version = list[i].version;
       p[i].hash = list[i].hash;
+      p[i].mask = list[i].mask;
       p[i].have_hash = list[i].have_hash;
       snprintf (p[i].taken, sizeof p[i].taken, "%s", list[i].taken);
       p[i].folder = dupes_folder (list[i].path);
@@ -119,12 +120,16 @@ void dupfind_idle (unsigned deadline)
       lib_thumb_path (app_library (), d->version, path, sizeof path);
       if (img_load_jpeg (path, &img, err, sizeof err))
         continue;
-      d->hash = dupes_hash (img.rgb, img.w, img.h);
+      {
+        uint64_t m;
+        d->hash = dupes_hash (img.rgb, img.w, img.h, &m);
+        d->mask = m;
+      }
       d->have_hash = 1;
       free (img.rgb);
       if (!began)
         began = !cat_begin (c);
-      cat_set_dhash (c, d->version, d->hash);
+      cat_set_dhash (c, d->version, d->hash, d->mask);
       made++;
     }
   if (began)

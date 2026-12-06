@@ -161,6 +161,7 @@ static int upgrade (cat *c)
   if (v < 9 && step (c, "ALTER TABLE original ADD COLUMN edited INTEGER NOT NULL DEFAULT 0;"
                         "ALTER TABLE original ADD COLUMN camera_taken TEXT;"
                         "ALTER TABLE original ADD COLUMN dhash INTEGER;"
+                        "ALTER TABLE original ADD COLUMN dmask INTEGER;"
                         "UPDATE meta SET value = 9 WHERE key = 'schema';"))
     return -1;
   return 0;
@@ -2796,12 +2797,28 @@ int cat_export_meta (cat *c, cat_id version, img_info *known)
   return replace;
 }
 
+void cat_export_history (cat *c, cat_id version, const char *by, char *out, size_t n)
+{
+  char cam[20] = "";
+  int bits = cat_get_edited (c, version, cam);
+  if (n)
+    out[0] = '\0';
+  if (!(bits & (CAT_EDITED_TAKEN | CAT_EDITED_PLACE)) || !n)
+    return;
+  snprintf (out, n, "Changed in %s: %s%s%s%s%s", by,
+            bits & CAT_EDITED_TAKEN ? "date taken (the camera " : "",
+            bits & CAT_EDITED_TAKEN ? (cam[0] ? "said " : "didn't say") : "",
+            bits & CAT_EDITED_TAKEN ? cam : "",
+            bits & CAT_EDITED_TAKEN ? ")" : "",
+            bits & CAT_EDITED_PLACE ? (bits & CAT_EDITED_TAKEN ? "; place" : "place") : "");
+}
+
 /* --- Finding the same photo twice (schema 9: original.dhash, dupes.h) */
 
 int cat_dupe_list (cat *c, cat_dupe **out, int *count)
 {
   /* Each photo once: its first version that isn't rejected. */
-  sqlite3_stmt *s = prep (c, "SELECT v.id, o.path, IFNULL(o.taken, ''), o.dhash, v.thumb FROM original o"
+  sqlite3_stmt *s = prep (c, "SELECT v.id, o.path, IFNULL(o.taken, ''), o.dhash, v.thumb, IFNULL(o.dmask, 0) FROM original o"
                              " JOIN version v ON v.id = (SELECT MIN(w.id) FROM version w WHERE w.original = o.id AND w.rating >= 0)"
                              " WHERE o.missing = 0 AND o.format <> 7 ORDER BY o.id");   /* not FITS (IMG_FITS): */
   /* a night's frames of one object (and their stack) look alike by nature */
@@ -2833,6 +2850,7 @@ int cat_dupe_list (cat *c, cat_dupe **out, int *count)
       d->have_hash = sqlite3_column_type (s, 3) != SQLITE_NULL;
       d->hash = (unsigned long long) sqlite3_column_int64 (s, 3);
       d->thumb_ready = sqlite3_column_int (s, 4) == THUMB_READY;
+      d->mask = (unsigned long long) sqlite3_column_int64 (s, 5);
     }
   sqlite3_finalize (s);
   *out = a;
@@ -2840,14 +2858,15 @@ int cat_dupe_list (cat *c, cat_dupe **out, int *count)
   return 0;
 }
 
-int cat_set_dhash (cat *c, cat_id version, unsigned long long hash)
+int cat_set_dhash (cat *c, cat_id version, unsigned long long hash, unsigned long long mask)
 {
-  sqlite3_stmt *s = prep (c, "UPDATE original SET dhash = ?2 WHERE id = (SELECT original FROM version WHERE id = ?1)");
+  sqlite3_stmt *s = prep (c, "UPDATE original SET dhash = ?2, dmask = ?3 WHERE id = (SELECT original FROM version WHERE id = ?1)");
   int rc = 0;
   if (!s)
     return -1;
   sqlite3_bind_int64 (s, 1, version);
   sqlite3_bind_int64 (s, 2, (sqlite3_int64) hash);
+  sqlite3_bind_int64 (s, 3, (sqlite3_int64) mask);
   if (sqlite3_step (s) != SQLITE_DONE)
     rc = fail (c, "fingerprint");
   sqlite3_finalize (s);

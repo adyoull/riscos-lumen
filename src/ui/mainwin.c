@@ -893,7 +893,8 @@ static int info_layout (int draw, int ox, int oy, int cy0, int cy1)
               }
             else
             wrap (r->value, INSP_W - INFO_VALUE_X - 16, 1, ox + INFO_VALUE_X, oy + top - 32,
-                  (r->flags & (INFO_EDIT | INFO_DATE)) && !strncmp (r->value, "None: click", 11) ? COL_ACCENT : COL_TEXT);
+                  (r->flags & (INFO_EDIT | INFO_DATE)) && (!strncmp (r->value, "None: click", 11) || !strncmp (r->value, "Not known: click", 16))
+                  ? COL_ACCENT : COL_TEXT);
           }
         y -= h * INFO_LINE + 8;
       }

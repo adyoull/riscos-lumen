@@ -329,16 +329,17 @@ static int write_ifd (const builder *b, const ifd *d, unsigned char *out, size_t
 }
 
 static size_t build (builder *b, const unsigned char *src, size_t src_len, const img_info *known, int replace,
-                     int w, int h, const char *software, int colour_space, unsigned char *out, size_t cap);
+                     const char *history, int w, int h, const char *software, int colour_space, unsigned char *out, size_t cap);
 
 size_t exif_for_export_ex (const unsigned char *src, size_t src_len, const img_info *known, int replace,
-                           int w, int h, const char *software, int colour_space, unsigned char *out, size_t cap)
+                           const char *history, int w, int h, const char *software, int colour_space,
+                           unsigned char *out, size_t cap)
 {
   /* 62 KB: not on the stack, and not static (exports run on worker threads, MT). */
   builder *b = malloc (sizeof *b);
   size_t n = 0;
   if (b)
-    n = build (b, src, src_len, known, known ? replace : 0, w, h, software, colour_space, out, cap);
+    n = build (b, src, src_len, known, known ? replace : 0, history, w, h, software, colour_space, out, cap);
   free (b);
   return n;
 }
@@ -346,7 +347,7 @@ size_t exif_for_export_ex (const unsigned char *src, size_t src_len, const img_i
 size_t exif_for_export (const unsigned char *src, size_t src_len, const img_info *known,
                         int w, int h, const char *software, int colour_space, unsigned char *out, size_t cap)
 {
-  return exif_for_export_ex (src, src_len, known, 0, w, h, software, colour_space, out, cap);
+  return exif_for_export_ex (src, src_len, known, 0, NULL, w, h, software, colour_space, out, cap);
 }
 
 /* Degrees as GPS's three rationals: degrees, minutes, seconds (to a
@@ -394,7 +395,7 @@ static void put_place (builder *b, const img_info *k)
 }
 
 static size_t build (builder *b, const unsigned char *src, size_t src_len, const img_info *known, int replace,
-                     int w, int h, const char *software, int colour_space, unsigned char *out, size_t cap)
+                     const char *history, int w, int h, const char *software, int colour_space, unsigned char *out, size_t cap)
 {
   size_t off_exif, off_gps, total;
   int have = 0;
@@ -457,6 +458,9 @@ static size_t build (builder *b, const unsigned char *src, size_t src_len, const
   add_short (b, &b->ifd0, 0x0112, 1);
   if (software && *software)
     add_ascii (b, &b->ifd0, 0x0131, software);
+  remove_tag (&b->ifd0, 0x9213);       /* ImageHistory: what was changed, and by what */
+  if (history && *history)
+    add_ascii (b, &b->ifd0, 0x9213, history);
   if (!find (&b->exif, 0x9000))
     add (b, &b->exif, 0x9000, 7, 4, "0232", 4);
   add_short (b, &b->exif, 0xA001, (unsigned) (colour_space == 0xFFFF ? 0xFFFF : 1));

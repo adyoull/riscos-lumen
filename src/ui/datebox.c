@@ -63,6 +63,7 @@ int datebox_create (void)
   static const char v_write[] = "Kta;Pptr_write", v_option[] = "Soptoff,opton", v_wrap[] = "L40";
   static const char v_save[] = "R6,3", v_cancel[] = "R5,3";
   static char t_date[] = "Date taken", t_place[] = "Place", t_all[] = "All at this date", t_noplace[] = "No place";
+  static char title[] = "Date and place";
   static char t_camera[] = "Camera's", t_cancel[] = "Cancel", t_save[] = "Save";
   int b[22 + 8 * DB_COUNT];
   int *ic = &b[22];
@@ -76,8 +77,10 @@ int datebox_create (void)
   ((unsigned char *) b)[38] = 12;
   b[10] = 0; b[11] = -H; b[12] = W; b[13] = 0;
   b[14] = 0x3D;
-  b[16] = 1;
-  memcpy (&b[18], "Date and place", 15);
+  b[16] = 0x119;                       /* text, centred, indirected: longer than 12 */
+  b[18] = (int) title;
+  b[19] = -1;
+  b[20] = (int) sizeof title;
   b[21] = DB_COUNT;
   icon_at (ic + 8 * DB_DATE_LABEL, 16, -76, 236, -32, T_LABEL, t_date, NULL, (int) sizeof t_date);
   icon_at (ic + 8 * DB_DATE, 252, -80, 652, -28, T_WRITE, date_text, v_write, (int) sizeof date_text);
@@ -396,8 +399,8 @@ int datebox_save (void)
       return -1;
     }
   if (moved > 0 || placed > 0)
-    activity_log (ACT_OTHER, "Date and place: %d photo%s' date%s changed, %d place%s", moved, moved == 1 ? "" : "s",
-                  moved == 1 ? "" : "s", placed, placed == 1 ? "" : "s");
+    activity_log (ACT_OTHER, "Date and place: %d %s changed, %d place%s", moved, moved == 1 ? "photo's date" : "photos' dates",
+                  placed, placed == 1 ? "" : "s");
   changed_all ();
   return 0;
 }

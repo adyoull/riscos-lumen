@@ -2,16 +2,18 @@
    Released under the MIT licence: see the LICENSE file.
    SPDX-License-Identifier: MIT */
 /* dupes.c: see dupes.h. */
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include "dupes.h"
 
-uint64_t dupes_hash (const unsigned char *rgb, int w, int h)
+uint64_t dupes_hash (const unsigned char *rgb, int w, int h, uint64_t *mask)
 {
   /* 9 x 8 cells, each the average grey of the pixels in it. */
   double g[8][9];
-  uint64_t bits = 0;
+  uint64_t bits = 0, sure = 0;
   int cx, cy, x, y, k = 0;
+  *mask = 0;
   if (!rgb || w < 9 || h < 8)
     return DUPES_NONE;
   for (cy = 0; cy < 8; cy++)
@@ -44,8 +46,16 @@ uint64_t dupes_hash (const unsigned char *rgb, int w, int h)
   }
   for (cy = 0; cy < 8; cy++)
     for (cx = 0; cx < 8; cx++, k++)
-      if (g[cy][cx] > g[cy][cx + 1])
-        bits |= (uint64_t) 1 << k;
+      {
+        double d = g[cy][cx] - g[cy][cx + 1];
+        if (d > 0)
+          bits |= (uint64_t) 1 << k;
+        if (fabs (d) >= DUPES_MARGIN)
+          sure |= (uint64_t) 1 << k;
+      }
+  if (dupes_distance (sure, 0) < DUPES_MIN_BITS)
+    return DUPES_NONE;                 /* hardly anything clear-cut */
+  *mask = sure;
   return bits;
 }
 
@@ -87,17 +97,22 @@ static int find (int *parent, int i)
 /* Whether two photos are the same picture. */
 static int same (const dupes_photo *a, const dupes_photo *b)
 {
-  int d;
+  int d, n;
+  uint64_t both = a->mask & b->mask;
   if (!a->have_hash || !b->have_hash || a->hash == DUPES_NONE || b->hash == DUPES_NONE || a->version == b->version)
     return 0;
-  d = dupes_distance (a->hash, b->hash);
-  if (d > DUPES_NEAR)
+  /* The bits clear-cut in both, and how many of those differ, as a
+     share of 64. */
+  if ((n = dupes_distance (both, 0)) < DUPES_MIN_BITS)
+    return 0;
+  d = dupes_distance ((a->hash ^ b->hash) & both, 0);
+  if (d * 64 > DUPES_NEAR * n)
     return 0;
   if (a->taken[0] && b->taken[0])
     {
       if (strcmp (a->taken, b->taken))
         return 0;                      /* a burst, or the same scene again */
-      if (a->folder == b->folder && d > DUPES_SAME_FOLDER)
+      if (a->folder == b->folder && d * 64 > DUPES_SAME_FOLDER * n)
         return 0;                      /* a burst's frames, a second apart or less */
     }
   return 1;

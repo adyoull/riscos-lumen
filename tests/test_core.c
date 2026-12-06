@@ -5379,6 +5379,16 @@ static size_t make_gps_exif (unsigned char *ex, int south, int below)
 
 
 /* Change date and place (schema 9), and finding duplicates (dupes.h). */
+/* Whether text (with its NUL) is somewhere in [p, p + n). */
+static int has_bytes (const unsigned char *p, size_t n, const char *text)
+{
+  size_t k = strlen (text) + 1, i;
+  for (i = 0; i + k <= n; i++)
+    if (!memcmp (p + i, text, k))
+      return 1;
+  return 0;
+}
+
 static void test_date_place (void)
 {
   char path[1024], path2[1024], libdir[1024], err[256], cam[20];
@@ -5444,26 +5454,43 @@ static void test_date_place (void)
   {
     img_info k, back;
     unsigned char blk[EXIFOUT_MAX];
+    char hist[256];
     int rep;
     size_t n;
     memset (&k, 0, sizeof k);
     rep = cat_export_meta (lib_cat (l), v, &k);
     CHECK (rep == (EXIFOUT_TAKEN | EXIFOUT_PLACE) && !strcmp (k.taken, "2024:01:01 00:30:00") && k.lat == 545975000,
            "export: the library's date and place, to replace the camera's");
-    n = exif_for_export_ex (ex + 6, exn - 6, &k, rep, 40, 30, "Lumen", 1, blk, sizeof blk);
+    cat_export_history (lib_cat (l), v, "Lumen 9.9", hist, sizeof hist);
+    CHECK (!strncmp (hist, "Changed in Lumen 9.9: date taken (the camera said 20", 52) && strstr (hist, "); place"),
+           "export: the history says what was changed, and what the camera said");
+    n = exif_for_export_ex (ex + 6, exn - 6, &k, rep, hist, 40, 30, "Lumen 9.9", 1, blk, sizeof blk);
     memset (&back, 0, sizeof back);
     img_read_tiff_tags (blk, n, &back);
     CHECK (n > 0 && !strcmp (back.taken, "2024:01:01 00:30:00") && (back.geo & GEO_POS)
            && abs (back.lat - 545975000) < 30 && abs (back.lon + 31306000) < 30,
            "export: its EXIF says the new date and place (not Sydney's)");
+    CHECK (has_bytes (blk, n, hist) && has_bytes (blk, n, "Lumen 9.9"),
+           "export: ImageHistory and Software say Lumen changed it");
+    {
+      char x[2048];
+      size_t xn = xmp_packet_ex ("", "", hist, x, sizeof x);
+      CHECK (xn > 0 && strstr (x, "<photoshop:History>Changed in Lumen 9.9: date taken") && strstr (x, "xmlns:photoshop="),
+             "export: the XMP says so too");
+    }
     k.geo = 0;
-    n = exif_for_export_ex (ex + 6, exn - 6, &k, EXIFOUT_PLACE, 40, 30, "Lumen", 1, blk, sizeof blk);
+    n = exif_for_export_ex (ex + 6, exn - 6, &k, EXIFOUT_PLACE, NULL, 40, 30, "Lumen", 1, blk, sizeof blk);
     memset (&back, 0, sizeof back);
     img_read_tiff_tags (blk, n, &back);
     CHECK (n > 0 && !(back.geo & GEO_POS), "export: no place, none sent");
   }
   /* Back to the camera's. */
   CHECK (cat_revert_taken_place (lib_cat (l), ids, 2) == 2, "camera's: both put back");
+  {
+    char hist[256];
+    cat_export_history (lib_cat (l), v, "Lumen", hist, sizeof hist);
+    CHECK (hist[0] == '\0', "camera's: no history for an export");
+  }
   cat_get_details (lib_cat (l), v, &d);
   CHECK (!strcmp (d.taken, "2024:12:31 23:30:00") && cat_get_edited (lib_cat (l), v, NULL) == 0 && cat_get_geo (lib_cat (l), v, &g) == 0,
          "camera's: the date it said, the place to be read again");
@@ -5485,14 +5512,38 @@ static void test_date_place (void)
     for (y = 0; y < 45; y++)          /* a half-size copy */
       for (x = 0; x < 60; x++)
         memcpy (b + ((size_t) y * 60 + x) * 3, a + ((size_t) y * 2 * W + x * 2) * 3, 3);
-    CHECK (dupes_distance (dupes_hash (a, W, H), dupes_hash (b, 60, 45)) <= 3
-           && dupes_distance (dupes_hash (a, W, H), dupes_hash (c, W, H)) > 15, "dupes: a smaller copy is near, another picture far");
+    {
+      uint64_t ma, mb, mc, ha = dupes_hash (a, W, H, &ma), hb = dupes_hash (b, 60, 45, &mb), hc = dupes_hash (c, W, H, &mc);
+      static unsigned char sky[W * H * 3], sky2[60 * 45 * 3];
+      uint64_t ms, ms2, hs, hs2, m0;
+      CHECK (dupes_distance ((ha ^ hb) & ma & mb, 0) <= 3 && dupes_distance ((ha ^ hc) & ma & mc, 0) > 15
+             && dupes_distance (ma & mb, 0) >= DUPES_MIN_BITS, "dupes: a smaller copy is near, another picture far");
+      /* A sky (light changing only downwards) over a dark ridge: the bits
+         across the sky are toss-ups, left out of the mask. */
+      for (y = 0; y < H; y++)
+        for (x = 0; x < W; x++)
+          {
+            unsigned char *q = sky + ((size_t) y * W + x) * 3;
+            int ridge = y > 50 + 15 * sin (x / 11.0);
+            q[0] = q[1] = q[2] = (unsigned char) (ridge ? 40 + (x * 7 % 23) : 150 + y + ((x * 13 + y * 5) % 3));
+          }
+      for (y = 0; y < 45; y++)
+        for (x = 0; x < 60; x++)
+          memcpy (sky2 + ((size_t) y * 60 + x) * 3, sky + ((size_t) (y * 2 + 1) * W + x * 2 + 1) * 3, 3);
+      hs = dupes_hash (sky, W, H, &ms);
+      hs2 = dupes_hash (sky2, 60, 45, &ms2);
+      CHECK (dupes_distance ((hs ^ hs2) & ms & ms2, 0) * 64 <= DUPES_NEAR * dupes_distance (ms & ms2, 0) && ms != ~0ull,
+             "dupes: a sky's toss-up bits don't count");
+      memset (sky, 90, sizeof sky);
+      CHECK (dupes_hash (sky, W, H, &m0) == DUPES_NONE && m0 == 0, "dupes: a plain picture has no fingerprint");
+    }
     memset (ph, 0, sizeof ph);
     for (x = 0; x < 6; x++)
       {
         ph[x].version = x + 1;
         ph[x].have_hash = 1;
         ph[x].hash = 0xF0F0F0F0F0F0F0F0ull;
+        ph[x].mask = ~0ull;
         ph[x].folder = 1;
       }
     snprintf (ph[0].taken, 20, "2024:07:12 14:03:00");

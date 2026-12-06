@@ -51,20 +51,28 @@ static void put_keyword (void *ctx, const char *kw)
 
 size_t xmp_packet (const char *caption, const char *keywords, char *out, size_t cap)
 {
+  return xmp_packet_ex (caption, keywords, NULL, out, cap);
+}
+
+size_t xmp_packet_ex (const char *caption, const char *keywords, const char *history, char *out, size_t cap)
+{
   sink s = { out, cap, 0, 0 };
   int has_kw = 0;
   const char *k;
   for (k = keywords ? keywords : ""; *k; k++)
     if (*k != ' ' && *k != ',' && *k != ';')
       has_kw = 1;
-  if ((!caption || !*caption) && !has_kw)
+  if ((!caption || !*caption) && !has_kw && (!history || !*history))
     return 0;
   if (cap)
     out[0] = '\0';
   put (&s, "<?xpacket begin=\"\xEF\xBB\xBF\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n"
            "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n"
            " <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n"
-           "  <rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\n");
+           "  <rdf:Description rdf:about=\"\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\"");
+  if (history && *history)
+    put (&s, "\n    xmlns:photoshop=\"http://ns.adobe.com/photoshop/1.0/\"");
+  put (&s, ">\n");
   if (caption && *caption)
     {
       put (&s, "   <dc:description>\n    <rdf:Alt>\n     <rdf:li xml:lang=\"x-default\">");
@@ -76,6 +84,12 @@ size_t xmp_packet (const char *caption, const char *keywords, char *out, size_t 
       put (&s, "   <dc:subject>\n    <rdf:Bag>\n");
       cat_keyword_split (keywords, put_keyword, &s);
       put (&s, "    </rdf:Bag>\n   </dc:subject>\n");
+    }
+  if (history && *history)
+    {
+      put (&s, "   <photoshop:History>");
+      put_text (&s, history);
+      put (&s, "</photoshop:History>\n");
     }
   put (&s, "  </rdf:Description>\n </rdf:RDF>\n</x:xmpmeta>\n<?xpacket end=\"w\"?>");
   return s.full ? 0 : s.len;

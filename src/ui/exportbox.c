@@ -547,8 +547,15 @@ static exporter *next_exporter (int *more, long long *pixels)
     /* A date or place changed in the library goes out instead of the camera's. */
     export_set_replace (e, cat_export_meta (lib_cat (app_library ()), jobs[k].id, &known));
     export_set_known (e, &known);
+    {
+      char history[256];
+      cat_export_history (lib_cat (app_library ()), jobs[k].id, APP_NAME " " LUMEN_VERSION, history, sizeof history);
+      export_set_history (e, history);
+    }
     if (cat_get_tags (lib_cat (app_library ()), jobs[k].id, cap, sizeof cap, kw, sizeof kw) == 0)
       export_set_tags (e, cap, kw);
+    else
+      export_set_tags (e, "", "");     /* the history alone, if any */
   }
   *pixels = (long long) d.width * d.height;
   return e;

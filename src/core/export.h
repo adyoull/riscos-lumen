@@ -52,6 +52,10 @@ void export_set_known (exporter *e, const img_info *known);
    the original's own (the library's, changed with Change date and place). */
 void export_set_replace (exporter *e, int replace);
 /* The photo's caption and keywords ("a, b"), written as XMP (xmp.h). */
+/* What the library changed after the camera (the date or place), said in
+   the EXIF's ImageHistory and the XMP's photoshop:History; before
+   export_set_tags. */
+void export_set_history (exporter *e, const char *history);
 void export_set_tags (exporter *e, const char *caption, const char *keywords);
 /* Does up to rows rows of work. 0: more to do; 1: written; -1: failed. */
 /* 1 if its steps must be on the main thread (a plug-in reads the photo);

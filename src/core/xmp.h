@@ -20,6 +20,9 @@
    for splitting as the catalogue. Its length (no NUL counted; out is NUL
    terminated), or 0 if both are empty or it doesn't fit. */
 size_t xmp_packet (const char *caption, const char *keywords, char *out, size_t cap);
+/* The same, with history (NULL or "" for none) as photoshop:History:
+   what was changed after the camera, as in EXIF's ImageHistory. */
+size_t xmp_packet_ex (const char *caption, const char *keywords, const char *history, char *out, size_t cap);
 
 /* Finds a packet in len bytes and reads the caption (x-default, or the
    first) and the keywords, as "a, b". 1 if a packet was found. */

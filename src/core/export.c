@@ -90,7 +90,8 @@ struct exporter
   size_t src_tiff_len;
   img_info known;
   int have_known, replace;             /* replace: EXIFOUT_* (known's date or place instead of the camera's) */
-  char *xmp;                           /* the caption and keywords as XMP, or NULL */
+  char history[256];                   /* what the library changed (ImageHistory), "" if nothing */
+  char *xmp;                           /* the caption and keywords (and history) as XMP, or NULL */
   size_t xmp_len;
 };
 
@@ -150,6 +151,11 @@ void export_set_known (exporter *e, const img_info *known)
   e->have_known = 1;
 }
 
+void export_set_history (exporter *e, const char *history)
+{
+  snprintf (e->history, sizeof e->history, "%s", history ? history : "");
+}
+
 void export_set_tags (exporter *e, const char *caption, const char *keywords)
 {
   char *x = malloc (XMP_MAX);
@@ -158,7 +164,7 @@ void export_set_tags (exporter *e, const char *caption, const char *keywords)
   e->xmp_len = 0;
   if (!x)
     return;
-  e->xmp_len = xmp_packet (caption, keywords, x, XMP_MAX);
+  e->xmp_len = xmp_packet_ex (caption, keywords, e->history, x, XMP_MAX);
   if (e->xmp_len)
     e->xmp = x;
   else
@@ -286,7 +292,7 @@ exporter *export_start (const char *src, int src_w, int src_h, int orientation,
 static size_t make_exif (exporter *e, unsigned char *exif)
 {
   return exif_for_export_ex (e->src_tiff, e->src_tiff_len, e->have_known ? &e->known : NULL, e->have_known ? e->replace : 0,
-                          e->g.ow, e->g.oh,
+                          e->have_known && e->replace ? e->history : NULL, e->g.ow, e->g.oh,
                           e->o.software, colour_has_profile (e->o.colour) ? 0xFFFF : 1, exif,
                           EXIFOUT_MAX);
 }

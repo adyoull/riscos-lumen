@@ -490,7 +490,8 @@ Location line) changes when and where the selected photos were taken:
   Camera's      puts back what the camera recorded
 The photo's file isn't changed; Lumen keeps the change and the Info tab
 says so. Sorting, searching, stacks and maps use it, and exports carry
-it in their EXIF.
+it in their EXIF, with ImageHistory (and the XMP's history) saying what
+was changed and what the camera said, and Software "Lumen 0.0.46".
 
 Printing
 --------

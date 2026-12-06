@@ -344,6 +344,10 @@ int cat_get_edited (cat *c, cat_id version, char camera_taken[20]);
 #define EXIFOUT_TAKEN_BIT 1           /* = EXIFOUT_TAKEN (exifout.h) */
 #define EXIFOUT_PLACE_BIT 2           /* = EXIFOUT_PLACE */
 int cat_export_meta (cat *c, cat_id version, img_info *known);
+/* What was changed, for the export's ImageHistory: "Changed in <by>: date
+   taken (the camera said 2024:07:12 14:03:00); place", into out (n
+   bytes); "" when nothing was. */
+void cat_export_history (cat *c, cat_id version, const char *by, char *out, size_t n);
 
 /* --- Finding the same photo twice (dupes.h): each photo's fingerprint,
    from its thumbnail, kept once worked out. */
@@ -353,13 +357,13 @@ typedef struct
   char path[1024];
   char taken[20];
   int have_hash;
-  unsigned long long hash;
+  unsigned long long hash, mask;
   int thumb_ready;
 } cat_dupe;
 /* Every photo whose file is there (malloc'd), but astronomers' FITS
    pictures (a night's frames of one object look alike). 0 on success. */
 int cat_dupe_list (cat *c, cat_dupe **out, int *count);
-int cat_set_dhash (cat *c, cat_id version, unsigned long long hash);
+int cat_set_dhash (cat *c, cat_id version, unsigned long long hash, unsigned long long mask);
 /* An album of your own by name (made if there's none). */
 cat_id cat_album_named (cat *c, const char *name);
 /* An album's photos made these (in this order). */
