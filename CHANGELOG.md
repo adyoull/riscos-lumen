@@ -111,6 +111,9 @@
   retouch) are now each call's own; libtiff's messages are each file's
   own; the ProPhoto transforms have no shared cache. make check runs the
   tests with three worker threads too, and under ThreadSanitizer.
+- Built with UnixLib 5.0.3.13-rc31 (its deeper malloc cache for the
+  worker cores). On the Pi the timings are the same as with rc25 within
+  noise (mtbench v, x and f): Lumen's band work hardly allocates.
 - FITS on every core: a change of Stretch or Black point (the picture
   stretched again from its linear pixels), the conversion to linear, the
   Highlights & Shadows and glow maps and the Viewer's half-size copy are
