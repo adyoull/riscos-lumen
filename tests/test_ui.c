@@ -1971,6 +1971,21 @@ int main (int argc, char **argv)
       viewer_shown_size (&gw2, &gh2);
       CHECK (sprite_plots == 1 && smooth_plots == 1 && last_plot_w == gw2 && last_plot_h == gh2,
              "plotted unscaled: the whole (cropped) photo fits the window");
+      {
+        /* Clarity on the whole photo: 100% from a retouched part of the
+           full size, not a retouched copy of all of it; gone with it. */
+        int sz[6];
+        viewer_full_parts (sz);
+        CHECK (sz[0] > 0 && sz[2] == 0, "at 100%, nothing retouched: no retouched part");
+        viewer_set (P_CLARITY, 30);
+        nulls_until_idle ();
+        viewer_full_parts (sz);
+        CHECK (sz[2] > 0 && sz[3] > 0 && sz[2] <= sz[0] && sz[3] <= sz[1], "clarity: 100% from a retouched part");
+        viewer_set (P_CLARITY, 0);
+        nulls_until_idle ();
+        viewer_full_parts (sz);
+        CHECK (sz[2] == 0, "clarity taken off: the part goes");
+      }
       key (KEY_ESCAPE);
       CHECK (viewer_zoomed () == 0 && vclosed == 0, "Escape: back to fit, still in the viewer");
       PHOTO_RECT ();
@@ -2011,6 +2026,25 @@ int main (int argc, char **argv)
       key (KEY_ESCAPE);
       CHECK (viewer_loupe () == 0 && vclosed == 0, "Escape: the loupe goes, the viewer stays");
       ptr_window = -1;
+      {
+        /* The loupe at 400% with clarity on: a retouched part round it, not all of the photo. */
+        int sz[6];
+        viewer_set (P_CLARITY, 30);
+        key ('`');
+        viewer_set_loupe_mag (4);
+        PHOTO_RECT ();
+        ptr_window = VIEWER; ptr_x = (pr[0] + pr[2]) / 2; ptr_y = (pr[1] + pr[3]) / 2;
+        memset (b, 0, sizeof b);
+        for (k = 0; k < 20; k++)       /* (the loupe follows the pointer on null events: never idle) */
+          app_event (Null_Reason, b, 0);
+        viewer_full_parts (sz);
+        CHECK (sz[4] > 0 && (long) sz[4] * sz[5] < (long) sz[0] * sz[1] / 2, "the loupe: a retouched part round it, smaller than the photo");
+        key (KEY_ESCAPE);
+        viewer_full_parts (sz);
+        CHECK (viewer_loupe () == 0 && sz[4] == 0, "the loupe put away: its part goes");
+        viewer_set (P_CLARITY, 0);
+        ptr_window = -1;
+      }
 
       /* Copy here, paste on photo 2 from the library. */
       key (0x03);

@@ -2,6 +2,16 @@
 
 ## 0.0.46 (not released yet)
 
+- Less memory at 100% and in the loupe: the full-size photo is kept as
+  read, and spots, layers, texture, clarity, dehaze and defringe are
+  worked out for the part looked at only (with a margin as wide as they
+  reach, and every spot that reaches into it with its source), instead
+  of keeping a second, retouched copy of all of it: 72 MB less for a
+  24-megapixel JPEG with any of those, 144 MB for a raw. The pixels are
+  exactly the whole photo's (tested against it: spots chained through
+  each other's sources, painted spots, red eye, layers with clarity,
+  sharpness and ranges, the whole picture's adjustments; 8 and 16
+  bits). retouch_part_make, geom_region16_win, geom_region_rgb8_win.
 - Layers' masks can be kept to some tones or a colour: Tones (above 0
   the lighter parts, below 0 the darker) and Hue with Hue width, under
   each layer's sliders, with soft edges. The layer's line says so ("light

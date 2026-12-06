@@ -12,40 +12,76 @@
 #define PI 3.14159265358979
 #define MASK_GRID_MAX 2048             /* a mask's coverage: cells across the longer side, at most */
 
-/* A picture of w x h, channel values read and written through get and put
-   (0..maxv). */
-typedef struct
+/* A picture's pixels, w x h, channel values 0..maxv: all of a picture of
+   fw x fh (ox = oy = 0), or a part of it, its top left at (ox, oy) (a
+   part: retouch_part_make). get and put go by where a pixel is in the
+   whole picture (the spots work so); the rest go by where it is in the
+   pixels held (lin_px, put_px), and by the whole picture's size and
+   places for what is in fractions of it (shapes, grids, how big things
+   are). */
+typedef struct pic pic;
+struct pic
 {
   int w, h, maxv;
-  double (*get) (const void *img, int w, int x, int y, int c);
-  void (*put) (void *img, int w, int x, int y, int c, double v);
+  int fw, fh, ox, oy;
+  double (*get) (const pic *p, int x, int y, int c);
+  void (*put) (const pic *p, int x, int y, int c, double v);
   void *img;
-} pic;
-
-static double get8 (const void *img, int w, int x, int y, int c)
-{
-  return ((const unsigned char *) img)[((size_t) y * w + x) * 3 + c];
-}
-
-static void put8 (void *img, int w, int x, int y, int c, double v)
-{
-  ((unsigned char *) img)[((size_t) y * w + x) * 3 + c] = (unsigned char) (v < 0 ? 0 : v > 255 ? 255 : v + 0.5);
-}
-
-static double get16 (const void *img, int w, int x, int y, int c)
-{
-  return ((const uint16_t *) img)[((size_t) y * w + x) * 3 + c];
-}
-
-static void put16 (void *img, int w, int x, int y, int c, double v)
-{
-  ((uint16_t *) img)[((size_t) y * w + x) * 3 + c] = (uint16_t) (v < 0 ? 0 : v > 65535 ? 65535 : v + 0.5);
-}
+  const float *haze;                   /* a part: the whole picture's haze colour (dehaze); NULL: found */
+  const unsigned char *spot_on;        /* a part: the spots that reach it (the rest left out); NULL: all */
+};
 
 static int clampi (int v, int lo, int hi)
 {
   return v < lo ? lo : v > hi ? hi : v;
 }
+
+/* (x, y) of the whole picture in the pixels held, kept to them. */
+static inline size_t pic_at (const pic *p, int x, int y)
+{
+  return (size_t) clampi (y - p->oy, 0, p->h - 1) * p->w + clampi (x - p->ox, 0, p->w - 1);
+}
+
+static inline int pic_has (const pic *p, int x, int y)
+{
+  return x >= p->ox && y >= p->oy && x < p->ox + p->w && y < p->oy + p->h;
+}
+
+static double get8 (const pic *p, int x, int y, int c)
+{
+  return ((const unsigned char *) p->img)[pic_at (p, x, y) * 3 + c];
+}
+
+static void put8 (const pic *p, int x, int y, int c, double v)
+{
+  if (pic_has (p, x, y))
+    ((unsigned char *) p->img)[pic_at (p, x, y) * 3 + c] = (unsigned char) (v < 0 ? 0 : v > 255 ? 255 : v + 0.5);
+}
+
+static double get16 (const pic *p, int x, int y, int c)
+{
+  return ((const uint16_t *) p->img)[pic_at (p, x, y) * 3 + c];
+}
+
+static void put16 (const pic *p, int x, int y, int c, double v)
+{
+  if (pic_has (p, x, y))
+    ((uint16_t *) p->img)[pic_at (p, x, y) * 3 + c] = (uint16_t) (v < 0 ? 0 : v > 65535 ? 65535 : v + 0.5);
+}
+
+/* All of a picture. */
+static void pic_whole (pic *p, void *img, int w, int h, int maxv)
+{
+  memset (p, 0, sizeof *p);
+  p->w = p->fw = w;
+  p->h = p->fh = h;
+  p->maxv = maxv;
+  p->get = maxv == 255 ? get8 : get16;
+  p->put = maxv == 255 ? put8 : put16;
+  p->img = img;
+}
+
+#define PIC_LONGER(p) ((p)->fw > (p)->fh ? (p)->fw : (p)->fh)
 
 static double smooth (double m)
 {
@@ -91,9 +127,9 @@ static void sample3 (const pic *p, double x, double y, double out[3])
   for (dy = -1; dy <= 1; dy++)
     for (dx = -1; dx <= 1; dx++)
       {
-        int sx = clampi (cx + dx, 0, p->w - 1), sy = clampi (cy + dy, 0, p->h - 1);
+        int sx = clampi (cx + dx, 0, p->fw - 1), sy = clampi (cy + dy, 0, p->fh - 1);
         for (c = 0; c < 3; c++)
-          out[c] += p->get (p->img, p->w, sx, sy, c);
+          out[c] += p->get (p, sx, sy, c);
       }
   for (c = 0; c < 3; c++)
     out[c] /= 9;
@@ -107,14 +143,14 @@ static int spot_path (const pic *p, const recipe *r, const recipe_spot *s, doubl
   int j, n = s->n >= 2 ? s->n : 1;
   if (n == 1)
     {
-      pts[0] = s->x * p->w;
-      pts[1] = s->y * p->h;
+      pts[0] = s->x * p->fw;
+      pts[1] = s->y * p->fh;
       return 1;
     }
   for (j = 0; j < n; j++)
     {
-      pts[2 * j] = r->spt[s->first + j][0] / 10000.0 * p->w;
-      pts[2 * j + 1] = r->spt[s->first + j][1] / 10000.0 * p->h;
+      pts[2 * j] = r->spt[s->first + j][0] / 10000.0 * p->fw;
+      pts[2 * j + 1] = r->spt[s->first + j][1] / 10000.0 * p->fh;
     }
   return n;
 }
@@ -177,10 +213,10 @@ static int heal_field (field *f, const pic *p, const double *pts, int n, double 
             for (a = bx0; a <= bx0 + f->cs + 1; a += step)
               {
                 int sx = (int) floor (a + ox + 0.5), sy = (int) floor (b + oy + 0.5);
-                if (a < 0 || b < 0 || a >= p->w || b >= p->h || sx < 0 || sy < 0 || sx >= p->w || sy >= p->h)
+                if (a < 0 || b < 0 || a >= p->fw || b >= p->fh || sx < 0 || sy < 0 || sx >= p->fw || sy >= p->fh)
                   continue;
                 for (c = 0; c < 3; c++)
-                  sum[c] += p->get (p->img, p->w, a, b, c) - p->get (p->img, p->w, sx, sy, c);
+                  sum[c] += p->get (p, a, b, c) - p->get (p, sx, sy, c);
                 cnt++;
               }
         }
@@ -278,13 +314,13 @@ static void field_at (const field *f, double x, double y, double out[3])
    aren't red enough, or are bright in all three). */
 static void apply_redeye (const pic *p, const recipe_spot *s)
 {
-  int longer = p->w > p->h ? p->w : p->h, x, y, x0, x1, y0, y1;
-  double R = s->r * longer, cx = s->x * p->w, cy = s->y * p->h, feather = s->f < 0.02f ? 0.02 : s->f;
+  int longer = PIC_LONGER (p), x, y, x0, x1, y0, y1;
+  double R = s->r * longer, cx = s->x * p->fw, cy = s->y * p->fh, feather = s->f < 0.02f ? 0.02 : s->f;
   double inner = R * (1 - feather), mv = p->maxv;
   if (R < 0.75)
     return;
-  x0 = clampi ((int) floor (cx - R), 0, p->w - 1); x1 = clampi ((int) ceil (cx + R), 0, p->w - 1);
-  y0 = clampi ((int) floor (cy - R), 0, p->h - 1); y1 = clampi ((int) ceil (cy + R), 0, p->h - 1);
+  x0 = clampi ((int) floor (cx - R), 0, p->fw - 1); x1 = clampi ((int) ceil (cx + R), 0, p->fw - 1);
+  y0 = clampi ((int) floor (cy - R), 0, p->fh - 1); y1 = clampi ((int) ceil (cy + R), 0, p->fh - 1);
   for (y = y0; y <= y1; y++)
     for (x = x0; x <= x1; x++)
       {
@@ -292,9 +328,9 @@ static void apply_redeye (const pic *p, const recipe_spot *s)
         if (d >= R)
           continue;
         w = d <= inner ? 1 : smooth ((R - d) / (R - inner));
-        rr = p->get (p->img, p->w, x, y, 0) / mv;
-        gg = p->get (p->img, p->w, x, y, 1) / mv;
-        bb = p->get (p->img, p->w, x, y, 2) / mv;
+        rr = p->get (p, x, y, 0) / mv;
+        gg = p->get (p, x, y, 1) / mv;
+        bb = p->get (p, x, y, 2) / mv;
         other = (gg + bb) / 2;
         if (rr <= other || rr < 0.01)
           continue;
@@ -310,17 +346,17 @@ static void apply_redeye (const pic *p, const recipe_spot *s)
           continue;
         rr = rr + (other - rr) * k;
         rr *= 1 - 0.25 * k; gg *= 1 - 0.25 * k; bb *= 1 - 0.25 * k;   /* a pupil is dark */
-        p->put (p->img, p->w, x, y, 0, rr * mv);
-        p->put (p->img, p->w, x, y, 1, gg * mv);
-        p->put (p->img, p->w, x, y, 2, bb * mv);
+        p->put (p, x, y, 0, rr * mv);
+        p->put (p, x, y, 1, gg * mv);
+        p->put (p, x, y, 2, bb * mv);
       }
 }
 
 static void apply_spot (const pic *p, const recipe *r, const recipe_spot *s)
 {
   double pts[RECIPE_STROKE_MAX * 2];  /* (not static: worker threads, MT) */
-  int longer = p->w > p->h ? p->w : p->h, n, x0, x1, y0, y1, x, y, c, bw, bh, j;
-  double R = s->r * longer, ox = (s->sx - s->x) * p->w, oy = (s->sy - s->y) * p->h;
+  int longer = PIC_LONGER (p), n, x0, x1, y0, y1, x, y, c, bw, bh, j;
+  double R = s->r * longer, ox = (s->sx - s->x) * p->fw, oy = (s->sy - s->y) * p->fh;
   double feather = s->f < 0.02f ? 0.02 : s->f, inner;
   unsigned char *m;
   size_t count = 0, at;
@@ -343,8 +379,8 @@ static void apply_spot (const pic *p, const recipe *r, const recipe_spot *s)
         mx0 = pts[2 * j] < mx0 ? pts[2 * j] : mx0; mx1 = pts[2 * j] > mx1 ? pts[2 * j] : mx1;
         my0 = pts[2 * j + 1] < my0 ? pts[2 * j + 1] : my0; my1 = pts[2 * j + 1] > my1 ? pts[2 * j + 1] : my1;
       }
-    x0 = clampi ((int) floor (mx0 - R), 0, p->w - 1); x1 = clampi ((int) ceil (mx1 + R), 0, p->w - 1);
-    y0 = clampi ((int) floor (my0 - R), 0, p->h - 1); y1 = clampi ((int) ceil (my1 + R), 0, p->h - 1);
+    x0 = clampi ((int) floor (mx0 - R), 0, p->fw - 1); x1 = clampi ((int) ceil (mx1 + R), 0, p->fw - 1);
+    y0 = clampi ((int) floor (my0 - R), 0, p->fh - 1); y1 = clampi ((int) ceil (my1 + R), 0, p->fh - 1);
   }
   bw = x1 - x0 + 1;
   bh = y1 - y0 + 1;
@@ -383,10 +419,10 @@ static void apply_spot (const pic *p, const recipe *r, const recipe_spot *s)
     for (x = x0; x <= x1; x++)
       if (m[(size_t) (y - y0) * bw + (x - x0)])
         {
-          int sx = clampi ((int) floor (x + ox + 0.5), 0, p->w - 1), sy = clampi ((int) floor (y + oy + 0.5), 0, p->h - 1);
+          int sx = clampi ((int) floor (x + ox + 0.5), 0, p->fw - 1), sy = clampi ((int) floor (y + oy + 0.5), 0, p->fh - 1);
           where[count] = (y - y0) * bw + (x - x0);
           for (c = 0; c < 3; c++)
-            patch[count * 3 + c] = (float) p->get (p->img, p->w, sx, sy, c);
+            patch[count * 3 + c] = (float) p->get (p, sx, sy, c);
           count++;
         }
   for (at = 0; at < count; at++)
@@ -397,8 +433,8 @@ static void apply_spot (const pic *p, const recipe *r, const recipe_spot *s)
         field_at (&f, px, py, add);
       for (c = 0; c < 3; c++)
         {
-          double orig = p->get (p->img, p->w, px, py, c), fill = patch[at * 3 + c] + add[c];
-          p->put (p->img, p->w, px, py, c, orig + (fill - orig) * k);
+          double orig = p->get (p, px, py, c), fill = patch[at * 3 + c] + add[c];
+          p->put (p, px, py, c, orig + (fill - orig) * k);
         }
     }
 out:
@@ -626,13 +662,27 @@ float retouch_mask_at (const recipe *r, int mi, int w, int h, float u, float v)
   return (float) m;
 }
 
-/* A mask's coverage on a grid of gw x gh cells, each g x g pixels; 65535 = all. */
-typedef struct { int g, gw, gh; uint16_t *v; } mgrid;
+/* A grid of cells g x g pixels over the picture, gw x gh of them from
+   cell (gx0, gy0) (a part of a picture: only the cells over it; cell
+   (i, j) covers pixels i * g to (i + 1) * g - 1 of the whole picture);
+   for a mask, its coverage (65535 = all). */
+typedef struct { int g, gx0, gy0, gw, gh; uint16_t *v; } mgrid;
 
-static int mask_grid (mgrid *G, const recipe *r, int mi, int w, int h)
+/* The cells over the pixels held. */
+static void grid_over (mgrid *G, const pic *p, int g)
+{
+  G->g = g < 1 ? 1 : g;
+  G->gx0 = p->ox / G->g;
+  G->gy0 = p->oy / G->g;
+  G->gw = (p->ox + p->w - 1) / G->g - G->gx0 + 1;
+  G->gh = (p->oy + p->h - 1) / G->g - G->gy0 + 1;
+  G->v = NULL;
+}
+
+static int mask_grid (mgrid *G, const recipe *r, int mi, const pic *p)
 {
   const recipe_mask *mk = &r->mask[mi];
-  int longer = w > h ? w : h, i, j, k;
+  int w = p->fw, h = p->fh, longer = w > h ? w : h, i, j, k, g;
   shape S;
   double band = 1e30;                  /* the narrowest part that fades, in pixels */
   shape_prep (&S, mk, w, h);
@@ -645,11 +695,10 @@ static int mask_grid (mgrid *G, const recipe *r, int mi, int w, int h)
         double R = r->stroke[k].r * longer * (r->stroke[k].f < 0.02f ? 0.02 : r->stroke[k].f);
         band = R < band ? R : band;
       }
-  G->g = (longer + MASK_GRID_MAX - 1) / MASK_GRID_MAX;
-  if (band < 1e29 && (int) (band / 4) > G->g)
-    G->g = (int) (band / 4);
-  G->gw = (w + G->g - 1) / G->g;
-  G->gh = (h + G->g - 1) / G->g;
+  g = (longer + MASK_GRID_MAX - 1) / MASK_GRID_MAX;
+  if (band < 1e29 && (int) (band / 4) > g)
+    g = (int) (band / 4);
+  grid_over (G, p, g);
   if (!(G->v = malloc (sizeof *G->v * (size_t) G->gw * G->gh)))
     return -1;
   if (S.none)
@@ -661,7 +710,7 @@ static int mask_grid (mgrid *G, const recipe *r, int mi, int w, int h)
   else
     for (j = 0; j < G->gh; j++)
       for (i = 0; i < G->gw; i++)
-        G->v[(size_t) j * G->gw + i] = (uint16_t) (65535 * shape_eval (&S, (i + 0.5) * G->g, (j + 0.5) * G->g) + 0.5);
+        G->v[(size_t) j * G->gw + i] = (uint16_t) (65535 * shape_eval (&S, (G->gx0 + i + 0.5) * G->g, (G->gy0 + j + 0.5) * G->g) + 0.5);
   /* The strokes on it, in the order painted. */
   for (k = 0; k < r->nstrokes; k++)
     {
@@ -676,8 +725,14 @@ static int mask_grid (mgrid *G, const recipe *r, int mi, int w, int h)
           mx0 = px < mx0 ? px : mx0; mx1 = px > mx1 ? px : mx1;
           my0 = py < my0 ? py : my0; my1 = py > my1 ? py : my1;
         }
-      c0 = clampi ((int) floor ((mx0 - R) / G->g), 0, G->gw - 1); c1 = clampi ((int) ceil ((mx1 + R) / G->g), 0, G->gw - 1);
-      r0 = clampi ((int) floor ((my0 - R) / G->g), 0, G->gh - 1); r1 = clampi ((int) ceil ((my1 + R) / G->g), 0, G->gh - 1);
+      /* (cells of the whole picture's grid, kept to those held) */
+      if ((int) ceil ((mx1 + R) / G->g) < G->gx0 || (int) floor ((mx0 - R) / G->g) > G->gx0 + G->gw - 1
+          || (int) ceil ((my1 + R) / G->g) < G->gy0 || (int) floor ((my0 - R) / G->g) > G->gy0 + G->gh - 1)
+        continue;
+      c0 = clampi ((int) floor ((mx0 - R) / G->g), G->gx0, G->gx0 + G->gw - 1);
+      c1 = clampi ((int) ceil ((mx1 + R) / G->g), G->gx0, G->gx0 + G->gw - 1);
+      r0 = clampi ((int) floor ((my0 - R) / G->g), G->gy0, G->gy0 + G->gh - 1);
+      r1 = clampi ((int) ceil ((my1 + R) / G->g), G->gy0, G->gy0 + G->gh - 1);
       {
         /* The distance to the path at each cell: each segment only where
            it reaches (within R), the nearest kept. */
@@ -710,7 +765,7 @@ static int mask_grid (mgrid *G, const recipe *r, int mi, int w, int h)
           for (i = c0; i <= c1; i++)
             {
               double best = dist[(size_t) (j - r0) * bw + (i - c0)], s, m;
-              uint16_t *gp = &G->v[(size_t) j * G->gw + i];
+              uint16_t *gp = &G->v[(size_t) (j - G->gy0) * G->gw + (i - G->gx0)];
               if (best >= R)
                 continue;
               s = st->amount * smooth (best <= inner ? 1 : (R - best) / (R - inner));
@@ -731,15 +786,16 @@ static int mask_grid (mgrid *G, const recipe *r, int mi, int w, int h)
    rows of cells blended (once a row), so a pixel is one blend. */
 typedef struct
 {
-  int g, gw, gh, n;
+  int g, gy0, gw, gh, n;
   int *i0, *i1;
   float *fx, *line;
 } gsampler;
 
-static int gs_init (gsampler *s, int g, int gw, int gh, int x0, int n)
+/* For pixels x0..x0+n-1 of the whole picture, of G's grid. */
+static int gs_init (gsampler *s, const mgrid *G, int x0, int n)
 {
-  int x;
-  s->g = g; s->gw = gw; s->gh = gh; s->n = n;
+  int x, g = G->g, gw = G->gw, gh = G->gh;
+  s->g = g; s->gy0 = G->gy0; s->gw = gw; s->gh = gh; s->n = n;
   s->i0 = malloc (sizeof *s->i0 * (size_t) n);
   s->i1 = malloc (sizeof *s->i1 * (size_t) n);
   s->fx = malloc (sizeof *s->fx * (size_t) n);
@@ -748,7 +804,7 @@ static int gs_init (gsampler *s, int g, int gw, int gh, int x0, int n)
     return -1;
   for (x = 0; x < n; x++)
     {
-      double gx = (x0 + x + 0.5) / g - 0.5, f;
+      double gx = (x0 + x + 0.5) / g - 0.5 - G->gx0, f;
       int i;
       gx = gx < 0 ? 0 : gx;
       i = (int) gx;
@@ -767,10 +823,10 @@ static void gs_free (gsampler *s)
   s->i0 = s->i1 = NULL; s->fx = s->line = NULL;
 }
 
-/* Row y's two rows of cells and how far between. */
+/* Row y's (of the whole picture) two rows of cells and how far between. */
 static void gs_rows (const gsampler *s, int y, int *j0, int *j1, float *fy)
 {
-  double gy = (y + 0.5) / s->g - 0.5, f;
+  double gy = (y + 0.5) / s->g - 0.5 - s->gy0, f;
   int j;
   gy = gy < 0 ? 0 : gy;
   j = (int) gy;
@@ -818,9 +874,10 @@ static void gs_rowf (const gsampler *s, const float *v, int y, float *out)
   gs_across (s, out);
 }
 
-/* A mask's coverage of a w x h picture, a row at a time: a gradient or
+/* A mask's coverage of the pixels held, a row at a time: a gradient or
    oval without strokes found at each pixel from its shape, anything else
-   from its grid. x0..x1, y0..y1: the part it covers (none if x1 < x0). */
+   from its grid. x0..x1, y0..y1: the part it covers, in the whole
+   picture's pixels (none if x1 < x0). */
 typedef struct
 {
   int direct, x0, x1, y0, y1;
@@ -836,12 +893,13 @@ static void cover_free (cover *C)
   gs_free (&C->s);
 }
 
-static int cover_make (cover *C, const recipe *r, int mi, int w, int h)
+static int cover_make (cover *C, const recipe *r, int mi, const pic *p)
 {
   const recipe_mask *mk = &r->mask[mi];
-  int i, x, y;
+  int i, x, y, w = p->fw, h = p->fh;
+  int lx = p->ox, hx_ = p->ox + p->w - 1, ly = p->oy, hy_ = p->oy + p->h - 1;   /* the pixels held */
   memset (C, 0, sizeof *C);
-  C->x0 = 0; C->x1 = w - 1; C->y0 = 0; C->y1 = h - 1;
+  C->x0 = lx; C->x1 = hx_; C->y0 = ly; C->y1 = hy_;
   C->direct = mk->kind == MASK_GRADIENT || mk->kind == MASK_RADIAL;
   for (i = 0; i < r->nstrokes && C->direct; i++)
     if (r->stroke[i].mask == mi && r->stroke[i].n > 0 && r->stroke[i].amount > 0)
@@ -856,14 +914,15 @@ static int cover_make (cover *C, const recipe *r, int mi, int w, int h)
           /* the turned oval's box */
           double hx = sqrt (C->S.rx * C->S.cs * C->S.rx * C->S.cs + C->S.ry * C->S.sn * C->S.ry * C->S.sn);
           double hy = sqrt (C->S.rx * C->S.sn * C->S.rx * C->S.sn + C->S.ry * C->S.cs * C->S.ry * C->S.cs);
-          C->x0 = clampi ((int) floor (C->S.cx - hx) - 1, 0, w - 1); C->x1 = clampi ((int) ceil (C->S.cx + hx) + 1, 0, w - 1);
-          C->y0 = clampi ((int) floor (C->S.cy - hy) - 1, 0, h - 1); C->y1 = clampi ((int) ceil (C->S.cy + hy) + 1, 0, h - 1);
-          if (C->S.cx + hx < 0 || C->S.cx - hx > w || C->S.cy + hy < 0 || C->S.cy - hy > h)
+          C->x0 = clampi ((int) floor (C->S.cx - hx) - 1, lx, hx_); C->x1 = clampi ((int) ceil (C->S.cx + hx) + 1, lx, hx_);
+          C->y0 = clampi ((int) floor (C->S.cy - hy) - 1, ly, hy_); C->y1 = clampi ((int) ceil (C->S.cy + hy) + 1, ly, hy_);
+          if (C->S.cx + hx < 0 || C->S.cx - hx > w || C->S.cy + hy < 0 || C->S.cy - hy > h
+              || C->S.cx + hx + 1 < lx || C->S.cx - hx - 1 > hx_ || C->S.cy + hy + 1 < ly || C->S.cy - hy - 1 > hy_)
             C->x1 = -1;
         }
       return 0;
     }
-  if (mask_grid (&C->G, r, mi, w, h))
+  if (mask_grid (&C->G, r, mi, p))
     return -1;
   {
     mgrid *G = &C->G;
@@ -880,15 +939,15 @@ static int cover_make (cover *C, const recipe *r, int mi, int w, int h)
         C->x1 = -1;
         return 0;
       }
-    C->x0 = clampi ((gx0 - 1) * G->g, 0, w - 1); C->x1 = clampi ((gx1 + 2) * G->g, 0, w - 1);
-    C->y0 = clampi ((gy0 - 1) * G->g, 0, h - 1); C->y1 = clampi ((gy1 + 2) * G->g, 0, h - 1);
-    if (G->g > 1 && gs_init (&C->s, G->g, G->gw, G->gh, C->x0, C->x1 - C->x0 + 1))
+    C->x0 = clampi ((G->gx0 + gx0 - 1) * G->g, lx, hx_); C->x1 = clampi ((G->gx0 + gx1 + 2) * G->g, lx, hx_);
+    C->y0 = clampi ((G->gy0 + gy0 - 1) * G->g, ly, hy_); C->y1 = clampi ((G->gy0 + gy1 + 2) * G->g, ly, hy_);
+    if (G->g > 1 && gs_init (&C->s, G, C->x0, C->x1 - C->x0 + 1))
       return -1;
   }
   return 0;
 }
 
-/* Row y's coverage, x0..x1, into out. */
+/* Row y's coverage (of the whole picture), x0..x1, into out. */
 static void cover_row (const cover *C, int y, float *out)
 {
   int n = C->x1 - C->x0 + 1, x;
@@ -896,7 +955,7 @@ static void cover_row (const cover *C, int y, float *out)
     shape_row (&C->S, y, C->x0, n, out);
   else if (C->G.g == 1)
     {
-      const uint16_t *v = C->G.v + (size_t) y * C->G.gw + C->x0;
+      const uint16_t *v = C->G.v + (size_t) (y - C->G.gy0) * C->G.gw + (C->x0 - C->G.gx0);
       for (x = 0; x < n; x++)
         out[x] = v[x] * (1.0f / 65535);
     }
@@ -909,7 +968,7 @@ static void cover_row (const cover *C, int y, float *out)
    clarity, 0.3% for texture). */
 static float *clarity_map (const pic *p, const mgrid *G, double frac)
 {
-  int i, j, pass, longer = p->w > p->h ? p->w : p->h, rad;
+  int i, j, pass, longer = PIC_LONGER (p), rad;
   float *a = malloc (sizeof *a * (size_t) G->gw * G->gh), *t = malloc (sizeof *t * (size_t) (G->gw > G->gh ? G->gw : G->gh));
   if (!a || !t)
     {
@@ -921,12 +980,15 @@ static float *clarity_map (const pic *p, const mgrid *G, double frac)
     for (i = 0; i < G->gw; i++)
       {
         /* A few pixels of the cell. */
-        int x0 = i * G->g, y0 = j * G->g, step = G->g > 2 ? G->g / 2 : 1, x, y, n = 0;
+        int x0 = (G->gx0 + i) * G->g, y0 = (G->gy0 + j) * G->g, step = G->g > 2 ? G->g / 2 : 1, x, y, n = 0;
         double s = 0;
-        for (y = y0; y < y0 + G->g && y < p->h; y += step)
-          for (x = x0; x < x0 + G->g && x < p->w; x += step)
+        for (y = y0; y < y0 + G->g && y < p->fh; y += step)
+          for (x = x0; x < x0 + G->g && x < p->fw; x += step)
             {
-              size_t at = ((size_t) y * p->w + x) * 3;
+              size_t at;
+              if (!pic_has (p, x, y))
+                continue;
+              at = pic_at (p, x, y) * 3;
               float l = 0.2126f * lin_px (p, at) + 0.7152f * lin_px (p, at + 1) + 0.0722f * lin_px (p, at + 2);
               s += l > 0 ? sqrtf (l) : 0;
               n++;
@@ -1225,20 +1287,18 @@ static void apply_mask (const pic *p, const recipe *r, int mi)
   for (i = 0; i < 3; i++)
     for (x = 0; x <= 1024; x++)
       gain[i][x] = (float) pow (2.0, x / 1024.0 * (mk->v[M_EV] + wb[i]));
-  if (cover_make (&V, r, mi, p->w, p->h) || V.x1 < 0)
+  if (cover_make (&V, r, mi, p) || V.x1 < 0)
     goto out;
-  x0 = V.x0; x1 = V.x1; y0 = V.y0; y1 = V.y1;
+  /* (from here, in the pixels held; the coverage and grids by the whole picture's rows) */
+  x0 = V.x0 - p->ox; x1 = V.x1 - p->ox; y0 = V.y0 - p->oy; y1 = V.y1 - p->oy;
   bw = x1 - x0 + 1;
   /* Clarity's surroundings (a blur of about 1.5% of the longer side) on
      a grid of their own, at most 512 cells across: no finer is needed. */
   if (tone && mk->v[M_CLARITY] != 0)
     {
-      int longer = p->w > p->h ? p->w : p->h, cg = (longer + 511) / 512;
-      C.g = cg;
-      C.gw = (p->w + C.g - 1) / C.g;
-      C.gh = (p->h + C.g - 1) / C.g;
-      C.v = NULL;
-      if (!(cmap = clarity_map (p, &C, 0.015)) || gs_init (&cs, C.g, C.gw, C.gh, x0, bw))
+      int longer = PIC_LONGER (p), cg = (longer + 511) / 512;
+      grid_over (&C, p, cg);
+      if (!(cmap = clarity_map (p, &C, 0.015)) || gs_init (&cs, &C, x0 + p->ox, bw))
         goto out;
     }
   /* Sharpness looks at the next pixels as they were: three rows of their
@@ -1258,10 +1318,10 @@ static void apply_mask (const pic *p, const recipe *r, int mi)
         light_row (p, y + 1, x0, bw, ROW (y + 1));
       /* This row's coverage (and surroundings, for clarity), kept to the
          tones and colours the layer is for. */
-      cover_row (&V, y, mrow);
+      cover_row (&V, y + p->oy, mrow);
       range_row (p, mk, y, x0, x1, mrow);
       if (cmap)
-        gs_rowf (&cs, cmap, y, pb_row);
+        gs_rowf (&cs, cmap, y + p->oy, pb_row);
       x = x0;
 #if defined(__arm__)
       if (simd_neon ())
@@ -1334,10 +1394,7 @@ out:
 /* A grid of cells g x g over the picture, for the maps below. */
 static void grid_of (mgrid *G, const pic *p, double cell)
 {
-  G->g = cell < 1 ? 1 : (int) cell;
-  G->gw = (p->w + G->g - 1) / G->g;
-  G->gh = (p->h + G->g - 1) / G->g;
-  G->v = NULL;
+  grid_over (G, p, cell < 1 ? 1 : (int) cell);
 }
 
 /* Texture and clarity: each pixel's lightness as seen pushed away from
@@ -1347,7 +1404,7 @@ static void grid_of (mgrid *G, const pic *p, double cell)
 static void apply_presence (const pic *p, const recipe *r)
 {
   float kt = r->v[P_TEXTURE] / 100.0f * 0.9f, kc = r->v[P_CLARITY] / 100.0f * 0.8f;
-  int longer = p->w > p->h ? p->w : p->h, x, y;
+  int longer = PIC_LONGER (p), x, y;
   mgrid Gc, Gt;
   gsampler sc, st;
   float *mc = NULL, *mt = NULL, *rc = NULL, *rt = NULL;
@@ -1358,23 +1415,23 @@ static void apply_presence (const pic *p, const recipe *r)
   if (kc != 0)
     {
       grid_of (&Gc, p, (longer + 511) / 512);
-      if (!(mc = clarity_map (p, &Gc, 0.015)) || gs_init (&sc, Gc.g, Gc.gw, Gc.gh, 0, p->w)
+      if (!(mc = clarity_map (p, &Gc, 0.015)) || gs_init (&sc, &Gc, p->ox, p->w)
           || !(rc = malloc (sizeof *rc * (size_t) p->w)))
         goto out;
     }
   if (kt != 0)
     {
       grid_of (&Gt, p, 0.003 * longer / 2);
-      if (!(mt = clarity_map (p, &Gt, 0.003)) || gs_init (&st, Gt.g, Gt.gw, Gt.gh, 0, p->w)
+      if (!(mt = clarity_map (p, &Gt, 0.003)) || gs_init (&st, &Gt, p->ox, p->w)
           || !(rt = malloc (sizeof *rt * (size_t) p->w)))
         goto out;
     }
   for (y = 0; y < p->h; y++)
     {
       if (mc)
-        gs_rowf (&sc, mc, y, rc);
+        gs_rowf (&sc, mc, y + p->oy, rc);
       if (mt)
-        gs_rowf (&st, mt, y, rt);
+        gs_rowf (&st, mt, y + p->oy, rt);
       for (x = 0; x < p->w; x++)
         {
           size_t at = ((size_t) y * p->w + x) * 3;
@@ -1441,10 +1498,93 @@ static void box_grid (float *a, int w, int h, int rad, float *t)
    "fast guided filter"), so no halo is left round a tree against the
    sky. Each pixel is then the scene with the haze taken away:
    (I - A) / t + A. Less than 0 adds haze instead. */
+/* Dehaze's cells: each one's colour (a few of its pixels, those held). */
+static void haze_cells (const pic *p, const mgrid *G, float *cell)
+{
+  int i, j, x, y, c;
+  for (j = 0; j < G->gh; j++)
+    for (i = 0; i < G->gw; i++)
+      {
+        int x0 = (G->gx0 + i) * G->g, y0 = (G->gy0 + j) * G->g, step = G->g > 2 ? G->g / 2 : 1, m = 0;
+        double s[3] = { 0, 0, 0 };
+        for (y = y0; y < y0 + G->g && y < p->fh; y += step)
+          for (x = x0; x < x0 + G->g && x < p->fw; x += step)
+            {
+              size_t at;
+              if (!pic_has (p, x, y))
+                continue;
+              at = pic_at (p, x, y) * 3;
+              for (c = 0; c < 3; c++)
+                s[c] += lin_px (p, at + c);
+              m++;
+            }
+        for (c = 0; c < 3; c++)
+          cell[3 * ((size_t) j * G->gw + i) + c] = (float) (m ? s[c] / m : 0);
+      }
+}
+
+/* The dark channel of the cells, the least round each (2 cells each way), into mP (dk: room). */
+static void haze_dark (const float *cell, int gw, int gh, float *dk, float *mP)
+{
+  int i, j, k, n = gw * gh;
+  for (k = 0; k < n; k++)
+    {
+      const float *v = cell + 3 * (size_t) k;
+      dk[k] = v[0] < v[1] ? (v[0] < v[2] ? v[0] : v[2]) : (v[1] < v[2] ? v[1] : v[2]);
+    }
+  for (j = 0; j < gh; j++)
+    for (i = 0; i < gw; i++)
+      {
+        float m = 1e9f;
+        int a, b;
+        for (b = j - 2; b <= j + 2; b++)
+          for (a = i - 2; a <= i + 2; a++)
+            if (a >= 0 && b >= 0 && a < gw && b < gh && dk[(size_t) b * gw + a] < m)
+              m = dk[(size_t) b * gw + a];
+        mP[(size_t) j * gw + i] = m;
+      }
+}
+
+/* The haze's colour: the brightest of the haziest 0.5% of cells. -1 for no memory. */
+static int haze_colour (const float *cell, const float *mP, int n, float A[3])
+{
+  int top = n / 200 > 1 ? n / 200 : 1, k, i, c;
+  float lim;
+  float *sorted = malloc (sizeof *sorted * (size_t) (n > 0 ? n : 1));
+  A[0] = A[1] = A[2] = 0;
+  if (!sorted)
+    return -1;
+  memcpy (sorted, mP, sizeof *sorted * (size_t) n);
+  /* the top-th largest, by selection (n is small) */
+  for (k = 0; k < top; k++)
+    {
+      int best = k;
+      for (i = k + 1; i < n; i++)
+        if (sorted[i] > sorted[best])
+          best = i;
+      lim = sorted[best]; sorted[best] = sorted[k]; sorted[k] = lim;
+    }
+  lim = sorted[top - 1];
+  free (sorted);
+  for (k = 0, i = 0; k < n; k++)
+    if (mP[k] >= lim)
+      {
+        float l = 0.2126f * cell[3 * k] + 0.7152f * cell[3 * k + 1] + 0.0722f * cell[3 * k + 2];
+        float al = 0.2126f * A[0] + 0.7152f * A[1] + 0.0722f * A[2];
+        if (!i || l > al)
+          for (c = 0; c < 3; c++)
+            A[c] = cell[3 * k + c];
+        i++;
+      }
+  for (c = 0; c < 3; c++)
+    A[c] = A[c] < 0.05f ? 0.05f : A[c];
+  return 0;
+}
+
 static void apply_dehaze (const pic *p, const recipe *r)
 {
   double amt = r->v[P_DEHAZE] / 100.0;
-  int longer = p->w > p->h ? p->w : p->h, i, j, x, y, n, c, gw, gh, top, k;
+  int longer = PIC_LONGER (p), i, j, x, y, n, c, gw, gh, k;
   mgrid G;
   float *cell = NULL, *dk = NULL, *mI = NULL, *mP = NULL, *mIP = NULL, *mII = NULL, *t = NULL, *ra = NULL, *rb = NULL;
   float A[3] = { 0, 0, 0 };
@@ -1467,68 +1607,18 @@ static void apply_dehaze (const pic *p, const recipe *r)
   rb = malloc (sizeof *rb * (size_t) p->w);
   if (!cell || !dk || !mI || !mP || !mIP || !mII || !t || !ra || !rb)
     goto out;
-  /* Each cell's colour (a few of its pixels). */
-  for (j = 0; j < gh; j++)
-    for (i = 0; i < gw; i++)
-      {
-        int x0 = i * G.g, y0 = j * G.g, step = G.g > 2 ? G.g / 2 : 1, m = 0;
-        double s[3] = { 0, 0, 0 };
-        for (y = y0; y < y0 + G.g && y < p->h; y += step)
-          for (x = x0; x < x0 + G.g && x < p->w; x += step, m++)
-            for (c = 0; c < 3; c++)
-              s[c] += lin_px (p, ((size_t) y * p->w + x) * 3 + c);
-        for (c = 0; c < 3; c++)
-          cell[3 * ((size_t) j * gw + i) + c] = (float) (m ? s[c] / m : 0);
-      }
-  /* The dark channel, the least round each cell (2 cells each way). */
-  for (k = 0; k < n; k++)
+  haze_cells (p, &G, cell);
+  /* The haze's colour: the whole picture's (a part is given it). */
+  if (p->haze)
+    for (c = 0; c < 3; c++)
+      A[c] = p->haze[c];
+  else
     {
-      const float *v = cell + 3 * (size_t) k;
-      dk[k] = v[0] < v[1] ? (v[0] < v[2] ? v[0] : v[2]) : (v[1] < v[2] ? v[1] : v[2]);
+      haze_dark (cell, gw, gh, dk, mP);
+      if (haze_colour (cell, mP, n, A))
+        goto out;
     }
-  for (j = 0; j < gh; j++)
-    for (i = 0; i < gw; i++)
-      {
-        float m = 1e9f;
-        int a, b;
-        for (b = j - 2; b <= j + 2; b++)
-          for (a = i - 2; a <= i + 2; a++)
-            if (a >= 0 && b >= 0 && a < gw && b < gh && dk[(size_t) b * gw + a] < m)
-              m = dk[(size_t) b * gw + a];
-        mP[(size_t) j * gw + i] = m;
-      }
-  /* The haze's colour: the brightest of the haziest 0.5% of cells. */
-  top = n / 200 > 1 ? n / 200 : 1;
-  {
-    float lim;
-    float *sorted = malloc (sizeof *sorted * (size_t) n);
-    if (!sorted)
-      goto out;
-    memcpy (sorted, mP, sizeof *sorted * (size_t) n);
-    /* the top-th largest, by selection (n is small) */
-    for (k = 0; k < top; k++)
-      {
-        int best = k;
-        for (i = k + 1; i < n; i++)
-          if (sorted[i] > sorted[best])
-            best = i;
-        lim = sorted[best]; sorted[best] = sorted[k]; sorted[k] = lim;
-      }
-    lim = sorted[top - 1];
-    free (sorted);
-    for (k = 0, i = 0; k < n; k++)
-      if (mP[k] >= lim)
-        {
-          float l = 0.2126f * cell[3 * k] + 0.7152f * cell[3 * k + 1] + 0.0722f * cell[3 * k + 2];
-          float al = 0.2126f * A[0] + 0.7152f * A[1] + 0.0722f * A[2];
-          if (!i || l > al)
-            for (c = 0; c < 3; c++)
-              A[c] = cell[3 * k + c];
-          i++;
-        }
-  }
-  for (c = 0; c < 3; c++)
-    A[c] = A[c] < 0.05f ? 0.05f : A[c];
+
   if (amt < 0)
     {
       /* Haze added: the scene part of the way to the haze's colour. */
@@ -1582,12 +1672,12 @@ static void apply_dehaze (const pic *p, const recipe *r)
     }
   box_grid (mIP, gw, gh, 4, t);
   box_grid (mII, gw, gh, 4, t);
-  if (gs_init (&sa, G.g, gw, gh, 0, p->w))
+  if (gs_init (&sa, &G, p->ox, p->w))
     goto out;
   for (y = 0; y < p->h; y++)
     {
-      gs_rowf (&sa, mIP, y, ra);
-      gs_rowf (&sa, mII, y, rb);
+      gs_rowf (&sa, mIP, y + p->oy, ra);
+      gs_rowf (&sa, mII, y + p->oy, rb);
       for (x = 0; x < p->w; x++)
         {
           size_t at = ((size_t) y * p->w + x) * 3;
@@ -1615,7 +1705,7 @@ out:
 static void apply_defringe (const pic *p, const recipe *r)
 {
   float amt = r->v[P_DEFRINGE] / 100.0f;
-  int longer = p->w > p->h ? p->w : p->h, R, x, y, k, nr;
+  int longer = PIC_LONGER (p), R, x, y, k, nr;
   float *ring = NULL, *hmax = NULL, *hmin = NULL;
   if (amt <= 0)
     return;
@@ -1718,7 +1808,8 @@ static void apply_part (pic *p, const recipe *r, int spots, int m0, int m1)
   int i;
   if (spots)
     for (i = 0; i < r->nspots; i++)
-      apply_spot (p, r, &r->spot[i]);
+      if (!p->spot_on || p->spot_on[i])
+        apply_spot (p, r, &r->spot[i]);
   tables ();
   if (spots)
     {
@@ -1734,39 +1825,231 @@ static void apply_part (pic *p, const recipe *r, int spots, int m0, int m1)
 
 void retouch_rgb8 (unsigned char *rgb, int w, int h, const recipe *r)
 {
-  pic p = { w, h, 255, get8, put8, rgb };
+  pic p;
+  pic_whole (&p, rgb, w, h, 255);
   if (retouch_needed (r) && w > 0 && h > 0)
     apply_part (&p, r, 1, 0, r->nmasks);
 }
 
 void retouch_lin (uint16_t *lin, int w, int h, const recipe *r)
 {
-  pic p = { w, h, 65535, get16, put16, lin };
+  pic p;
+  pic_whole (&p, lin, w, h, 65535);
   if (retouch_needed (r) && w > 0 && h > 0)
     apply_part (&p, r, 1, 0, r->nmasks);
 }
 
+/* --- A part of a picture, retouched as the whole would be */
+
+void retouch_whole_find (retouch_whole *wh, const void *img, int maxv, int w, int h)
+{
+  pic p;
+  mgrid G;
+  int longer = w > h ? w : h, n;
+  float *cell, *dk, *mP;
+  memset (wh, 0, sizeof *wh);
+  if (!img || w <= 0 || h <= 0)
+    return;
+  tables ();
+  pic_whole (&p, (void *) img, w, h, maxv);
+  grid_of (&G, &p, (longer + 255) / 256);
+  n = G.gw * G.gh;
+  cell = malloc (sizeof *cell * (size_t) n * 3);
+  dk = malloc (sizeof *dk * (size_t) n);
+  mP = malloc (sizeof *mP * (size_t) n);
+  if (cell && dk && mP)
+    {
+      haze_cells (&p, &G, cell);
+      haze_dark (cell, G.gw, G.gh, dk, mP);
+      wh->found = haze_colour (cell, mP, n, wh->haze) == 0;
+    }
+  free (cell);
+  free (dk);
+  free (mP);
+}
+
+/* How far a clarity-like blur of frac of the longer side reaches, in
+   pixels (its grid's cells, three box passes each way, and a cell more
+   for blending between them). */
+static double blur_reach (int longer, int g, double frac)
+{
+  int rad;
+  g = g < 1 ? 1 : g;
+  rad = (int) lround (frac * longer / g / 1.7);
+  rad = rad < 1 ? 1 : rad;
+  return (3.0 * rad + 2) * g;
+}
+
+int retouch_part_margin (const recipe *r, int fw, int fh)
+{
+  int longer = fw > fh ? fw : fh, i;
+  double m = 0;
+  if (r->v[P_DEFRINGE] > 0)
+    {
+      int R = (int) lround (0.0015 * longer);
+      m += 2 * (R < 3 ? 3 : R) + 2;
+    }
+  if (r->v[P_DEHAZE] != 0)
+    m += 12.0 * ((longer + 255) / 256);     /* the dark channel's 2 cells, the guided filter's 4 and 4, blending */
+  if (r->v[P_CLARITY] != 0)
+    m += blur_reach (longer, (longer + 511) / 512, 0.015);
+  if (r->v[P_TEXTURE] != 0)
+    m += blur_reach (longer, (int) (0.003 * longer / 2), 0.003);
+  for (i = 0; i < r->nmasks; i++)
+    if (!r->mask[i].off)
+      {
+        if (r->mask[i].v[M_CLARITY] != 0)
+          m += blur_reach (longer, (longer + 511) / 512, 0.015);
+        if (r->mask[i].v[M_SHARPNESS] != 0 || tone_used (&r->mask[i]))
+          m += 2;
+      }
+  return (int) ceil (m * 1.25) + 8;
+}
+
+/* What a spot reads and writes (whole-picture pixels, x0 y0 x1 y1): d its
+   own place, its edge round it (healing), s where it's taken from; 0 if
+   it takes from nowhere (red eye). */
+static int spot_reach (const recipe *r, const recipe_spot *sp, int fw, int fh, double d[4], double s[4])
+{
+  double pts[RECIPE_STROKE_MAX * 2], R, cs, pad, ox, oy;
+  int longer = fw > fh ? fw : fh, n, j;
+  pic q;
+  memset (&q, 0, sizeof q);
+  q.fw = fw;
+  q.fh = fh;
+  R = sp->r * longer;
+  cs = floor (R / 5) < 1 ? 1 : floor (R / 5);
+  n = spot_path (&q, r, sp, pts);
+  d[0] = d[1] = 1e30;
+  d[2] = d[3] = -1e30;
+  for (j = 0; j < n; j++)
+    {
+      d[0] = pts[2 * j] < d[0] ? pts[2 * j] : d[0]; d[2] = pts[2 * j] > d[2] ? pts[2 * j] : d[2];
+      d[1] = pts[2 * j + 1] < d[1] ? pts[2 * j + 1] : d[1]; d[3] = pts[2 * j + 1] > d[3] ? pts[2 * j + 1] : d[3];
+    }
+  pad = R + 3 * cs + 4;
+  d[0] -= pad; d[1] -= pad; d[2] += pad; d[3] += pad;
+  if (sp->clone == SPOT_REDEYE)
+    return 0;
+  ox = (sp->sx - sp->x) * fw;
+  oy = (sp->sy - sp->y) * fh;
+  s[0] = d[0] + ox - 2; s[2] = d[2] + ox + 2;
+  s[1] = d[1] + oy - 2; s[3] = d[3] + oy + 2;
+  return 1;
+}
+
+static int boxes_meet (const double a[4], const double b[4])
+{
+  return a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
+}
+
+static void box_add (double a[4], const double b[4])
+{
+  a[0] = b[0] < a[0] ? b[0] : a[0]; a[1] = b[1] < a[1] ? b[1] : a[1];
+  a[2] = b[2] > a[2] ? b[2] : a[2]; a[3] = b[3] > a[3] ? b[3] : a[3];
+}
+
+int retouch_part_make (retouch_part *out, const void *img, int maxv, int fw, int fh, const recipe *r,
+                       const retouch_whole *wh, int x0, int y0, int x1, int y1)
+{
+  int m = retouch_part_margin (r, fw, fh), i, changed, bpp = maxv == 255 ? 3 : 6, y;
+  double R[4];
+  unsigned char *on = NULL;
+  retouch_whole found;
+  pic p;
+  memset (out, 0, sizeof *out);
+  if (!img || fw <= 0 || fh <= 0)
+    return -1;
+  x0 = clampi (x0, 0, fw - 1); x1 = clampi (x1, 0, fw - 1);
+  y0 = clampi (y0, 0, fh - 1); y1 = clampi (y1, 0, fh - 1);
+  if (x1 < x0 || y1 < y0)
+    return -1;
+  /* What's wanted and what the adjustments there look at round it; then
+     every spot that reaches into that, all of it and its source (and the
+     spots that reach into those, and so on). */
+  R[0] = x0 - m; R[1] = y0 - m; R[2] = x1 + m; R[3] = y1 + m;
+  if (r->nspots && !(on = calloc ((size_t) r->nspots, 1)))
+    return -1;
+  do
+    {
+      changed = 0;
+      for (i = 0; i < r->nspots; i++)
+        {
+          double d[4], s[4];
+          int has = spot_reach (r, &r->spot[i], fw, fh, d, s);
+          if (on[i] || !boxes_meet (d, R))
+            continue;
+          on[i] = 1;
+          box_add (R, d);
+          if (has)
+            box_add (R, s);
+          changed = 1;
+        }
+    }
+  while (changed);
+  out->x = clampi ((int) floor (R[0]), 0, fw - 1);
+  out->y = clampi ((int) floor (R[1]), 0, fh - 1);
+  out->w = clampi ((int) ceil (R[2]), 0, fw - 1) - out->x + 1;
+  out->h = clampi ((int) ceil (R[3]), 0, fh - 1) - out->y + 1;
+  out->maxv = maxv;
+  if (!(out->img = malloc ((size_t) out->w * out->h * bpp)))
+    {
+      free (on);
+      return -1;
+    }
+  for (y = 0; y < out->h; y++)
+    memcpy ((unsigned char *) out->img + (size_t) y * out->w * bpp,
+            (const unsigned char *) img + ((size_t) (out->y + y) * fw + out->x) * bpp, (size_t) out->w * bpp);
+  pic_whole (&p, out->img, out->w, out->h, maxv);
+  p.fw = fw;
+  p.fh = fh;
+  p.ox = out->x;
+  p.oy = out->y;
+  p.spot_on = on;
+  /* The haze's colour is the whole picture's: given, or found now (from
+     the picture before the spots and fringes; all of it held: as ever). */
+  if (r->v[P_DEHAZE] != 0 && (out->w < fw || out->h < fh))
+    {
+      if (!wh || !wh->found)
+        {
+          retouch_whole_find (&found, img, maxv, fw, fh);
+          wh = &found;
+        }
+      if (wh->found)
+        p.haze = wh->haze;
+    }
+  tables ();
+  if (retouch_needed (r))
+    apply_part (&p, r, 1, 0, r->nmasks);
+  free (on);
+  return 0;
+}
+
+void retouch_part_free (retouch_part *pt)
+{
+  free (pt->img);
+  memset (pt, 0, sizeof *pt);
+}
+
 void retouch_lin_part (uint16_t *lin, int w, int h, const recipe *r, int spots, int m0, int m1, int show)
 {
-  pic p = { w, h, 65535, get16, put16, lin };
+  pic p;
   cover V;
   float *row;
   int x, y;
   if (w <= 0 || h <= 0)
     return;
+  pic_whole (&p, lin, w, h, 65535);
   if ((spots && retouch_needed (r)) || m0 < m1)
     apply_part (&p, r, spots, m0, m1);
-  if (show < 0 || show >= r->nmasks || cover_make (&V, r, show, w, h))
+  if (show < 0 || show >= r->nmasks || cover_make (&V, r, show, &p))
     return;
   if (V.x1 >= 0 && (row = malloc (sizeof *row * (size_t) (V.x1 - V.x0 + 1))) != NULL)
     {
       for (y = V.y0; y <= V.y1; y++)
         {
           cover_row (&V, y, row);
-          {
-            pic sp = { w, h, 65535, get16, put16, lin };
-            range_row (&sp, &r->mask[show], y, V.x0, V.x1, row);
-          }
+          range_row (&p, &r->mask[show], y, V.x0, V.x1, row);
           for (x = V.x0; x <= V.x1; x++)
             {
               float m = row[x - V.x0] * 0.6f;
@@ -1792,12 +2075,13 @@ void retouch_lin_show (uint16_t *lin, int w, int h, const recipe *r, int show)
 
 void retouch_auto_offset (const uint16_t *lin, int w, int h, const float *xy, int n, float r, float *odx, float *ody)
 {
-  pic p = { w, h, 65535, get16, put16, (void *) lin };
+  pic p;
   int longer = w > h ? w : h, k, j, ring, ns = 0, nm = 0;
   double R = r * longer, best = -1;
   double sx_[64], sy_[64], sv[64][3], mx_[32], my_[32], mside[32][2];
   *odx = r * 2.5f * (float) longer / w;   /* to the right, if nothing better */
   *ody = 0;
+  pic_whole (&p, (void *) lin, w, h, 65535);
   if (w <= 0 || h <= 0 || n <= 0)
     return;
   /* The spot's surroundings: round the circle, or on both sides of the

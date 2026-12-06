@@ -85,5 +85,16 @@ void geom_region_rgb8 (const geom_plan *g, const unsigned char *src, const uint1
                        uint16_t *dst, int rx, int ry, int rw, int rh);
 /* The same from 16-bit linear (a 16-bit original kept at 16 bits). */
 void geom_region16 (const geom_plan *g, const uint16_t *src, uint16_t *dst, int rx, int ry, int rw, int rh);
+/* The same from a window of the source held (ww x wh pixels, its top
+   left at wx, wy of the sw x sh source): the 100% view and the loupe from
+   a retouched part of the photo. The pixels wanted must come from inside
+   it (or the window's edge pixels stand in). */
+void geom_region_rgb8_win (const geom_plan *g, const unsigned char *src, int wx, int wy, int ww, int wh,
+                           const uint16_t *s2l, uint16_t *dst, int rx, int ry, int rw, int rh);
+void geom_region16_win (const geom_plan *g, const uint16_t *src, int wx, int wy, int ww, int wh,
+                        uint16_t *dst, int rx, int ry, int rw, int rh);
+/* The part of the source (whole pixels, x0 y0 x1 y1) that output pixels
+   rx..rx+rw-1, ry..ry+rh-1 come from, with a pixel round it for blending. */
+void geom_region_source (const geom_plan *g, int rx, int ry, int rw, int rh, int box[4]);
 
 #endif

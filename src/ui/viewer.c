@@ -429,16 +429,23 @@ static thumbgen *start_full (char *e, size_t en)
 
 static thumbgen *zgen;
 static rgb_image zfull;
-/* The full size as decoded, before the spots and layers, once it has any:
-   when they change it is retouched again from this, not read from the
-   file again (a raw developed again by the plug-in). zfull_stale: zfull
-   is behind the recipe, made right when next it's looked at. */
-static unsigned char *zfull_orig;
 /* A photo read at 16 bits: zfull16 (linear) instead of zfull.rgb (zfull's
-   size still says how big), and its copy as decoded. */
-static uint16_t *zfull16, *zfull16_orig;
+   size still says how big). Either is kept as decoded. */
+static uint16_t *zfull16;
 #define ZFULL (zfull.rgb != NULL || zfull16 != NULL)
-static int zfull_retouched, zfull_stale;
+/* With spots, layers, or the whole picture's texture, clarity, dehaze or
+   defringe: the part of the full size being looked at, retouched as the
+   whole photo would be (retouch_part_make), and what it was made with and
+   for; made again when they change or another part is looked at. Not a
+   retouched copy of all of it: a 24-megapixel raw would need another 144
+   MB. One for the 100% view, one for the loupe. */
+typedef struct { retouch_part part; recipe r; int roi[4], ok; } zcache;
+static zcache zc, lc;
+static retouch_whole zwhole;           /* the full size's haze colour (dehaze), found once */
+/* Where a render reads the full size from: all of it, or a retouched part. */
+typedef struct { const void *img; int x, y, w, h; } zwin;
+static zwin zsrc;                      /* the 100% view's, while it renders */
+static int presence_equal (const recipe *a, const recipe *b);
 static geom_plan zplan;
 static double zcx, zcy, zfx = 0.5, zfy = 0.5;
 static sprite32 zspr;
@@ -534,13 +541,13 @@ static void free_zoom (void)
   zgen = NULL;
   free (zfull.rgb);
   zfull.rgb = NULL;
-  free (zfull_orig);
-  zfull_orig = NULL;
   free (zfull16);
   zfull16 = NULL;
-  free (zfull16_orig);
-  zfull16_orig = NULL;
-  zfull_retouched = zfull_stale = 0;
+  retouch_part_free (&zc.part);
+  retouch_part_free (&lc.part);
+  zc.ok = lc.ok = 0;
+  memset (&zwhole, 0, sizeof zwhole);
+  memset (&zsrc, 0, sizeof zsrc);
   free (zlin);
   zlin = NULL;
   sprite_free (&zspr);
@@ -1604,36 +1611,59 @@ static void zoom_view (int *w, int *h)
   *h = (r[3] - r[1] - 2 * PAD) >> draw_yeig ();
 }
 
-/* The full size with the spots and layers as they are now: retouched
-   again from the full size as decoded (not read again). 0 if it can't
-   be (no copy: read again). */
-static int zfull_update (void)
+static int zcache_same (const recipe *a, const recipe *b)
+{
+  return recipe_spots_equal (a, b) && recipe_masks_equal (a, b) && recipe_strokes_equal (a, b) && presence_equal (a, b);
+}
+
+/* Where output pixels rx..rx+rw-1, ry..ry+rh-1 of plan g are rendered
+   from: all of the full size as decoded when nothing is retouched, or c's
+   retouched part, made again (with slack round it, for scrolling) when
+   it isn't for this part or the recipe has changed (while a slider or
+   handle is held: as it was, if it reaches). -1 if there isn't the memory. */
+static int zsource (zcache *c, const geom_plan *g, int rx, int ry, int rw, int rh, int slack, zwin *out)
 {
   recipe r;
-  size_t nb;
-  if (!ZFULL || !zfull_stale)
-    return 1;
-  nb = (size_t) zfull.w * zfull.h * 3;
-  if (zfull16 ? !zfull16_orig : !zfull_orig)
-    return 0;
+  int box[4], rc;
+  const void *img = zfull16 ? (const void *) zfull16 : (const void *) zfull.rgb;
+  int maxv = zfull16 ? 65535 : 255;
   effective (&r);
-  _swix (Hourglass_On, 0);
-  if (zfull16)
+  if (!retouch_needed (&r))
     {
-      memcpy (zfull16, zfull16_orig, nb * 2);
-      retouch_lin (zfull16, zfull.w, zfull.h, &r);
+      retouch_part_free (&c->part);
+      c->ok = 0;
+      out->img = img;
+      out->x = out->y = 0;
+      out->w = zfull.w;
+      out->h = zfull.h;
+      return 0;
     }
-  else
+  geom_region_source (g, rx, ry, rw, rh, box);
+  if (!(c->ok && (dragging != -1 || zcache_same (&c->r, &r))
+        && box[0] >= c->roi[0] && box[1] >= c->roi[1] && box[2] <= c->roi[2] && box[3] <= c->roi[3]))
     {
-      memcpy (zfull.rgb, zfull_orig, nb);
-      retouch_rgb8 (zfull.rgb, zfull.w, zfull.h, &r);
+      retouch_part_free (&c->part);
+      c->ok = 0;
+      c->roi[0] = box[0] - slack < 0 ? 0 : box[0] - slack;
+      c->roi[1] = box[1] - slack < 0 ? 0 : box[1] - slack;
+      c->roi[2] = box[2] + slack > zfull.w - 1 ? zfull.w - 1 : box[2] + slack;
+      c->roi[3] = box[3] + slack > zfull.h - 1 ? zfull.h - 1 : box[3] + slack;
+      _swix (Hourglass_On, 0);
+      if (r.v[P_DEHAZE] != 0 && !zwhole.found)
+        retouch_whole_find (&zwhole, img, maxv, zfull.w, zfull.h);
+      rc = retouch_part_make (&c->part, img, maxv, zfull.w, zfull.h, &r, &zwhole, c->roi[0], c->roi[1], c->roi[2], c->roi[3]);
+      _swix (Hourglass_Off, 0);
+      if (rc)
+        return -1;
+      c->r = r;
+      c->ok = 1;
     }
-  _swix (Hourglass_Off, 0);
-  zfull_retouched = retouch_needed (&r);
-  zfull_stale = 0;
-  lplan_ok = 0;
-  loupe_dirty = 1;
-  return 1;
+  out->img = c->part.img;
+  out->x = c->part.x;
+  out->y = c->part.y;
+  out->w = c->part.w;
+  out->h = c->part.h;
+  return 0;
 }
 
 /* Plans the full-size output (geometry as now) and lays the region out
@@ -1643,11 +1673,6 @@ static void zoom_layout (int replan)
   int vw, vh, w, h;
   if (zoom != 2 || !ZFULL)
     return;
-  if (dragging == -1 && !zfull_update ())   /* (while dragging: as it was, till let go) */
-    {
-      free_zoom ();
-      return;
-    }
   if (replan)
     {
       recipe r;
@@ -1675,7 +1700,8 @@ static void zoom_layout (int replan)
       free (zlin);
       zlin = malloc ((size_t) w * BAND_ROWS * 6 * mt_band_slots ());   /* a band's rows for each core */
     }
-  if (sprite_size (&zspr, w, h) || !zlin)
+  if (sprite_size (&zspr, w, h) || !zlin
+      || zsource (&zc, &zplan, zrx, zry, w, h, (w > h ? w : h) / 4, &zsrc))
     {
       free_zoom ();
       app_report ("There isn't enough memory to show this photo at 100%.");
@@ -1695,9 +1721,9 @@ static void zoom_band (void *ctx, int y0, int y1, int slot)
     {
       n = y1 - y < BAND_ROWS ? y1 - y : BAND_ROWS;
       if (zfull16)
-        geom_region16 (&zplan, zfull16, buf, zrx, zry + y, zspr.w, n);
+        geom_region16_win (&zplan, zsrc.img, zsrc.x, zsrc.y, zsrc.w, zsrc.h, buf, zrx, zry + y, zspr.w, n);
       else
-        geom_region_rgb8 (&zplan, zfull.rgb, s2l, buf, zrx, zry + y, zspr.w, n);
+        geom_region_rgb8_win (&zplan, zsrc.img, zsrc.x, zsrc.y, zsrc.w, zsrc.h, s2l, buf, zrx, zry + y, zspr.w, n);
       develop_rows_at (dev, buf, zspr.w, 0, n, y, zspr.pixels + (size_t) y * zspr.w, NULL);
     }
 }
@@ -1766,6 +1792,14 @@ void viewer_toggle_zoom (void)
 
 int viewer_zoomed (void) { return zoom; }
 
+/* (For the tests: the full size's size, and its retouched parts' for 100% and the loupe, 0 x 0 for none.) */
+void viewer_full_parts (int sz[6])
+{
+  sz[0] = ZFULL ? zfull.w : 0; sz[1] = ZFULL ? zfull.h : 0;
+  sz[2] = zc.ok ? zc.part.w : 0; sz[3] = zc.ok ? zc.part.h : 0;
+  sz[4] = lc.ok ? lc.part.w : 0; sz[5] = lc.ok ? lc.part.h : 0;
+}
+
 /* Called in idle time: the decode, then the region. */
 static void zoom_idle (unsigned deadline)
 {
@@ -1807,25 +1841,11 @@ static void zoom_idle (unsigned deadline)
         }
       thumbgen_free (zgen);
       zgen = NULL;
-      {
-        recipe r;
-        size_t nb = (size_t) zfull.w * zfull.h * 3;
-        effective (&r);
-        zfull_stale = 0;
-        zfull_retouched = retouch_needed (&r);
-        if (zfull16)
-          {
-            if (zfull_retouched && (zfull16_orig = malloc (nb * 2)) != NULL)
-              memcpy (zfull16_orig, zfull16, nb * 2);
-            retouch_lin (zfull16, zfull.w, zfull.h, &r);
-          }
-        else
-          {
-            if (zfull_retouched && (zfull_orig = malloc (nb)) != NULL)
-              memcpy (zfull_orig, zfull.rgb, nb);
-            retouch_rgb8 (zfull.rgb, zfull.w, zfull.h, &r);   /* the spots and layers, at full size */
-          }
-      }
+      /* Kept as decoded: the spots and layers go on the part looked at (zsource). */
+      retouch_part_free (&zc.part);
+      retouch_part_free (&lc.part);
+      zc.ok = lc.ok = 0;
+      memset (&zwhole, 0, sizeof zwhole);
       lplan_ok = 0;
       loupe_dirty = 1;
       if (zoom == 1)
@@ -1899,8 +1919,6 @@ static void loupe_render (void)
   loupe_dirty = 0;
   if (loupe_make ())
     return;
-  if (ZFULL && dragging == -1 && !zfull_update ())
-    free_zoom ();
   if (!ZFULL)
     {
       /* Still reading the full size (a raw takes a while): the picture on
@@ -1979,10 +1997,19 @@ static void loupe_render (void)
   h = y1 - y0;
   if (w > 0 && h > 0)
     {
+      zwin ls;
+      /* (a retouched part round it: three times as wide, so moving it a
+         little doesn't make another) */
+      if (zsource (&lc, &lplan, x0, y0, w, h, (w > h ? w : h), &ls))
+        {
+          free_zoom ();
+          app_report ("There isn't enough memory to show this photo in the loupe.");
+          return;
+        }
       if (zfull16)
-        geom_region16 (&lplan, zfull16, loupe_lin, x0, y0, w, h);
+        geom_region16_win (&lplan, ls.img, ls.x, ls.y, ls.w, ls.h, loupe_lin, x0, y0, w, h);
       else
-        geom_region_rgb8 (&lplan, zfull.rgb, dev_srgb_to_linear (), loupe_lin, x0, y0, w, h);
+        geom_region_rgb8_win (&lplan, ls.img, ls.x, ls.y, ls.w, ls.h, dev_srgb_to_linear (), loupe_lin, x0, y0, w, h);
       develop_region (dev, lplan.ow, lplan.oh, x0, y0);
       develop_rows (dev, loupe_lin, w, 0, h, loupe_px, NULL);
       sharpen_pixels (loupe_px, w, h, photo_long);
@@ -2059,6 +2086,11 @@ void viewer_toggle_loupe (void)
   if (loupe_shown)
     loupe_force ();
   loupe_shown = 0;
+  if (!loupe_on)
+    {
+      retouch_part_free (&lc.part);    /* its retouched part, till it's used again */
+      lc.ok = 0;
+    }
   if (loupe_on)
     {
       if (zoom)
@@ -2322,26 +2354,8 @@ static int retouch_sync (void)
   applied_full = 1;
   geo_key_valid = 0;
   lummap_ok = 0;
-  /* The full size: retouched again when next looked at (a decode under
-     way takes the recipe as it is when it ends). */
-  if (ZFULL)
-    {
-      if (zfull16 ? !zfull16_orig && !zfull_retouched : !zfull_orig && !zfull_retouched)
-        {
-          size_t nb = (size_t) zfull.w * zfull.h * 3;
-          if (zfull16)
-            {
-              if ((zfull16_orig = malloc (nb * 2)) != NULL)
-                memcpy (zfull16_orig, zfull16, nb * 2);
-            }
-          else if ((zfull_orig = malloc (nb)) != NULL)
-            memcpy (zfull_orig, zfull.rgb, nb);   /* as decoded: nothing was on it */
-        }
-      if (zfull16 ? zfull16_orig != NULL : zfull_orig != NULL)
-        zfull_stale = 1;
-      else
-        free_zoom ();                  /* no copy (memory): read again */
-    }
+  /* (The full size's retouched part is made again when next looked at:
+     zsource sees the recipe has changed.) */
   return 1;
 }
 

@@ -2493,6 +2493,184 @@ static void test_brush (void)
   free (img); free (orig); free (lin);
 }
 
+
+/* --- A part retouched as the whole would be (100% and the loupe) */
+static void part_pic (uint16_t *a, int w, int h, unsigned seed)
+{
+  int x, y, c;
+  srand (seed);
+  for (y = 0; y < h; y++)
+    for (x = 0; x < w; x++)
+      for (c = 0; c < 3; c++)
+        {
+          double v = 0.15 + 0.5 * (y < h / 3 ? 1.0 - (double) y / h : 0.3) + 0.12 * sin (x / 7.0 + c) * cos (y / 11.0)
+                     + (rand () % 1000) / 20000.0;
+          if (x > w / 2 && x < w / 2 + 40 && y > h / 3)
+            v = c == 1 ? 0.05 : 0.6;                     /* a purple post against the sky */
+          a[((size_t) y * w + x) * 3 + c] = (uint16_t) (65535 * (v < 0 ? 0 : v > 1 ? 1 : v * v));
+        }
+}
+/* kind: 1 spots, 2 masks, 3 whole-picture, 4 all */
+static void part_recipe (recipe *r, int kind)
+{
+  recipe_default (r);
+  if (kind == 1 || kind == 4)
+    {
+      recipe_spot sp;
+      float path[6] = { 0.2f, 0.7f, 0.3f, 0.75f, 0.35f, 0.65f };
+      memset (&sp, 0, sizeof sp);
+      sp.x = 0.3f; sp.y = 0.4f; sp.r = 0.03f; sp.sx = 0.62f; sp.sy = 0.45f; sp.f = 0.3f;
+      recipe_spot_add (r, &sp);                                    /* healed */
+      sp.x = 0.65f; sp.y = 0.47f; sp.r = 0.025f; sp.sx = 0.31f; sp.sy = 0.41f; sp.clone = 1;
+      recipe_spot_add (r, &sp);                                    /* cloned, from the first */
+      sp.x = 0.2f; sp.y = 0.7f; sp.r = 0.015f; sp.sx = 0.2f; sp.sy = 0.5f; sp.clone = 0;
+      recipe_spot_add_path (r, &sp, path, 3);                      /* painted */
+      sp.x = 0.8f; sp.y = 0.8f; sp.r = 0.02f; sp.clone = SPOT_REDEYE;
+      recipe_spot_add (r, &sp);
+    }
+  if (kind == 2 || kind == 4)
+    {
+      recipe_mask m;
+      float st[4] = { 0.1f, 0.9f, 0.5f, 0.85f };
+      recipe_mask_init (&m, MASK_GRADIENT);
+      m.x0 = 0.5f; m.y0 = 0.0f; m.x1 = 0.5f; m.y1 = 0.5f;
+      m.v[M_EV] = -0.7f; m.v[M_CLARITY] = 40; m.v[M_SHARPNESS] = 30;
+      recipe_mask_add (r, &m);
+      recipe_mask_init (&m, MASK_RADIAL);
+      m.x0 = 0.4f; m.y0 = 0.6f; m.x1 = 0.2f; m.y1 = 0.15f; m.angle = 30; m.f = 0.5f;
+      m.v[M_CONTRAST] = 30; m.v[M_TONES] = 30; m.v[M_SATURATION] = 20;
+      recipe_mask_add (r, &m);
+      recipe_mask_init (&m, MASK_BRUSH);
+      m.v[M_EV] = 0.5f; m.v[M_HUE] = 300; m.v[M_HUEW] = 60; m.v[M_TEMP] = 20;
+      recipe_mask_add (r, &m);
+      recipe_stroke_add (r, 2, BRUSH_ADD, 0.05f, 0.5f, 1, st, 2);
+    }
+  if (kind == 3 || kind == 4)
+    {
+      r->v[P_CLARITY] = 40; r->v[P_TEXTURE] = 30; r->v[P_DEHAZE] = 30; r->v[P_DEFRINGE] = 60;
+    }
+}
+
+static void test_retouch_part (void)
+{
+  enum { W = 400, H = 300 };
+  static const int rois[][4] = { { 100, 100, 160, 150 }, { 0, 0, 60, 40 }, { 300, 200, 399, 299 }, { 250, 125, 270, 150 } };
+  static uint16_t a[W * H * 3], whole[W * H * 3];
+  static unsigned char a8[W * H * 3], whole8[W * H * 3];
+  int k, q, i;
+  for (k = 1; k <= 4; k++)
+    {
+      recipe r;
+      retouch_whole wh;
+      int bad = 0, bad8 = 0, smaller = 0;
+      part_pic (a, W, H, 7 + k);
+      part_recipe (&r, k);
+      for (i = 0; i < W * H * 3; i++)
+        a8[i] = (unsigned char) (sqrt (a[i] / 65535.0) * 255);
+      memcpy (whole, a, sizeof whole);
+      retouch_lin (whole, W, H, &r);
+      memcpy (whole8, a8, sizeof whole8);
+      retouch_rgb8 (whole8, W, H, &r);
+      retouch_whole_find (&wh, a, 65535, W, H);
+      for (q = 0; q < 4; q++)
+        {
+          const int *R = rois[q];
+          retouch_part pt, p8;
+          int x, y, c;
+          if (retouch_part_make (&pt, a, 65535, W, H, &r, &wh, R[0], R[1], R[2], R[3])
+              || retouch_part_make (&p8, a8, 255, W, H, &r, NULL, R[0], R[1], R[2], R[3]))
+            {
+              bad++;
+              continue;
+            }
+          smaller += (size_t) pt.w * pt.h < (size_t) W * H;
+          for (y = R[1]; y <= R[3]; y++)
+            for (x = R[0]; x <= R[2]; x++)
+              for (c = 0; c < 3; c++)
+                {
+                  bad += ((uint16_t *) pt.img)[((size_t) (y - pt.y) * pt.w + (x - pt.x)) * 3 + c] != whole[((size_t) y * W + x) * 3 + c];
+                  bad8 += ((unsigned char *) p8.img)[((size_t) (y - p8.y) * p8.w + (x - p8.x)) * 3 + c] != whole8[((size_t) y * W + x) * 3 + c];
+                }
+          retouch_part_free (&pt);
+          retouch_part_free (&p8);
+        }
+      CHECK (bad == 0 && bad8 == 0 && smaller == 4, k == 1 ? "a part: the spots as the whole picture's (a chain of sources, painted, red eye)"
+             : k == 2 ? "a part: the layers as the whole picture's (clarity, sharpness, ranges, a stroke)"
+             : k == 3 ? "a part: clarity, texture, dehaze and defringe as the whole picture's"
+             : "a part: everything at once as the whole picture's, 16 and 8 bits");
+    }
+}
+
+
+/* The 100% view and the loupe from a window of the source: the same pixels. */
+static void test_geom_window (void)
+{
+  enum { W = 400, H = 300 };
+  static uint16_t a[W * H * 3];
+  static unsigned char a8[W * H * 3];
+  int k, i, bad = 0, small = 1;
+  for (i = 0; i < W * H * 3; i++)
+    {
+      a[i] = (uint16_t) ((i * 7919u) % 65536u);
+      a8[i] = (unsigned char) ((i * 31u) % 251u);
+    }
+  for (k = 0; k < 4; k++)
+    {
+      recipe r;
+      geom_plan g;
+      int q;
+      static const int regs[][4] = { { 10, 20, 60, 40 }, { 150, 100, 90, 70 }, { 0, 0, 30, 30 } };
+      recipe_default (&r);
+      if (k == 1)
+        recipe_set (&r, P_ANGLE, 3);
+      else if (k == 2)
+        {
+          recipe_set (&r, P_PERSP_V, 20);
+          recipe_set (&r, P_CROP_X0, 0.1f);
+          recipe_set (&r, P_CROP_Y1, 0.85f);
+        }
+      else if (k == 3)
+        {
+          r.lens.on = 1;
+          r.lens.dist = LENS_D_POLY3;
+          r.lens.d[0] = -0.08f;
+          r.lens.tca = LENS_T_POLY3;
+          r.lens.t[0] = 1.001f; r.lens.t[3] = 0.999f;
+          r.lens.rh = 1.8028f;
+          r.lens.rv = 1;
+        }
+      geom_plan_make (&g, &r, W, H, 1, 0, 0);
+      for (q = 0; q < 3; q++)
+        {
+          int rx = regs[q][0], ry = regs[q][1], rw = regs[q][2], rh = regs[q][3], box[4], ww, wh, y;
+          uint16_t *win = malloc ((size_t) W * H * 6), *w8l = malloc ((size_t) rw * rh * 6), *want = malloc ((size_t) rw * rh * 6);
+          uint16_t *got = malloc ((size_t) rw * rh * 6);
+          unsigned char *w8 = malloc ((size_t) W * H * 3);
+          if (rx + rw > g.ow || ry + rh > g.oh)
+            {
+              rx = 0; ry = 0;
+            }
+          geom_region_source (&g, rx, ry, rw, rh, box);
+          ww = box[2] - box[0] + 1;
+          wh = box[3] - box[1] + 1;
+          small &= ww < W || wh < H;
+          for (y = 0; y < wh; y++)
+            {
+              memcpy (win + (size_t) y * ww * 3, a + ((size_t) (box[1] + y) * W + box[0]) * 3, (size_t) ww * 6);
+              memcpy (w8 + (size_t) y * ww * 3, a8 + ((size_t) (box[1] + y) * W + box[0]) * 3, (size_t) ww * 3);
+            }
+          geom_region16 (&g, a, want, rx, ry, rw, rh);
+          geom_region16_win (&g, win, box[0], box[1], ww, wh, got, rx, ry, rw, rh);
+          bad += memcmp (want, got, (size_t) rw * rh * 6) != 0;
+          geom_region_rgb8 (&g, a8, dev_srgb_to_linear (), want, rx, ry, rw, rh);
+          geom_region_rgb8_win (&g, w8, box[0], box[1], ww, wh, dev_srgb_to_linear (), w8l, rx, ry, rw, rh);
+          bad += memcmp (want, w8l, (size_t) rw * rh * 6) != 0;
+          free (win); free (w8l); free (want); free (got); free (w8);
+        }
+    }
+  CHECK (bad == 0 && small, "a window of the source gives the region's pixels exactly (cropped, straightened, perspective, lens)");
+}
+
 static void test_retouch (void)
 {
   int w = 200, h = 100, x, y;
@@ -3722,6 +3900,8 @@ int main (int argc, char **argv)
   test_retouch ();
   test_brush ();
   test_presence ();
+  test_retouch_part ();
+  test_geom_window ();
   test_export_exif (argv[1]);
   test_tiff (argv[1]);
   test_bits16 (argv[1]);

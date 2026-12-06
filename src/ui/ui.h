@@ -340,6 +340,7 @@ void viewer_toggle_loupe (void);       /* the loupe on or off */
 int viewer_loupe (void);               /* 0 off, else its magnification */
 void viewer_set_loupe_mag (int mag);   /* 1, 2 or 4 */              /* 0 fit, 1 loading the full size, 2 at 100% */
 void viewer_set (int p, float v);      /* one adjustment, saved */
+void viewer_full_parts (int sz[6]);
 void viewer_pick_white (void);         /* the white balance eyedropper, on or off */
 int viewer_picking (void);
 void viewer_rotate (int clockwise);

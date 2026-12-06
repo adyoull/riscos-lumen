@@ -52,6 +52,24 @@ void retouch_lin_show (uint16_t *lin, int w, int h, const recipe *r, int show);
    above it. */
 void retouch_lin_part (uint16_t *lin, int w, int h, const recipe *r, int spots, int m0, int m1, int show);
 
+/* A part of a picture retouched as the whole picture would be (100% and
+   the loupe, without a retouched copy of all of a big photo): the part
+   x0..x1, y0..y1 of img (fw x fh; 8-bit sRGB, maxv 255, or 16-bit
+   linear, 65535) with a margin round it as wide as the adjustments look
+   (the blurs of clarity, texture and dehaze, defringe, the layers'
+   clarity), and all of every spot that reaches into it and its source.
+   Its pixels inside x0..x1, y0..y1 are the whole picture's, retouched.
+   wh: the whole picture's haze colour, for dehaze (found from img if
+   NULL); retouch_whole_find finds it once for a picture. */
+typedef struct { int found; float haze[3]; } retouch_whole;
+void retouch_whole_find (retouch_whole *wh, const void *img, int maxv, int w, int h);
+typedef struct { void *img; int maxv, x, y, w, h; } retouch_part;   /* its pixels, w x h, at (x, y) */
+int retouch_part_make (retouch_part *out, const void *img, int maxv, int fw, int fh, const recipe *r,
+                       const retouch_whole *wh, int x0, int y0, int x1, int y1);
+void retouch_part_free (retouch_part *pt);
+/* How far round a part the adjustments look, in pixels. */
+int retouch_part_margin (const recipe *r, int fw, int fh);
+
 /* A source for a spot at (x, y), radius r (as recipe_spot): the place
    round it whose surroundings look most like the spot's own. For a
    painted one, along n points (xy, fractions): the offset of its source

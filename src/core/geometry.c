@@ -327,7 +327,71 @@ static double sample16 (const uint16_t *src, int w, int h, double sx, double sy,
   return top + (bot - top) * fy;
 }
 
-static double sample8 (const unsigned char *src, const uint16_t *s2l, int w, int h, double sx, double sy, int c)
+void geom_region_source (const geom_plan *g, int rx, int ry, int rw, int rh, int box[4])
+{
+  double lo[2] = { 1e30, 1e30 }, hi[2] = { -1e30, -1e30 };
+  int i, j, nx = rw / 8 + 2, ny = rh / 8 + 2;
+  /* Points every 8 pixels round its edge, and a few across it (the
+     geometry's mapping takes the edge to the edge of what it covers). */
+  for (j = 0; j <= ny; j++)
+    for (i = 0; i <= nx; i++)
+      {
+        double x = rx + (double) rw * i / nx, y = ry + (double) rh * j / ny, sx[3], sy[3], gain;
+        int c;
+        if (j != 0 && j != ny && i != 0 && i != nx && (i % 4 || j % 4))
+          continue;
+        geom_to_source_rgb (g, x, y, sx, sy, &gain);
+        for (c = 0; c < 3; c++)
+          {
+            lo[0] = sx[c] < lo[0] ? sx[c] : lo[0]; hi[0] = sx[c] > hi[0] ? sx[c] : hi[0];
+            lo[1] = sy[c] < lo[1] ? sy[c] : lo[1]; hi[1] = sy[c] > hi[1] ? sy[c] : hi[1];
+          }
+      }
+  box[0] = (int) clampd (floor (lo[0]) - 2, 0, g->sw - 1);
+  box[1] = (int) clampd (floor (lo[1]) - 2, 0, g->sh - 1);
+  box[2] = (int) clampd (ceil (hi[0]) + 2, 0, g->sw - 1);
+  box[3] = (int) clampd (ceil (hi[1]) + 2, 0, g->sh - 1);
+}
+
+/* The source's pixels held: a window of it, wx..wx+ww-1, wy..wy+wh-1 (all
+   of it: 0, 0, sw, sh); a pixel of the source in it, kept to it. */
+typedef struct { int x, y, w, h; } geom_win;
+
+static inline int win_x (const geom_win *v, int ix)
+{
+  ix -= v->x;
+  return ix < 0 ? 0 : ix >= v->w ? v->w - 1 : ix;
+}
+
+static inline int win_y (const geom_win *v, int iy)
+{
+  iy -= v->y;
+  return iy < 0 ? 0 : iy >= v->h ? v->h - 1 : iy;
+}
+
+static double sample16w (const uint16_t *src, const geom_win *v, int w, int h, double sx, double sy, int c)
+{
+  int ix, iy, ix1, iy1;
+  double fx, fy, top, bot;
+  const uint16_t *r0, *r1;
+  sx = clampd (sx - 0.5, 0, w - 1);
+  sy = clampd (sy - 0.5, 0, h - 1);
+  ix = (int) sx;
+  iy = (int) sy;
+  fx = sx - ix;
+  fy = sy - iy;
+  ix1 = ix + 1 < w ? ix + 1 : ix;
+  iy1 = iy + 1 < h ? iy + 1 : iy;
+  r0 = src + (size_t) win_y (v, iy) * v->w * 3;
+  r1 = src + (size_t) win_y (v, iy1) * v->w * 3;
+  ix = win_x (v, ix);
+  ix1 = win_x (v, ix1);
+  top = r0[ix * 3 + c] + (r0[ix1 * 3 + c] - r0[ix * 3 + c]) * fx;
+  bot = r1[ix * 3 + c] + (r1[ix1 * 3 + c] - r1[ix * 3 + c]) * fx;
+  return top + (bot - top) * fy;
+}
+
+static double sample8w (const unsigned char *src, const geom_win *v, const uint16_t *s2l, int w, int h, double sx, double sy, int c)
 {
   int ix, iy, ix1, iy1;
   double fx, fy, top, bot;
@@ -340,8 +404,10 @@ static double sample8 (const unsigned char *src, const uint16_t *s2l, int w, int
   fy = sy - iy;
   ix1 = ix + 1 < w ? ix + 1 : ix;
   iy1 = iy + 1 < h ? iy + 1 : iy;
-  r0 = src + (size_t) iy * w * 3;
-  r1 = src + (size_t) iy1 * w * 3;
+  r0 = src + (size_t) win_y (v, iy) * v->w * 3;
+  r1 = src + (size_t) win_y (v, iy1) * v->w * 3;
+  ix = win_x (v, ix);
+  ix1 = win_x (v, ix1);
   top = s2l[r0[ix * 3 + c]] + (s2l[r0[ix1 * 3 + c]] - s2l[r0[ix * 3 + c]]) * fx;
   bot = s2l[r1[ix * 3 + c]] + (s2l[r1[ix1 * 3 + c]] - s2l[r1[ix * 3 + c]]) * fx;
   return top + (bot - top) * fy;
@@ -437,9 +503,10 @@ void geom_rows_rgb8 (const geom_plan *g, const unsigned char *src, const uint16_
   geom_region_rgb8 (g, src, s2l, dst + (size_t) (y0 - dst_row0) * g->ow * 3, 0, y0, g->ow, y1 - y0);
 }
 
-void geom_region_rgb8 (const geom_plan *g, const unsigned char *src, const uint16_t *s2l,
-                       uint16_t *dst, int rx, int ry, int rw, int rh)
+void geom_region_rgb8_win (const geom_plan *g, const unsigned char *src, int wx, int wy, int ww, int wh,
+                           const uint16_t *s2l, uint16_t *dst, int rx, int ry, int rw, int rh)
 {
+  geom_win v_ = { wx, wy, ww, wh }, *v = &v_;
   int x, y, c;
   int simple = geom_plan_is_simple (g);
   /* Not turned, straightened or put in perspective: where each column
@@ -458,8 +525,8 @@ void geom_region_rgb8 (const geom_plan *g, const unsigned char *src, const uint1
               sx = clampd (sx - 0.5, 0, g->sw - 1);
               ix = (int) sx;
               cfx[x] = sx - ix;
-              cix[2 * x] = ix * 3;
-              cix[2 * x + 1] = (ix + 1 < g->sw ? ix + 1 : ix) * 3;
+              cix[2 * x] = win_x (v, ix) * 3;
+              cix[2 * x + 1] = win_x (v, ix + 1 < g->sw ? ix + 1 : ix) * 3;
             }
           for (y = ry; y < ry + rh; y++)
             {
@@ -471,8 +538,8 @@ void geom_region_rgb8 (const geom_plan *g, const unsigned char *src, const uint1
               iy = (int) sy;
               fy = sy - iy;
               iy1 = iy + 1 < g->sh ? iy + 1 : iy;
-              r0 = src + (size_t) iy * g->sw * 3;
-              r1 = src + (size_t) iy1 * g->sw * 3;
+              r0 = src + (size_t) win_y (v, iy) * ww * 3;
+              r1 = src + (size_t) win_y (v, iy1) * ww * 3;
               for (x = 0; x < rw; x++, o += 3)
                 {
                   const unsigned char *p00 = r0 + cix[2 * x], *p10 = r0 + cix[2 * x + 1];
@@ -511,7 +578,7 @@ void geom_region_rgb8 (const geom_plan *g, const unsigned char *src, const uint1
               double sx[3], sy[3], gain;
               geom_to_source_rgb (g, x + 0.5, y + 0.5, sx, sy, &gain);
               for (c = 0; c < 3; c++)
-                o[c] = to16 (sample8 (src, s2l, g->sw, g->sh, sx[c], sy[c], c) * gain);
+                o[c] = to16 (sample8w (src, v, s2l, g->sw, g->sh, sx[c], sy[c], c) * gain);
             }
           continue;
         }
@@ -535,10 +602,12 @@ void geom_region_rgb8 (const geom_plan *g, const unsigned char *src, const uint1
           fy = sy - iy;
           ix1 = ix + 1 < g->sw ? ix + 1 : ix;
           iy1 = iy + 1 < g->sh ? iy + 1 : iy;
-          p00 = src + ((size_t) iy * g->sw + ix) * 3;
-          p10 = src + ((size_t) iy * g->sw + ix1) * 3;
-          p01 = src + ((size_t) iy1 * g->sw + ix) * 3;
-          p11 = src + ((size_t) iy1 * g->sw + ix1) * 3;
+          iy = win_y (v, iy); iy1 = win_y (v, iy1);
+          ix = win_x (v, ix); ix1 = win_x (v, ix1);
+          p00 = src + ((size_t) iy * ww + ix) * 3;
+          p10 = src + ((size_t) iy * ww + ix1) * 3;
+          p01 = src + ((size_t) iy1 * ww + ix) * 3;
+          p11 = src + ((size_t) iy1 * ww + ix1) * 3;
           /* Interpolated in linear light, as the proxy is. */
           for (c = 0; c < 3; c++)
             {
@@ -550,8 +619,16 @@ void geom_region_rgb8 (const geom_plan *g, const unsigned char *src, const uint1
     }
 }
 
-void geom_region16 (const geom_plan *g, const uint16_t *src, uint16_t *dst, int rx, int ry, int rw, int rh)
+void geom_region_rgb8 (const geom_plan *g, const unsigned char *src, const uint16_t *s2l,
+                       uint16_t *dst, int rx, int ry, int rw, int rh)
 {
+  geom_region_rgb8_win (g, src, 0, 0, g->sw, g->sh, s2l, dst, rx, ry, rw, rh);
+}
+
+void geom_region16_win (const geom_plan *g, const uint16_t *src, int wx, int wy, int ww, int wh,
+                        uint16_t *dst, int rx, int ry, int rw, int rh)
+{
+  geom_win v_ = { wx, wy, ww, wh }, *v = &v_;
   int x, y, c;
   int simple = geom_plan_is_simple (g);
   /* Not turned, straightened or put in perspective: where each column
@@ -570,8 +647,8 @@ void geom_region16 (const geom_plan *g, const uint16_t *src, uint16_t *dst, int 
               sx = clampd (sx - 0.5, 0, g->sw - 1);
               ix = (int) sx;
               cfx[x] = sx - ix;
-              cix[2 * x] = ix * 3;
-              cix[2 * x + 1] = (ix + 1 < g->sw ? ix + 1 : ix) * 3;
+              cix[2 * x] = win_x (v, ix) * 3;
+              cix[2 * x + 1] = win_x (v, ix + 1 < g->sw ? ix + 1 : ix) * 3;
             }
           for (y = ry; y < ry + rh; y++)
             {
@@ -583,8 +660,8 @@ void geom_region16 (const geom_plan *g, const uint16_t *src, uint16_t *dst, int 
               iy = (int) sy;
               fy = sy - iy;
               iy1 = iy + 1 < g->sh ? iy + 1 : iy;
-              r0 = src + (size_t) iy * g->sw * 3;
-              r1 = src + (size_t) iy1 * g->sw * 3;
+              r0 = src + (size_t) win_y (v, iy) * ww * 3;
+              r1 = src + (size_t) win_y (v, iy1) * ww * 3;
               for (x = 0; x < rw; x++, o += 3)
                 {
                   const uint16_t *p00 = r0 + cix[2 * x], *p10 = r0 + cix[2 * x + 1];
@@ -623,7 +700,7 @@ void geom_region16 (const geom_plan *g, const uint16_t *src, uint16_t *dst, int 
               double sx[3], sy[3], gain;
               geom_to_source_rgb (g, x + 0.5, y + 0.5, sx, sy, &gain);
               for (c = 0; c < 3; c++)
-                o[c] = to16 (sample16 (src, g->sw, g->sh, sx[c], sy[c], c) * gain);
+                o[c] = to16 (sample16w (src, v, g->sw, g->sh, sx[c], sy[c], c) * gain);
             }
           continue;
         }
@@ -647,10 +724,12 @@ void geom_region16 (const geom_plan *g, const uint16_t *src, uint16_t *dst, int 
           fy = sy - iy;
           ix1 = ix + 1 < g->sw ? ix + 1 : ix;
           iy1 = iy + 1 < g->sh ? iy + 1 : iy;
-          p00 = src + ((size_t) iy * g->sw + ix) * 3;
-          p10 = src + ((size_t) iy * g->sw + ix1) * 3;
-          p01 = src + ((size_t) iy1 * g->sw + ix) * 3;
-          p11 = src + ((size_t) iy1 * g->sw + ix1) * 3;
+          iy = win_y (v, iy); iy1 = win_y (v, iy1);
+          ix = win_x (v, ix); ix1 = win_x (v, ix1);
+          p00 = src + ((size_t) iy * ww + ix) * 3;
+          p10 = src + ((size_t) iy * ww + ix1) * 3;
+          p01 = src + ((size_t) iy1 * ww + ix) * 3;
+          p11 = src + ((size_t) iy1 * ww + ix1) * 3;
           /* Interpolated in linear light, as the proxy is. */
           for (c = 0; c < 3; c++)
             {
@@ -660,4 +739,9 @@ void geom_region16 (const geom_plan *g, const uint16_t *src, uint16_t *dst, int 
             }
         }
     }
+}
+
+void geom_region16 (const geom_plan *g, const uint16_t *src, uint16_t *dst, int rx, int ry, int rw, int rh)
+{
+  geom_region16_win (g, src, 0, 0, g->sw, g->sh, dst, rx, ry, rw, rh);
 }
