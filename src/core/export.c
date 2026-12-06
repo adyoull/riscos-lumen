@@ -89,7 +89,7 @@ struct exporter
   unsigned char *src_tiff;             /* the original's, copied; NULL if none */
   size_t src_tiff_len;
   img_info known;
-  int have_known;
+  int have_known, replace;             /* replace: EXIFOUT_* (known's date or place instead of the camera's) */
   char *xmp;                           /* the caption and keywords as XMP, or NULL */
   size_t xmp_len;
 };
@@ -137,6 +137,11 @@ static void read_source_exif (exporter *e, const char *src)
       return;
     }
   free (buf);
+}
+
+void export_set_replace (exporter *e, int replace)
+{
+  e->replace = replace;
 }
 
 void export_set_known (exporter *e, const img_info *known)
@@ -280,7 +285,8 @@ exporter *export_start (const char *src, int src_w, int src_h, int orientation,
 /* The EXIF block for the output, into exif (EXIFOUT_MAX bytes); its length, 0 for none. */
 static size_t make_exif (exporter *e, unsigned char *exif)
 {
-  return exif_for_export (e->src_tiff, e->src_tiff_len, e->have_known ? &e->known : NULL, e->g.ow, e->g.oh,
+  return exif_for_export_ex (e->src_tiff, e->src_tiff_len, e->have_known ? &e->known : NULL, e->have_known ? e->replace : 0,
+                          e->g.ow, e->g.oh,
                           e->o.software, colour_has_profile (e->o.colour) ? 0xFFFF : 1, exif,
                           EXIFOUT_MAX);
 }

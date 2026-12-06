@@ -61,5 +61,9 @@ void retouch_auto_offset (const uint16_t *lin, int w, int h, const float *xy, in
 
 /* How much mask m covers a w x h photo at (u, v) (fractions), 0..1. */
 float retouch_mask_at (const recipe *r, int m, int w, int h, float u, float v);
+/* Range masks (Tones, Hue, Hue width: recipe.h): whether the layer has
+   one, and how much of a pixel (linear r, g, b, 0..1) it keeps, 0..1. */
+int retouch_mask_ranged (const recipe_mask *mk);
+float retouch_range_weight (const recipe_mask *mk, float r, float g, float b);
 
 #endif

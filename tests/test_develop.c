@@ -2152,6 +2152,17 @@ static int brush_mask (recipe *r, float ev, float sat, const float *xy, int n, f
 
 /* Masks: painted, graduated and radial, each with its own adjustments;
    strokes before 0.0.38 read as masks. */
+/* A recipe's layers on an 8 x 8 picture of one colour: its middle pixel. */
+static void range_px (const recipe *r, const unsigned char in[3], unsigned char out[3])
+{
+  unsigned char pic[8 * 8 * 3];
+  int i;
+  for (i = 0; i < 64; i++)
+    memcpy (pic + i * 3, in, 3);
+  retouch_rgb8 (pic, 8, 8, r);
+  memcpy (out, pic + (4 * 8 + 4) * 3, 3);
+}
+
 static void test_brush (void)
 {
   int w = 200, h = 100, x, y;
@@ -2274,6 +2285,45 @@ static void test_brush (void)
     recipe_parse (&back, t);
     CHECK (strstr (t, "mask k=gradient x0=0.5000 y0=0.0000 x1=0.5000 y1=0.5000 f=0.50 ev=1.00\n") && recipe_equal (&r, &back),
            "gradient written and read back");
+  }
+  /* Range masks: a layer kept to some tones, or to a colour. */
+  {
+    recipe_mask mk;
+    unsigned char px[4][3] = { { 20, 20, 20 }, { 230, 230, 230 }, { 40, 90, 200 }, { 200, 40, 40 } };   /* dark, light, blue, red */
+    unsigned char got[4][3];
+    int k2;
+    recipe_mask_init (&mk, MASK_GRADIENT);
+    recipe_mask_set (&mk, M_TONES, 50);
+    CHECK (retouch_range_weight (&mk, 0.01f, 0.01f, 0.01f) == 0 && retouch_range_weight (&mk, 0.8f, 0.8f, 0.8f) == 1,
+           "range: Tones +50 keeps the light parts, not the dark");
+    recipe_mask_set (&mk, M_TONES, -50);
+    CHECK (retouch_range_weight (&mk, 0.01f, 0.01f, 0.01f) == 1 && retouch_range_weight (&mk, 0.8f, 0.8f, 0.8f) == 0,
+           "range: Tones -50 the dark parts, not the light");
+    recipe_mask_set (&mk, M_TONES, 0);
+    recipe_mask_set (&mk, M_HUE, 220);
+    recipe_mask_set (&mk, M_HUEW, 60);
+    CHECK (retouch_range_weight (&mk, 0.02f, 0.1f, 0.6f) > 0.99f && retouch_range_weight (&mk, 0.6f, 0.02f, 0.02f) == 0
+           && retouch_range_weight (&mk, 0.3f, 0.3f, 0.3f) == 0, "range: a blue hue keeps blue, not red, not grey");
+    /* On a picture: a whole-picture gradient (f 1, from far above) kept to blue, a stop lighter. */
+    recipe_default (&r);
+    recipe_mask_init (&mk, MASK_GRADIENT);
+    mk.y0 = 2; mk.y1 = 3;              /* all of the picture (full down to 2 heights) */
+    recipe_mask_set (&mk, M_EV, 1);
+    recipe_mask_set (&mk, M_HUE, 220);
+    recipe_mask_set (&mk, M_HUEW, 60);
+    recipe_mask_add (&r, &mk);
+    for (k2 = 0; k2 < 4; k2++)
+      range_px (&r, px[k2], got[k2]);
+    CHECK (got[2][2] > px[2][2] && !memcmp (got[3], px[3], 3) && !memcmp (got[0], px[0], 3) && !memcmp (got[1], px[1], 3),
+           "range: only the blue pixel made lighter");
+    recipe_format (&r, t, sizeof t);
+    recipe_parse (&back, t);
+    CHECK (strstr (t, " ev=1.00 hue=220 huew=60") && recipe_equal (&r, &back), "range written and read back");
+    r.mask[0].v[M_HUEW] = 0;
+    recipe_mask_set (&r.mask[0], M_TONES, 60);
+    range_px (&r, px[0], got[0]);
+    range_px (&r, px[1], got[1]);
+    CHECK (!memcmp (got[0], px[0], 3) && got[1][0] > px[1][0], "range: Tones +60, only the light pixel changed");
   }
   /* Radial, inverted: the oval as it was, the corners darker. */
   {

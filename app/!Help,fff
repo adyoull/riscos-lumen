@@ -1,4 +1,4 @@
-Lumen 0.0.46 (6 Dec 2026, test build 12)
+Lumen 0.0.46 (6 Dec 2026, test build 13)
 ============================
 Copyright (c) 2026 Andrew Youll. Released under the MIT licence: see
 !Lumen.Licences.Lumen.
@@ -107,6 +107,11 @@ rating filter stay as you choose other projects and albums.
   F             Full Screen: only the photo, nothing else on the screen
                 (F or Escape to come back; Left and Right still move
                 through the photos)
+  D             Slideshow: the selection (or, with fewer than two
+                selected, every photo shown) full screen, one after
+                another, round again at the end. Space pauses, Left and
+                Right go back and on, Up and Down show each for a second
+                more or less (1 to 60, kept), Escape, Return or D ends
 
 Activity
 --------
@@ -365,6 +370,10 @@ The list shows each layer and what it does; click one (or its pin on
 the photo) to choose it, and its tick to switch it off and on. Adjust-
 click on a stroke takes it away. With the tool put away the list stays
 in the tab, above the groups.
+Under a layer's sliders, Tones keeps its mask to the lighter parts
+(above 0) or the darker (below 0), and Hue and Hue width to one colour
+(Hue width 0: every colour). So a gradient over a sky with Tones +40
+leaves the trees in it alone. Show mask shows them too.
 
 Spots and layers belong to the photo: they are not in presets, styles
 or copied adjustments. They are in exports, prints and thumbnails.
@@ -468,6 +477,20 @@ RiscOSM gets the photo's own file if it's a JPEG Lumen hasn't adjusted;
 otherwise a JPEG Lumen makes for it (1024 pixels, adjusted), kept in
 <Wimp$ScrapDir>.LumenMap until Lumen quits. Choices (Export tab) can
 stop map programs searching the library.
+
+Date and place
+--------------
+Selection > Date and place... (or a click on the Info tab's Taken or
+Location line) changes when and where the selected photos were taken:
+  Date taken    the first photo's (year-month-day hours:minutes:seconds);
+                change it and all of them move by as much, in order
+  All at this date  gives every one exactly that date instead
+  Place         latitude and longitude: 54.5975, -3.1306, or
+                54.5975 N 3.1306 W; No place takes it off
+  Camera's      puts back what the camera recorded
+The photo's file isn't changed; Lumen keeps the change and the Info tab
+says so. Sorting, searching, stacks and maps use it, and exports carry
+it in their EXIF.
 
 Printing
 --------
@@ -773,6 +796,13 @@ touched: their ratings, adjustments and album places go, and they can be
 imported again. Menu over a project or album in the Library tab renames
 it, deletes an album (its photos stay), or removes a project and all its
 photos from the library.
+
+Show > Find duplicates looks at every photo's thumbnail (in the
+background; the first time is the slowest) and puts the ones that look
+the same as another in an album, Possible duplicates, side by side:
+copies saved again, resized or without their EXIF. A burst's frames
+aren't counted (photos taken at different seconds never are), nor FITS
+pictures. Look before you remove.
 
 Libraries
 ---------

@@ -47,11 +47,12 @@
 #define LIBCW 0x38000
 #define STACKW 0x39000
 #define COMBW 0x3a000
+#define DATEW 0x3b000
 #define FILER 0x9000
 #define TASK 0x1234
 
 static char work[512];
-static unsigned stack_icon_flags[16], comb_icon_flags[16];
+static unsigned stack_icon_flags[16], comb_icon_flags[16], date_icon_flags[16];
 static int nwindows, browser_block[23], viewer_block[23];
 static int vopened[8], vopen_calls, vclosed, drag_block[10], drag_calls, ptr_x, ptr_y, ptr_buttons, ptr_window = -1, ptr_icon = -1;
 static char *vtitle;
@@ -84,6 +85,7 @@ static int menu_state[6] = { -1, -1, -1, -1, -1, -1 };   /* what Wimp_GetMenuSta
 static int getmenustate0, submenu_opened;
 static unsigned smart_icon_flags[32];   /* the Smart album window's */
 static int tagw_open, smartw_open;
+static int datew_open;
 static unsigned lib_icon_flags[3][16];   /* the Export, Import and Check library windows' icons */
 static unsigned choice_icon_flags[64];
 static int choice_icon_y0[64];         /* where the Choices window's icons were moved to (tabs) */  /* the Choices window's icons' state (bit 21: selected) */                /* a task handle the fake Task Manager lists as another Lumen */
@@ -245,6 +247,8 @@ static const _kernel_oserror *wimp (int swi, int r[10])
         r[0] = STACKW;
       else if (nwindows == 16)
         r[0] = COMBW;
+      else if (nwindows == 17)
+        r[0] = DATEW;
       else
         r[0] = INFO;
       return NULL;
@@ -271,6 +275,8 @@ static const _kernel_oserror *wimp (int swi, int r[10])
         tagw_open = 1;
       else if (b[0] == SMARTW)
         smartw_open = 1;
+      else if (b[0] == DATEW)
+        datew_open = 1;
       else if (b[0] == BROWSER)
         {
           memcpy (opened, b, sizeof opened);
@@ -286,7 +292,7 @@ static const _kernel_oserror *wimp (int swi, int r[10])
     case Wimp_GetWindowState:
       CHECK (b[0] == BROWSER || b[0] == VIEWER || b[0] == EXPORTW || b[0] == MAINW || b[0] == INSP
              || b[0] == PLUGW || b[0] == CHOICEW || b[0] == ACTW || b[0] == PRINTW || b[0] == TAGW || b[0] == SMARTW
-             || b[0] == LIBEW || b[0] == LIBIW || b[0] == LIBCW || b[0] == STACKW || b[0] == COMBW,
+             || b[0] == LIBEW || b[0] == LIBIW || b[0] == LIBCW || b[0] == STACKW || b[0] == COMBW || b[0] == DATEW,
              "window state: one of ours");
       if (b[0] == EXPORTW)
         {
@@ -305,6 +311,8 @@ static const _kernel_oserror *wimp (int swi, int r[10])
         stack_icon_flags[b[1]] = (stack_icon_flags[b[1]] & ~(unsigned) b[3]) ^ (unsigned) b[2];
       if (b[0] == COMBW && b[1] >= 0 && b[1] < 16)
         comb_icon_flags[b[1]] = (comb_icon_flags[b[1]] & ~(unsigned) b[3]) ^ (unsigned) b[2];
+      if (b[0] == DATEW && b[1] >= 0 && b[1] < 16)
+        date_icon_flags[b[1]] = (date_icon_flags[b[1]] & ~(unsigned) b[3]) ^ (unsigned) b[2];
       if ((b[0] == LIBEW || b[0] == LIBIW || b[0] == LIBCW) && b[1] >= 0 && b[1] < 16)
         {
           unsigned *f = &lib_icon_flags[(b[0] - LIBEW) / 0x1000][b[1]];
@@ -335,6 +343,11 @@ static const _kernel_oserror *wimp (int swi, int r[10])
       if (b[0] == COMBW)
         {
           b[6] = b[1] >= 0 && b[1] < 16 ? (int) comb_icon_flags[b[1]] : 0;
+          return NULL;
+        }
+      if (b[0] == DATEW)
+        {
+          b[6] = b[1] >= 0 && b[1] < 16 ? (int) date_icon_flags[b[1]] : 0;
           return NULL;
         }
       CHECK (b[0] == CHOICEW, "icon state: the Choices window's");
@@ -705,6 +718,35 @@ static void make_jpeg (const char *path, int w, int h)
   free (row);
 }
 
+/* A photo with something in it (a pattern across and down), for fingerprints. */
+static void make_pattern_jpeg (const char *path, int w, int h)
+{
+  struct jpeg_compress_struct c;
+  struct jpeg_error_mgr e;
+  FILE *f = fopen (path, "wb");
+  unsigned char *row = calloc ((size_t) w * 3, 1);
+  int x;
+  c.err = jpeg_std_error (&e);
+  jpeg_create_compress (&c);
+  jpeg_stdio_dest (&c, f);
+  c.image_width = (JDIMENSION) w; c.image_height = (JDIMENSION) h;
+  c.input_components = 3; c.in_color_space = JCS_RGB;
+  jpeg_set_defaults (&c);
+  jpeg_start_compress (&c, TRUE);
+  while (c.next_scanline < c.image_height)
+    {
+      JSAMPROW r = row;
+      for (x = 0; x < w; x++)
+        row[x * 3] = row[x * 3 + 1] = row[x * 3 + 2]
+          = (unsigned char) (128 + 100 * sin (x / 37.0) * cos ((double) c.next_scanline / 53.0));
+      jpeg_write_scanlines (&c, &r, 1);
+    }
+  jpeg_finish_compress (&c);
+  jpeg_destroy_compress (&c);
+  fclose (f);
+  free (row);
+}
+
 static int nulls_until_idle (void)
 {
   int k = 0, b[64];
@@ -866,8 +908,8 @@ int main (int argc, char **argv)
   fakes ();
   CHECK (app_init (lib, NULL) == 0, "app_init succeeds");
   CHECK (strcmp ((const char *) &iconbar[6], "!lumen") == 0 && iconbar[0] == -1, "icon bar icon !lumen, on the right");
-  CHECK (nwindows == 17, "the browser, viewer, Export, main, inspector, Add plug-in, Choices, Activity, Print, "
-                        "Caption and keywords, Smart album, Export library, Import library, Check library, Stack frames, Combine photos and Info windows");
+  CHECK (nwindows == 18, "the browser, viewer, Export, main, inspector, Add plug-in, Choices, Activity, Print, "
+                        "Caption and keywords, Date and place, Smart album, Export library, Import library, Check library, Stack frames, Combine photos and Info windows");
   CHECK (vopen_calls == 0, "the viewer stays shut at start");
   CHECK (((unsigned) browser_block[7] & 0xBF000002u) == 0x90000002u, "browser: a child with only a vertical scroll bar");
   CHECK (open_calls >= 1 && caret_window == MAINW, "the main window opens with the input focus, the browser in it");
@@ -1991,14 +2033,14 @@ int main (int argc, char **argv)
       /* Selection > Apply preset > Bright, on photo 3. */
       browser_focus_on (2);
       click (16 + 352 + 60, -16 - 60, Button_Menu);
-      CHECK (strstr (item_text (submenu (menu_open, 1), 9), "Apply preset") != NULL, "Selection > Apply preset");
-      choose (1, 9, 1);
+      CHECK (strstr (item_text (submenu (menu_open, 1), 10), "Apply preset") != NULL, "Selection > Apply preset");
+      choose (1, 10, 1);
       browser_item (2, &it2);
       cat_get_recipe (lib_cat (app_library ()), it2.id, text, sizeof text);
       CHECK (strstr (text, "exposure") != NULL, "photo 3 gets Bright");
       browser_focus_on (3);
       click (16 + 352 + 60, -16 - 60, Button_Menu);
-      choose4 (1, 9, 0, 13);             /* Apply preset > Styles > Cyanotype */
+      choose4 (1, 10, 0, 13);             /* Apply preset > Styles > Cyanotype */
       browser_item (3, &it2);
       cat_get_recipe (lib_cat (app_library ()), it2.id, text, sizeof text);
       CHECK (strstr (text, "tone shadow_hue=212") != NULL && strstr (text, "saturation=-100") != NULL,
@@ -2027,9 +2069,9 @@ int main (int argc, char **argv)
       cat_get_recipe (lib_cat (app_library ()), it2.id, text, sizeof text);
       CHECK (strstr (text, "flip=1") == NULL && strstr (text, "rotate=3") != NULL && strstr (text, "-0") == NULL, "and back (no -0)");
       click (16 + 352 + 60, -16 - 60, Button_Menu);
-      CHECK (!strcmp (item_text (submenu (menu_open, 1), 10), "Rotate and flip") && item_is (item_text (submenu (submenu (menu_open, 1), 10), 1), "Right", "]"),
+      CHECK (!strcmp (item_text (submenu (menu_open, 1), 11), "Rotate and flip") && item_is (item_text (submenu (submenu (menu_open, 1), 11), 1), "Right", "]"),
              "Selection > Rotate > Right");
-      choose (1, 10, 1);
+      choose (1, 11, 1);
       cat_get_recipe (lib_cat (app_library ()), it2.id, text, sizeof text);
       CHECK (strstr (text, "rotate") == NULL && strstr (text, "exposure") != NULL, "Selection > Rotate > Right: the right way up again");
       redraw ();
@@ -2922,14 +2964,14 @@ int main (int argc, char **argv)
     browser_focus_on (0);
     click (16 + 352 + 60, -16 - 60, Button_Adjust);      /* add the second photo (Large thumbnails) */
     click (5, -5, Button_Menu);
-    CHECK (strstr (item_text (submenu (menu_open, 1), 18), "Remove from library") != NULL && strstr (item_text (submenu (menu_open, 1), 14), "Print") != NULL
-           && strstr (item_text (submenu (menu_open, 1), 16), "Stack frames") != NULL
-           && strstr (item_text (submenu (menu_open, 1), 17), "Combine photos") != NULL
-           && !(item (submenu (menu_open, 1), 17)[2] & (1 << 22))
-           && strstr (item_text (submenu (menu_open, 1), 13), "Export as library") != NULL, "Selection > Export as library..., Print..., Remove from library");
+    CHECK (strstr (item_text (submenu (menu_open, 1), 20), "Remove from library") != NULL && strstr (item_text (submenu (menu_open, 1), 16), "Print") != NULL
+           && strstr (item_text (submenu (menu_open, 1), 18), "Stack frames") != NULL
+           && strstr (item_text (submenu (menu_open, 1), 19), "Combine photos") != NULL
+           && !(item (submenu (menu_open, 1), 19)[2] & (1 << 22))
+           && strstr (item_text (submenu (menu_open, 1), 15), "Export as library") != NULL, "Selection > Export as library..., Print..., Remove from library");
     CHECK (!strcmp (item_text (submenu (menu_open, 1), 2), "Flag / unflag \x8BP"), "Selection > Flag / unflag, Shift-P shown");
     asked[0] = '\0';
-    choose (1, 18, -1);
+    choose (1, 20, -1);
     CHECK (strstr (asked, "these 2 photos") != NULL, "it asks about the two");
     CHECK (browser_count () == before - 3 && viewer_item () == 0, "both gone, and the Viewer let its photo go");
 
@@ -3623,9 +3665,9 @@ int main (int argc, char **argv)
     CHECK (browser_count () == 4, "stack: four lights imported");
     browser_select_all (1);
     click (5, -5, Button_Menu);
-    CHECK (strstr (item_text (submenu (menu_open, 1), 16), "Stack frames") != NULL && !(item (submenu (menu_open, 1), 16)[2] & (1 << 22)),
+    CHECK (strstr (item_text (submenu (menu_open, 1), 18), "Stack frames") != NULL && !(item (submenu (menu_open, 1), 20)[2] & (1 << 22)),
            "Selection > Stack frames..., there to choose");
-    choose (1, 16, -1);
+    choose (1, 18, -1);
     CHECK (strstr (stackbox_line (0), "Lights: 4 FITS frames, Light1") != NULL, "Stack frames: the four lights");
     CHECK (strstr (stackbox_line (2), "Darks: none") != NULL && (stack_icon_flags[9] & (1u << 22)), "no darks yet; Clear darks shaded");
     stackbox_drop (dark);
@@ -3709,9 +3751,9 @@ int main (int argc, char **argv)
     CHECK (browser_count () == 2, "combine: two pictures imported");
     browser_select_all (1);
     click (5, -5, Button_Menu);
-    CHECK (strstr (item_text (submenu (menu_open, 1), 17), "Combine photos") != NULL && !(item (submenu (menu_open, 1), 17)[2] & (1 << 22)),
+    CHECK (strstr (item_text (submenu (menu_open, 1), 19), "Combine photos") != NULL && !(item (submenu (menu_open, 1), 19)[2] & (1 << 22)),
            "Selection > Combine photos..., for two");
-    choose (1, 17, -1);
+    choose (1, 19, -1);
     {
       int nebula_first = strstr (combinebox_line (0), "Nebula") != NULL;
       CHECK (strstr (combinebox_line (0), "Underneath: ") && strstr (combinebox_line (1), "Over it: ") && (comb_icon_flags[6] & (1u << 21))
@@ -3865,6 +3907,180 @@ int main (int argc, char **argv)
     CHECK (!DATAOPEN (0xC85, f) && filetypes_mode () == OPEN_NEVER, "Never: nothing claimed");
     choose (7, 1, -1);
 #undef DATAOPEN
+  }
+  /* --- Date and place, the slideshow, duplicates. */
+  {
+    cat_source all = { SRC_ALL, 0, 0, "" };
+    cat_id *ids = NULL, cp;
+    cat_details d;
+    cat_geo g;
+    char t[20], cp_path[1100], cam[20];
+    int n, lat, lon, k, eb[10];
+    unsigned before;
+    nulls_until_idle ();               /* the file types test's last open, done with */
+    reported[0] = '\0';
+    mainwin_set_mode (LAYOUT_BROWSER);
+    browser_set_source (&all);
+    browser_select_all (0);
+    CHECK (datebox_parse_date ("2024-07-12 14:03", t) == 0 && !strcmp (t, "2024:07:12 14:03:00")
+           && datebox_parse_date ("2024/07/12 14:03:05", t) == 0 && !strcmp (t, "2024:07:12 14:03:05")
+           && datebox_parse_date ("12-07-2024", t) != 0 && datebox_parse_date ("2024-02-30 10:00", t) != 0,
+           "date and place: dates read as typed, impossible ones not");
+    CHECK (datebox_parse_place ("54.5975 N, 3.1306 W", &lat, &lon) == 0 && lat == 545975000 && lon == -31306000
+           && datebox_parse_place ("W3.1306 N54.5975", &lat, &lon) == 0 && lat == 545975000 && lon == -31306000
+           && datebox_parse_place ("-33.8599, 151.2085", &lat, &lon) == 0 && lat == -338599000
+           && datebox_parse_place ("91, 3", &lat, &lon) != 0 && datebox_parse_place ("54.5", &lat, &lon) != 0,
+           "date and place: places read with or without N S E W, longitude first too");
+    CHECK (browser_count () >= 2, "date and place: photos to try it on");
+    browser_focus_on (0);
+    browser_toggle_select (1);
+    n = browser_selection (&ids);
+    datew_open = 0;
+    datebox_open (0, 500, 500);
+    CHECK (n == 2 && datew_open && datebox_is_open () && strstr (datebox_note (), "2 photos") != NULL,
+           "Date and place: the window, for the two selected");
+    datebox_set_texts ("2021-05-06 07:08:09", "54.5975, -3.1306");
+    datebox_set_option (0, 1);         /* All at this date */
+    memset (eb, 0, sizeof eb);
+    eb[3] = DATEW;
+    eb[4] = 9; app_event (Mouse_Click, eb, 0);                 /* Save */
+    cat_get_details (lib_cat (app_library ()), ids[0], &d);
+    CHECK (!datebox_is_open () && !strcmp (d.taken, "2021:05:06 07:08:09") && cat_get_geo (lib_cat (app_library ()), ids[1], &g) == 1
+           && g.lat == 545975000 && g.lon == -31306000, "Save: both at that date, both at that place");
+    /* An hour on, for both: the first's date moved; they keep their spacing. */
+    datebox_open_ids (ids, 2, 500, 500);
+    CHECK (!strcmp (datebox_date_text (), "2021-05-06 07:08:09") && !strcmp (datebox_place_text (), "54.59750, -3.13060"),
+           "opened again: the first's date, the place they share");
+    datebox_set_texts ("2021-05-06 08:08:09", datebox_place_text ());
+    key_in (DATEW, KEY_RETURN);
+    cat_get_details (lib_cat (app_library ()), ids[1], &d);
+    CHECK (!strcmp (d.taken, "2021:05:06 08:08:09"), "Return saves: an hour on");
+    datebox_open_ids (ids, 1, 500, 500);
+    datebox_set_texts ("the fifth of May", "");
+    reported[0] = '\0';
+    CHECK (datebox_save () == -1 && datebox_is_open () && strstr (reported, "isn't one Lumen can read") != NULL,
+           "a date it can't read: it says so, stays open");
+    reported[0] = '\0';
+    key_in (DATEW, KEY_ESCAPE);
+    for (k = 0; k < browser_count (); k++)
+      {
+        cat_item it;
+        if (browser_item (k, &it) && it.id == ids[0])
+          browser_focus_on (k);
+      }
+    mainwin_set_tab (TAB_INFO);
+    redraw ();
+    CHECK (strstr (mainwin_info_text (), "2021-05-06 08:08:09 (changed") != NULL
+           && strstr (mainwin_info_text (), "(changed here)") != NULL, "the Info tab: the new date (changed), the place (changed here)");
+    mainwin_set_tab (TAB_LIBRARY);
+    datebox_open_ids (ids, 2, 500, 500);
+    eb[3] = DATEW;
+    eb[4] = 7; app_event (Mouse_Click, eb, 0);                 /* Camera's */
+    CHECK (!datebox_is_open () && cat_get_edited (lib_cat (app_library ()), ids[0], cam) == 0, "Camera's: back to what the camera said");
+    free (ids);
+    ids = NULL;
+
+    /* The slideshow: all shown (fewer than two selected), from the photo in focus. */
+    browser_select_all (0);
+    browser_focus_on (0);
+    {
+      prefs pr = *app_prefs ();
+      pr.slide_seconds = 60;           /* long enough that rendering (the clock moving at each look) doesn't reach it */
+      app_keep_prefs (&pr);
+    }
+    viewer_slideshow ();
+#define VIEWER_SETTLES() do { int k3 = 0; while (viewer_busy () && k3++ < 3000) app_event (Null_Reason, eb, 0); } while (0)
+    CHECK (viewer_slideshow_on () && mainwin_full_screen () && viewer_index () == 0 && strstr (viewer_slideshow_note (), "Slideshow") != NULL,
+           "Slideshow: full screen, the first photo, a note saying how to work it");
+    {
+      unsigned w = 0;
+      app_event (Null_Reason, eb, 0);    /* its time starts */
+      CHECK (app_poll_wake (&w) && (int) (w - clock_cs) > 0, "Wimp_PollIdle wakes Lumen for the next");
+      VIEWER_SETTLES ();
+      clock_cs += 6100;
+      app_event (Null_Reason, eb, 0);
+      VIEWER_SETTLES ();
+      CHECK (viewer_index () == 1, "after five seconds: the next photo");
+    }
+    caret_window = MAINW;
+    key (' ');
+    before = clock_cs;
+    clock_cs += 2000;
+    app_event (Null_Reason, eb, 0);
+    CHECK (viewer_slideshow_paused () && viewer_index () == 1, "Space: paused, it stays");
+    key (' ');
+    key (KEY_LEFT);
+    VIEWER_SETTLES ();
+    CHECK (viewer_index () == 0, "Left: back one");
+    key (KEY_LEFT);
+    VIEWER_SETTLES ();
+    CHECK (viewer_index () == browser_count () - 1, "Left from the first: round to the last");
+    key (KEY_DOWN);
+    CHECK (app_prefs ()->slide_seconds == 59 && strstr (viewer_slideshow_note (), "59 seconds") != NULL, "Down: a second less each");
+    key (KEY_UP);
+    key (KEY_ESCAPE);
+    CHECK (!viewer_slideshow_on () && !mainwin_full_screen (), "Escape: the slideshow ends, full screen too");
+    (void) before;
+    mainwin_set_mode (LAYOUT_BROWSER);
+
+    /* Duplicates: none at first; then a photo's copy (another file, the
+       same picture) imported from another folder. */
+    nulls_until_idle ();
+    reported[0] = '\0';
+    dupfind_start ();
+    nulls_until_idle ();
+    CHECK (!dupfind_busy () && strstr (reported, "found no photo") != NULL, "Find duplicates: none in this library");
+    reported[0] = '\0';
+    browser_set_source (&all);
+    browser_focus_on (0);
+    {
+      cat_item it;
+      FILE *in, *out;
+      char dupdir[1024];
+      int ch;
+      {
+        char pdir[1024], ppath[1100];
+        snprintf (pdir, sizeof pdir, "%s/Patterned", work);
+        mkdir (pdir, 0755);
+        snprintf (ppath, sizeof ppath, "%s/pattern.jpg", pdir);
+        make_pattern_jpeg (ppath, 640, 480);
+        lib_import (app_library (), pdir);
+        nulls_until_idle ();
+        it.id = cat_version_of_path (lib_cat (app_library ()), ppath);
+        cat_get_details (lib_cat (app_library ()), it.id, &d);
+      }
+      snprintf (dupdir, sizeof dupdir, "%s/Copies", work);
+      mkdir (dupdir, 0755);
+      snprintf (cp_path, sizeof cp_path, "%s/copy.jpg", dupdir);
+      in = fopen (d.path, "rb");
+      out = fopen (cp_path, "wb");
+      while (in && out && (ch = getc (in)) != EOF)
+        putc (ch, out);
+      if (out)
+        fputs ("another program's leftovers", out);   /* after the end: the same picture, another file */
+      if (in) fclose (in);
+      if (out) fclose (out);
+      lib_import (app_library (), dupdir);
+      nulls_until_idle ();
+      cp = cat_version_of_path (lib_cat (app_library ()), cp_path);
+      CHECK (cp > 0, "the copy imported (not the same file)");
+      dupfind_start ();
+      nulls_until_idle ();
+      k = browser_count ();
+      CHECK (browser_source ()->kind == SRC_ALBUM && k == 2, "Find duplicates: the album Possible duplicates, shown, the two in it");
+      {
+        cat_item a, b2;
+        browser_item (0, &a);
+        browser_item (1, &b2);
+        CHECK ((a.id == it.id && b2.id == cp) || (a.id == cp && b2.id == it.id), "the photo and its copy");
+      }
+      {
+        cat_id both[2] = { cp, it.id };
+        cat_remove_versions (lib_cat (app_library ()), both, 2);
+        browser_removed (both, 2);
+      }
+      browser_set_source (&all);
+    }
   }
   CHECK (choose (8, -1, -1) == 1, "Quit from the icon bar menu quits");
   memset (b, 0, sizeof b);

@@ -36,5 +36,13 @@ int exif_find_tiff (const unsigned char *buf, size_t len, size_t *off, size_t *n
    ICC profile then goes in the file too. */
 size_t exif_for_export (const unsigned char *src, size_t src_len, const img_info *known,
                         int w, int h, const char *software, int colour_space, unsigned char *out, size_t cap);
+/* The same, with what the library has been told instead of the camera's
+   (Change date and place): replace EXIFOUT_TAKEN, the date and time
+   taken become known->taken; EXIFOUT_PLACE, the GPS block becomes
+   known's place (known->geo, lat, lon, alt_mm), or none without GEO_POS. */
+#define EXIFOUT_TAKEN 1
+#define EXIFOUT_PLACE 2
+size_t exif_for_export_ex (const unsigned char *src, size_t src_len, const img_info *known, int replace,
+                           int w, int h, const char *software, int colour_space, unsigned char *out, size_t cap);
 
 #endif

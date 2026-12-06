@@ -851,7 +851,8 @@ int app_init (const char *library_path, const char *start_file)
   looks_presets_dir ();
   if (create_iconbar_icon () || browser_create () || viewer_create () || exportbox_create () || mainwin_create ()
       || plugwin_create () || choicewin_create () || activitywin_create () || printbox_create ()
-      || tagbox_create () || smartbox_create () || libbox_create () || stackbox_create () || combinebox_create ())
+      || tagbox_create () || smartbox_create () || libbox_create () || stackbox_create () || combinebox_create ()
+      || datebox_create ())
     {
       app_report ("Lumen couldn't create its windows.");
       close_down ();
@@ -880,6 +881,7 @@ void app_quit (void)
   stackbox_quit ();                    /* a stack being made: stopped, its part-written file removed */
   combinebox_quit ();
   geomap_stop ();
+  dupfind_stop ();
   lib_close (lib);
   lib = NULL;
   close_down ();
@@ -892,7 +894,7 @@ int app_busy (void)
 {
   return pending_open[0] || viewer_busy () || lib_busy (lib) || thumbcache_pending () || exports_busy () || lib_verifying (lib)
          || rawjob_busy () || printbox_busy () || libbox_busy () || stackbox_busy () || combinebox_busy () || previews_due () || lens_db_due ()
-         || lib_geo_pending (lib) || geomap_busy ();
+         || lib_geo_pending (lib) || geomap_busy () || dupfind_busy ();
 }
 
 /* Previews are made when nothing else is going on: not while the Viewer,
@@ -937,6 +939,19 @@ void app_watch_now (void)
 
 /* When Lumen next wants a null event though it has nothing to do: the
    next look at the watched folders. 0 if never. */
+/* For Wimp_PollIdle: the sooner of a slideshow's next photo and
+   app_next_wake's. */
+int app_poll_wake (unsigned *when)
+{
+  unsigned a, b;
+  int ha = viewer_slideshow_wake (&a), hb = app_next_wake (&b);
+  if (ha && hb)
+    *when = (int) (a - b) < 0 ? a : b;
+  else if (ha || hb)
+    *when = ha ? a : b;
+  return ha || hb;
+}
+
 int app_next_wake (unsigned *when)
 {
   /* A Styles list open over the photo: a look at the pointer every 5 cs. */
@@ -995,6 +1010,7 @@ static void idle (void)
      nothing else is done (imports, thumbnails, exports, previews...). */
   if (viewer_busy ())
     viewer_idle ();
+  viewer_slideshow_tick ();
   if (viewer_loading ())
     {
       browser_update_title ();
@@ -1024,6 +1040,8 @@ static void idle (void)
     libbox_idle (deadline);
   if (stackbox_busy ())
     stackbox_idle (deadline);
+  if (dupfind_busy ())
+    dupfind_idle (deadline);
   if (combinebox_busy ())
     combinebox_idle (deadline);
   if (exports_busy ())
@@ -1196,6 +1214,7 @@ static int app_key (int key)
     case 'p': case 'P': key = '/'; break;
     case 'x': case 'X': key = '9'; break;
     case 'k': case 'K': key = '\\'; break;
+    case 'd': case 'D': viewer_slideshow (); return 1;
     case 'l': case 'L': key = '`'; break;
     }
   int browsing = key == KEY_LEFT || key == KEY_RIGHT || key == KEY_UP || key == KEY_DOWN || key == KEY_HOME
@@ -1280,10 +1299,12 @@ static int app_event_1 (int reason, int *b, int sender)
           activitywin_closed ();
           _swix (Wimp_CloseWindow, _IN (1), b);
         }
-      else if (b[0] == tagbox_window () || b[0] == smartbox_window ())
+      else if (b[0] == tagbox_window () || b[0] == smartbox_window () || b[0] == datebox_window ())
         {
           if (b[0] == tagbox_window ())
             tagbox_closed ();
+          else if (b[0] == datebox_window ())
+            datebox_closed ();
           else
             smartbox_closed ();
           _swix (Wimp_CloseWindow, _IN (1), b);
@@ -1325,6 +1346,8 @@ static int app_event_1 (int reason, int *b, int sender)
         combinebox_click (b);
       else if (b[3] == tagbox_window ())
         tagbox_click (b);
+      else if (b[3] == datebox_window ())
+        datebox_click (b);
       else if (b[3] == smartbox_window ())
         smartbox_click (b);
       break;
@@ -1345,6 +1368,7 @@ static int app_event_1 (int reason, int *b, int sender)
           : b[0] == stackbox_window () ? !stackbox_key (b[6])
           : b[0] == combinebox_window () ? !combinebox_key (b[6])
           : b[0] == tagbox_window () ? !tagbox_key (b[6])
+          : b[0] == datebox_window () ? !datebox_key (b[6])
           : b[0] == smartbox_window () ? !smartbox_key (b[6])
           : b[0] == choicewin_window () ? !choicewin_key (b[6])
           : b[0] == mainwin_window () && b[1] >= 0 && b[1] == mainwin_search_icon () ? !mainwin_search_key (b[6])

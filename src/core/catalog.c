@@ -155,6 +155,14 @@ static int upgrade (cat *c)
                         "CREATE INDEX IF NOT EXISTS original_lat ON original (lat);"
                         "UPDATE meta SET value = 8 WHERE key = 'schema';"))
     return -1;
+  /* Schema 9 (0.0.46): a date or place the library was told instead of
+     the camera's (Change date and place): edited is CAT_EDITED_* bits,
+     camera_taken what the camera said (NULL until changed). */
+  if (v < 9 && step (c, "ALTER TABLE original ADD COLUMN edited INTEGER NOT NULL DEFAULT 0;"
+                        "ALTER TABLE original ADD COLUMN camera_taken TEXT;"
+                        "ALTER TABLE original ADD COLUMN dhash INTEGER;"
+                        "UPDATE meta SET value = 9 WHERE key = 'schema';"))
+    return -1;
   return 0;
 }
 
@@ -589,7 +597,8 @@ int cat_set_missing (cat *c, cat_id original, int missing)
 int cat_relink (cat *c, cat_id version, const char *path, long long mtime)
 {
   /* The original's new place; its thumbnail is made again if it failed. */
-  sqlite3_stmt *s = prep (c, "UPDATE original SET path = ?2, mtime = ?3, missing = 0, geo = -1"
+  sqlite3_stmt *s = prep (c, "UPDATE original SET path = ?2, mtime = ?3, missing = 0,"
+                             " geo = CASE WHEN edited & 2 THEN geo ELSE -1 END"
                              " WHERE id = (SELECT original FROM version WHERE id = ?1)");
   int rc = 0;
   if (!s)
@@ -619,7 +628,8 @@ int cat_set_original_info (cat *c, cat_id version, const img_info *in)
   /* Only what it gives: a raw file's own EXIF may have more (an empty
      lens or date from the plug-in doesn't wipe the one read at import). */
   sqlite3_stmt *s = prep (c, "UPDATE original SET width = ?2, height = ?3, orientation = ?4,"
-                             " make = COALESCE(?5, make), model = COALESCE(?6, model), taken = COALESCE(?7, taken),"
+                             " make = COALESCE(?5, make), model = COALESCE(?6, model),"
+                             " taken = CASE WHEN edited & 1 THEN taken ELSE COALESCE(?7, taken) END,"
                              " iso = CASE WHEN ?8 > 0 THEN ?8 ELSE iso END,"
                              " exposure = CASE WHEN ?9 > 0 THEN ?9 ELSE exposure END,"
                              " fnumber = CASE WHEN ?10 > 0 THEN ?10 ELSE fnumber END,"
@@ -2525,7 +2535,9 @@ int cat_auto_stack (cat *c, const cat_id *v, int n, int seconds)
 
 int cat_set_geo (cat *c, cat_id original, const img_info *in)
 {
-  sqlite3_stmt *s = prep (c, "UPDATE original SET geo = ?2, lat = ?3, lon = ?4, alt = ?5, bearing = ?6 WHERE id = ?1");
+  /* (not where the library was told the place: Change date and place) */
+  sqlite3_stmt *s = prep (c, "UPDATE original SET geo = ?2, lat = ?3, lon = ?4, alt = ?5, bearing = ?6"
+                             " WHERE id = ?1 AND (edited & 2) = 0");
   int rc = 0, g = in ? in->geo & (GEO_POS | GEO_ALT | GEO_DIR) : 0;
   if (!(g & GEO_POS))
     g = 0;
@@ -2578,6 +2590,295 @@ int cat_get_geo (cat *c, cat_id version, cat_geo *g)
         g->geo = 0;
     }
   sqlite3_finalize (s);
+  return rc;
+}
+
+/* --- A date or place changed (schema 9) */
+
+/* "YYYY:MM:DD HH:MM:SS" (EXIF) as seconds since 1970 (as if UTC: only
+   differences matter), -1 if it isn't one. */
+static long long taken_epoch (const char *t)
+{
+  int Y, M, D, h, m, s;
+  long long y, era, yoe, doy, doe, days;
+  if (!t || sscanf (t, "%4d:%2d:%2d %2d:%2d:%2d", &Y, &M, &D, &h, &m, &s) != 6 || M < 1 || M > 12 || D < 1 || D > 31
+      || h < 0 || h > 23 || m < 0 || m > 59 || s < 0 || s > 60 || Y < 1)
+    return -1;
+  /* days from the civil date (Howard Hinnant's) */
+  y = Y - (M <= 2);
+  era = (y >= 0 ? y : y - 399) / 400;
+  yoe = y - era * 400;
+  doy = (153 * (M + (M > 2 ? -3 : 9)) + 2) / 5 + D - 1;
+  doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  days = era * 146097 + doe - 719468;
+  return days * 86400 + h * 3600 + m * 60 + s;
+}
+
+static void seconds_taken (long long t, char out[20])
+{
+  long long days = (t >= 0 ? t : t - 86399) / 86400, secs = t - days * 86400, z, era, doe, yoe, y, doy, mp, d, m;
+  z = days + 719468;
+  era = (z >= 0 ? z : z - 146096) / 146097;
+  doe = z - era * 146097;
+  yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+  y = yoe + era * 400;
+  doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+  mp = (5 * doy + 2) / 153;
+  d = doy - (153 * mp + 2) / 5 + 1;
+  m = mp + (mp < 10 ? 3 : -9);
+  y += m <= 2;
+  snprintf (out, 20, "%04d:%02d:%02d %02d:%02d:%02d", (int) (y < 0 ? 0 : y > 9999 ? 9999 : y), (int) m, (int) d,
+            (int) (secs / 3600), (int) (secs / 60 % 60), (int) (secs % 60));
+}
+
+int cat_taken_valid (const char *taken)
+{
+  /* and a real day: 30 February comes back as 1 March */
+  char back[20];
+  long long t = taken_epoch (taken);
+  if (t < 0)
+    return 0;
+  seconds_taken (t, back);
+  return strncmp (back, taken, 19) == 0;
+}
+
+long long cat_taken_difference (const char *from, const char *to)
+{
+  return taken_epoch (to) - taken_epoch (from);
+}
+
+/* Sets each photo's (version's original's) date from its own: shifted
+   by seconds, or (to non-NULL) to that. The camera's is kept the first
+   time. How many were changed (a shift passes over those with no date). */
+static int change_taken (cat *c, const cat_id *versions, int n, long long seconds, const char *to)
+{
+  sqlite3_stmt *get = prep (c, "SELECT o.id, o.taken FROM version v JOIN original o ON o.id = v.original WHERE v.id = ?1");
+  sqlite3_stmt *put = prep (c, "UPDATE original SET camera_taken = CASE WHEN edited & 1 THEN camera_taken ELSE taken END,"
+                               " taken = ?2, edited = edited | 1 WHERE id = ?1");
+  int i, made = 0;
+  if (!get || !put)
+    {
+      sqlite3_finalize (get);
+      sqlite3_finalize (put);
+      return -1;
+    }
+  cat_begin (c);
+  for (i = 0; i < n; i++)
+    {
+      char now[20] = "";
+      sqlite3_int64 orig = 0;
+      sqlite3_reset (get);
+      sqlite3_bind_int64 (get, 1, versions[i]);
+      if (sqlite3_step (get) == SQLITE_ROW)
+        {
+          const char *t = (const char *) sqlite3_column_text (get, 1);
+          long long ts = taken_epoch (t);
+          orig = sqlite3_column_int64 (get, 0);
+          if (to)
+            snprintf (now, sizeof now, "%s", to);
+          else if (ts >= 0)
+            seconds_taken (ts + seconds, now);
+        }
+      if (!orig || !now[0])
+        continue;
+      sqlite3_reset (put);
+      sqlite3_bind_int64 (put, 1, orig);
+      sqlite3_bind_text (put, 2, now, -1, SQLITE_TRANSIENT);
+      if (sqlite3_step (put) == SQLITE_DONE)
+        made++;
+    }
+  cat_commit (c);
+  sqlite3_finalize (get);
+  sqlite3_finalize (put);
+  return made;
+}
+
+int cat_shift_taken (cat *c, const cat_id *versions, int n, long long seconds)
+{
+  return change_taken (c, versions, n, seconds, NULL);
+}
+
+int cat_set_taken (cat *c, const cat_id *versions, int n, const char *taken)
+{
+  if (!cat_taken_valid (taken))
+    return -1;
+  return change_taken (c, versions, n, 0, taken);
+}
+
+int cat_set_place (cat *c, const cat_id *versions, int n, const cat_geo *g)
+{
+  sqlite3_stmt *s = prep (c, "UPDATE original SET geo = ?2, lat = ?3, lon = ?4, alt = ?5, bearing = ?6, edited = edited | 2"
+                             " WHERE id = (SELECT original FROM version WHERE id = ?1)");
+  int i, made = 0, geo = g && (g->geo & GEO_POS) ? g->geo & (GEO_POS | GEO_ALT | GEO_DIR) : 0;
+  if (!s)
+    return -1;
+  cat_begin (c);
+  for (i = 0; i < n; i++)
+    {
+      sqlite3_reset (s);
+      sqlite3_bind_int64 (s, 1, versions[i]);
+      sqlite3_bind_int (s, 2, geo);
+      sqlite3_bind_int (s, 3, geo ? g->lat : 0);
+      sqlite3_bind_int (s, 4, geo ? g->lon : 0);
+      sqlite3_bind_int (s, 5, geo & GEO_ALT ? g->alt_mm : 0);
+      sqlite3_bind_int (s, 6, geo & GEO_DIR ? g->bearing : 0);
+      if (sqlite3_step (s) == SQLITE_DONE && sqlite3_changes (c->db) > 0)
+        made++;
+    }
+  cat_commit (c);
+  sqlite3_finalize (s);
+  return made;
+}
+
+int cat_revert_taken_place (cat *c, const cat_id *versions, int n)
+{
+  sqlite3_stmt *s = prep (c, "UPDATE original SET taken = CASE WHEN edited & 1 THEN camera_taken ELSE taken END,"
+                             " camera_taken = NULL, geo = CASE WHEN edited & 2 THEN -1 ELSE geo END, edited = 0"
+                             " WHERE id = (SELECT original FROM version WHERE id = ?1) AND edited <> 0");
+  int i, made = 0;
+  if (!s)
+    return -1;
+  cat_begin (c);
+  for (i = 0; i < n; i++)
+    {
+      sqlite3_reset (s);
+      sqlite3_bind_int64 (s, 1, versions[i]);
+      if (sqlite3_step (s) == SQLITE_DONE && sqlite3_changes (c->db) > 0)
+        made++;
+    }
+  cat_commit (c);
+  sqlite3_finalize (s);
+  return made;
+}
+
+int cat_get_edited (cat *c, cat_id version, char camera_taken[20])
+{
+  sqlite3_stmt *s = prep (c, "SELECT o.edited, o.camera_taken FROM version v JOIN original o ON o.id = v.original WHERE v.id = ?1");
+  int bits = 0;
+  if (camera_taken)
+    camera_taken[0] = '\0';
+  if (!s)
+    return 0;
+  sqlite3_bind_int64 (s, 1, version);
+  if (sqlite3_step (s) == SQLITE_ROW)
+    {
+      bits = sqlite3_column_int (s, 0);
+      if (camera_taken && sqlite3_column_text (s, 1))
+        snprintf (camera_taken, 20, "%s", (const char *) sqlite3_column_text (s, 1));
+    }
+  sqlite3_finalize (s);
+  return bits;
+}
+
+int cat_export_meta (cat *c, cat_id version, img_info *known)
+{
+  int bits = cat_get_edited (c, version, NULL), replace = 0;
+  if (bits & CAT_EDITED_TAKEN)
+    {
+      cat_details d;
+      if (cat_get_details (c, version, &d) == 0)
+        {
+          snprintf (known->taken, sizeof known->taken, "%s", d.taken);
+          replace |= EXIFOUT_TAKEN_BIT;
+        }
+    }
+  if (bits & CAT_EDITED_PLACE)
+    {
+      cat_geo g;
+      cat_get_geo (c, version, &g);
+      known->geo = g.geo;
+      known->lat = g.lat;
+      known->lon = g.lon;
+      known->alt_mm = g.alt_mm;
+      known->bearing = g.bearing;
+      replace |= EXIFOUT_PLACE_BIT;
+    }
+  return replace;
+}
+
+/* --- Finding the same photo twice (schema 9: original.dhash, dupes.h) */
+
+int cat_dupe_list (cat *c, cat_dupe **out, int *count)
+{
+  /* Each photo once: its first version that isn't rejected. */
+  sqlite3_stmt *s = prep (c, "SELECT v.id, o.path, IFNULL(o.taken, ''), o.dhash, v.thumb FROM original o"
+                             " JOIN version v ON v.id = (SELECT MIN(w.id) FROM version w WHERE w.original = o.id AND w.rating >= 0)"
+                             " WHERE o.missing = 0 AND o.format <> 7 ORDER BY o.id");   /* not FITS (IMG_FITS): */
+  /* a night's frames of one object (and their stack) look alike by nature */
+  cat_dupe *a = NULL;
+  int n = 0, cap = 0;
+  *out = NULL;
+  *count = 0;
+  if (!s)
+    return -1;
+  while (sqlite3_step (s) == SQLITE_ROW)
+    {
+      cat_dupe *d;
+      if (n == cap)
+        {
+          cat_dupe *b = realloc (a, sizeof *a * (size_t) (cap = cap ? cap * 2 : 256));
+          if (!b)
+            {
+              free (a);
+              sqlite3_finalize (s);
+              return -1;
+            }
+          a = b;
+        }
+      d = &a[n++];
+      memset (d, 0, sizeof *d);
+      d->version = sqlite3_column_int64 (s, 0);
+      snprintf (d->path, sizeof d->path, "%s", (const char *) sqlite3_column_text (s, 1));
+      snprintf (d->taken, sizeof d->taken, "%s", (const char *) sqlite3_column_text (s, 2));
+      d->have_hash = sqlite3_column_type (s, 3) != SQLITE_NULL;
+      d->hash = (unsigned long long) sqlite3_column_int64 (s, 3);
+      d->thumb_ready = sqlite3_column_int (s, 4) == THUMB_READY;
+    }
+  sqlite3_finalize (s);
+  *out = a;
+  *count = n;
+  return 0;
+}
+
+int cat_set_dhash (cat *c, cat_id version, unsigned long long hash)
+{
+  sqlite3_stmt *s = prep (c, "UPDATE original SET dhash = ?2 WHERE id = (SELECT original FROM version WHERE id = ?1)");
+  int rc = 0;
+  if (!s)
+    return -1;
+  sqlite3_bind_int64 (s, 1, version);
+  sqlite3_bind_int64 (s, 2, (sqlite3_int64) hash);
+  if (sqlite3_step (s) != SQLITE_DONE)
+    rc = fail (c, "fingerprint");
+  sqlite3_finalize (s);
+  return rc;
+}
+
+cat_id cat_album_named (cat *c, const char *name)
+{
+  sqlite3_stmt *s = prep (c, "SELECT id FROM album WHERE name = ?1 AND smart IS NULL AND folder IS NULL ORDER BY id LIMIT 1");
+  cat_id id = 0;
+  if (!s)
+    return -1;
+  sqlite3_bind_text (s, 1, name, -1, SQLITE_TRANSIENT);
+  if (sqlite3_step (s) == SQLITE_ROW)
+    id = sqlite3_column_int64 (s, 0);
+  sqlite3_finalize (s);
+  return id ? id : cat_album_create (c, name);
+}
+
+int cat_album_set (cat *c, cat_id album, const cat_id *versions, int n)
+{
+  sqlite3_stmt *s = prep (c, "DELETE FROM album_item WHERE album = ?1");
+  int rc = 0;
+  if (!s)
+    return -1;
+  sqlite3_bind_int64 (s, 1, album);
+  if (sqlite3_step (s) != SQLITE_DONE)
+    rc = fail (c, "album");
+  sqlite3_finalize (s);
+  if (!rc && n > 0)
+    rc = cat_album_add (c, album, versions, n);
   return rc;
 }
 

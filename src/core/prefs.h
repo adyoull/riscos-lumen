@@ -18,6 +18,7 @@ typedef struct
   int export_sharpen;                  /* EXPORT_SHARP_* */
   int export_bits16;                   /* TIFF and PNG at 16 bits a sample */
   int export_ext;                      /* names get an extension (photo/jpg) */
+  int slide_seconds;                   /* a slideshow's photos, each this long (1-60) */
   char export_names[128];              /* name pattern for several photos */
   int thumb_size;                      /* 0 small, 1 medium, 2 large */
   int sort_order, sort_reverse;        /* the Browser's order: CAT_ORDER_* (catalog.h); turned round */

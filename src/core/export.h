@@ -48,6 +48,9 @@ exporter *export_start (const char *src, int src_w, int src_h, int orientation,
 /* What the library knows of the photo (camera, date, exposure): the EXIF
    written when the original has none of its own to copy (exifout.h). */
 void export_set_known (exporter *e, const img_info *known);
+/* known's date taken (EXIFOUT_TAKEN) or place (EXIFOUT_PLACE) instead of
+   the original's own (the library's, changed with Change date and place). */
+void export_set_replace (exporter *e, int replace);
 /* The photo's caption and keywords ("a, b"), written as XMP (xmp.h). */
 void export_set_tags (exporter *e, const char *caption, const char *keywords);
 /* Does up to rows rows of work. 0: more to do; 1: written; -1: failed. */

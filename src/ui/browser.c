@@ -1002,6 +1002,7 @@ void browser_removed (const cat_id *ids, int n)
 {
   int k;
   tagbox_forget (ids, n);              /* its window let go of them */
+  datebox_forget (ids, n);
   for (k = 0; k < n; k++)
     {
       thumbcache_drop (ids[k]);

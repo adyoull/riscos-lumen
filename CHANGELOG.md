@@ -2,6 +2,28 @@
 
 ## 0.0.46 (not released yet)
 
+- Layers' masks can be kept to some tones or a colour: Tones (above 0
+  the lighter parts, below 0 the darker) and Hue with Hue width, under
+  each layer's sliders, with soft edges. The layer's line says so ("light
+  tones", "blues") and Show mask shows it.
+- Slideshow (D, or Selection > Slideshow): the selection, or every photo
+  shown, full screen one after another, round again. Space pauses, Left
+  and Right go back and on, Up and Down a second more or less each (1 to
+  60, kept in Choices as slide_seconds; 5 to begin with), Escape, Return
+  or D ends. Each photo's time starts once it's shown.
+- Date and place (Selection > Date and place..., or a click on the Info
+  tab's Taken or Location line): move the selected photos' date by as
+  much as the first one's is changed (or give them all one date), give
+  them a latitude and longitude or take it off, or put back the camera's.
+  The file isn't changed; the Info tab says "(changed here)", re-reading
+  a photo (relinking it) leaves the change alone, and exports write the
+  new date and a GPS block in their EXIF instead of the camera's.
+  Catalogue schema 9 (original.edited, camera_taken, dhash).
+- Show > Find duplicates: a fingerprint of each thumbnail (a difference
+  hash, kept in the library), worked out in the background, and the
+  photos that look the same as another put in the album Possible
+  duplicates. Photos taken at different seconds aren't counted, nor a
+  folder's burst frames, nor FITS pictures, nor plain ones.
 - Sprites (RISC OS's own pictures, filetype &FF9) are read and written
   (asked for by Chris Terran). Lumen reads sprites of 2, 4, 16 and 256
   colours (with their palette, or the desktop's colours), 32 thousand

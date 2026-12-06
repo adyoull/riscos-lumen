@@ -748,6 +748,7 @@ static void library_click (int wy)
 #define INFO_HEAD 1                    /* a row that is a group heading */
 #define INFO_EDIT 2                    /* clicking it opens the Caption and keywords window */
 #define INFO_LABELS 4                  /* the colour label's dots to pick from; value: the label now */
+#define INFO_DATE 8                    /* clicking it opens the Date and place window */
 #define LABEL_STEP 40                  /* between the dots */
 
 typedef struct { char label[48]; char value[256]; int flags, top, bottom; } info_row;
@@ -892,7 +893,7 @@ static int info_layout (int draw, int ox, int oy, int cy0, int cy1)
               }
             else
             wrap (r->value, INSP_W - INFO_VALUE_X - 16, 1, ox + INFO_VALUE_X, oy + top - 32,
-                  (r->flags & INFO_EDIT) && !strncmp (r->value, "None: click", 11) ? COL_ACCENT : COL_TEXT);
+                  (r->flags & (INFO_EDIT | INFO_DATE)) && !strncmp (r->value, "None: click", 11) ? COL_ACCENT : COL_TEXT);
           }
         y -= h * INFO_LINE + 8;
       }
@@ -935,6 +936,23 @@ static void info_load (int force)
       snprintf (v, sizeof v, "%d x %d pixels", d.width, d.height);
   }
   info_add ("Size", v, 0);
+  /* When it was taken (the library's: changed, or the camera's) */
+  {
+    char cam[20];
+    int ed = cat_get_edited (lib_cat (app_library ()), it.id, cam);
+    if (d.taken[0])
+      {
+        snprintf (v, sizeof v, "%.4s-%.2s-%.2s %.8s", d.taken, d.taken + 5, d.taken + 8, d.taken + 11);
+        if ((ed & CAT_EDITED_TAKEN) && cam[0])
+          snprintf (v + strlen (v), sizeof v - strlen (v), " (changed: the camera said %.4s-%.2s-%.2s %.8s)", cam, cam + 5,
+                    cam + 8, cam + 11);
+        else if (ed & CAT_EDITED_TAKEN)
+          snprintf (v + strlen (v), sizeof v - strlen (v), " (changed here)");
+      }
+    else
+      snprintf (v, sizeof v, "Not known: click to give it one");
+    info_add ("Taken", v, INFO_DATE);
+  }
   if (it.rating == RATING_REJECT)
     snprintf (v, sizeof v, "Rejected");
   else if (it.rating > 0)
@@ -980,8 +998,12 @@ static void info_load (int force)
           snprintf (v, sizeof v, "%s", pos);
         if (g.geo & GEO_DIR)
           snprintf (v + strlen (v), sizeof v - strlen (v), ", facing %d\xB0", (g.bearing + 500) / 1000 % 360);
-        info_add ("Location", v, 0);
+        if (cat_get_edited (lib_cat (app_library ()), it.id, NULL) & CAT_EDITED_PLACE)
+          snprintf (v + strlen (v), sizeof v - strlen (v), " (changed here)");
+        info_add ("Location", v, INFO_DATE);
       }
+    else
+      info_add ("Location", "None: click to give it one", INFO_DATE);
   }
   info_add ("File", d.path, 0);
   if (d.missing)
@@ -1811,6 +1833,11 @@ void mainwin_inspector_click (int *b)
         if ((irows[k].flags & INFO_EDIT) && wy <= irows[k].top && wy > irows[k].bottom)
           {
             tagbox_open_ids (&info_id, 1, b[0], b[1]);
+            break;
+          }
+        else if ((irows[k].flags & INFO_DATE) && wy <= irows[k].top && wy > irows[k].bottom)
+          {
+            datebox_open_ids (&info_id, 1, b[0], b[1]);
             break;
           }
         else if ((irows[k].flags & INFO_LABELS) && wy <= irows[k].top && wy > irows[k].bottom)

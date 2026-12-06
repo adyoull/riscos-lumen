@@ -492,6 +492,11 @@ a { color:#1f5fa8; }
 
 <div class="box warn"><b class="label">WARNING</b>What you did to a removed photo in Lumen (its stars and adjustments) can't be brought back. Its file is safe, but if you import it again it starts afresh. If you only want photos out of sight, reject them (<kbd>9</kbd>) instead.</div>
 
+<h4>Finding duplicates</h4>
+<p>Lumen never imports the same file twice, but the same picture can still be in the library twice: a copy a phone or another program saved again, a smaller copy made to email, one whose EXIF was taken out. Choose <b>Show &rarr; Find duplicates</b>. Lumen looks at every photo's thumbnail in the background (the first time takes a while in a big library; after that it's quick), then shows an album, <b>Possible duplicates</b>, with the photos that look the same as another. Look through it with Compare (<kbd>O</kbd>), and reject or remove the copies you don't want. If there are none, Lumen says so.</p>
+<p>Frames of a burst, or two shots of the same scene, aren't counted: two photos that both say when they were taken must say the same second, and from the same folder they must be all but identical. FITS pictures are left out (a night's frames of the same object look alike by nature), as are photos still waiting for a thumbnail. The album is made afresh each time you look; delete it when you've finished.</p>
+<div class="box note"><b class="label">NOTE</b>Lumen finds pictures that look the same, so it can be fooled the other way: two photos of a plain blue sky, say. Look before you remove.</div>
+
 <h4>Photos that have moved</h4>
 <p>Lumen remembers where each photo's file is. If a file has gone (you moved or renamed it, or it's on a disc that isn't there), Lumen marks the photo <b>Missing</b>, and the Library tab gets a <b>Missing Files</b> line listing them.</p>
 <figure><img src="images/missing.png" alt="A missing photo"><figcaption>A photo whose file has been moved: "Missing" on its thumbnail, and Missing Files in the Library tab.</figcaption></figure>
@@ -536,6 +541,16 @@ a { color:#1f5fa8; }
 
 <h4>Full screen</h4>
 <p>Click <b>Full Screen</b> or press <kbd>F</kbd>: the photo fills the whole screen, with nothing else. Press <kbd>F</kbd> or <kbd>Escape</kbd> to come back.</p>
+
+<h4>Slideshow</h4>
+<p>Press <kbd>D</kbd> (or choose <b>Slideshow</b> from the Selection menu) and Lumen shows the photos full screen, one after another, each for five seconds, and round again at the end. With two or more photos selected it shows those; otherwise every photo the Browser shows (an album, a project, a search). It starts from the photo you were on.</p>
+<ul>
+<li><kbd>Space</kbd> pauses, and goes on again.</li>
+<li><kbd>&larr;</kbd> and <kbd>&rarr;</kbd> go back and on.</li>
+<li><kbd>&uarr;</kbd> and <kbd>&darr;</kbd> show each photo for a second longer or shorter (from 1 to 60 seconds). Lumen remembers it for next time.</li>
+<li><kbd>Escape</kbd>, <kbd>Return</kbd> or <kbd>D</kbd> ends it.</li>
+</ul>
+<p>A note at the top says so for a moment when something changes. Each photo is shown with its adjustments, and its time starts once it's sharp, so a raw file isn't cut short while it's developed.</p>
 <figure><img src="images/full-screen.png" alt="Full screen"><figcaption>Full screen.</figcaption></figure>
 
 <h4 id="softproof">Colours you can trust: your monitor, and soft-proofing</h4>
@@ -718,6 +733,12 @@ a { color:#1f5fa8; }
 <li><b>Radial</b>: an oval, to lift a subject or darken round it. Click it, then drag from the middle outwards. Drag the handles to move it or change its width and height; the round handle on a stalk above it turns it to any angle, and the width and height handles then follow its turned sides. <b>Invert</b> makes it everything except the oval.</li>
 </ul>
 <p>You can paint on a gradient or radial layer too, with Add and Erase, to bring the mask round a tree that breaks the skyline, say.</p>
+<p>Any layer's mask can also be kept to some <b>tones</b> or a <b>colour</b>, with the three sliders under its adjustments:</p>
+<ul>
+<li><b>Tones</b>: above 0, only the lighter parts of the mask (at 100, only the very lightest); below 0, only the darker parts. A gradient over the sky with Tones at +40 darkens the bright sky but not the trees and hills that break into it.</li>
+<li><b>Hue</b> and <b>Hue width</b>: only parts of that colour. The track under Hue shows the colours round the wheel; Hue width is how far either side counts (at 0, every colour, which is how it starts). Greys and near-greys are left out once Hue width is set. A brush over a face with the hue of skin keeps a change off the hair and the clothes; a whole-photo gradient with the hue of the sky changes only the blue.</li>
+</ul>
+<p>The layer's line in the list says so ("light tones", "blues"), and <b>Show mask</b> shows the mask as it is now, tones and colour included. The edges are soft, so a change fades out rather than stopping at a line.</p>
 <div class="pair">
 <figure><img src="images/layers-panel.png" alt="The Layers section while the tool is on"><figcaption>While the tool is on: the layers, New layer, the brush, and the chosen layer's adjustments.</figcaption></figure>
 <figure><img src="images/layers-list.png" alt="The Layers list"><figcaption>With the tool put away, the Layers list stays above the groups.</figcaption></figure>
@@ -807,6 +828,16 @@ a { color:#1f5fa8; }
 <p>The tab scrolls: there can be a lot. Photos from some programs and phones have less; a PNG usually has none.</p>
 <p>If the camera or phone recorded where the photo was taken, <b>Location</b> gives it: the latitude and longitude, the height above sea level and the way the camera faced, if it recorded them. Photos already in the library when you first run Lumen 0.0.39 are read for their location in the background. To see where that is, use <b>Show on map</b> (<a href="#ch14">Chapter 14</a>).</p>
 <figure><img src="images/info-location.png" alt="The Info tab's Location line"><figcaption>Location: where the photo was taken, as the camera recorded it.</figcaption></figure>
+
+<h4>Changing the date taken and the place</h4>
+<p>A camera whose clock was never set (or still on summer time, or home time on holiday) gives its photos the wrong date; a camera without GPS gives them no place. Select the photos and choose <b>Selection &rarr; Date and place...</b>, or click the <b>Taken</b> or <b>Location</b> line in the Info tab.</p>
+<ul>
+<li><b>Date taken</b> shows the first photo's date and time (<code>2026-08-14 15:30:00</code>). Change it, and every selected photo moves by the same amount, so a day's photos stay in order and a clock an hour out is put right in one go. Tick <b>All at this date</b> to give them all exactly that date instead (for scans, say).</li>
+<li><b>Place</b> is a latitude and longitude, as <code>51.5007, -0.1246</code> or <code>51.5007N 0.1246W</code>. Copy it from RiscOSM or a map website. <b>No place</b> takes the place off.</li>
+<li><b>Camera's</b> puts the date and place back as the camera recorded them.</li>
+</ul>
+<p>Click <b>Save</b>. The Info tab then says "(changed here)", or what the camera said. Sorting by date, searching, Auto-stack, the Library's dates and Show on map all use the new date and place, and a photo given a place appears on the map. Reading the photo's file again (when it's moved and found, say) doesn't undo the change.</p>
+<div class="box rem"><b class="label">REMEMBER</b>As with adjustments, the photo's own file isn't changed. Exports carry the new date and place in their EXIF instead of the camera's (and a place taken off is left out), so other programs and websites see them too.</div>
 
 <!-- ======================================================================= -->
 <h2 class="part" id="part4">Part IV: Sharing and Setting Up<small>Exporting, printing, raw files, Choices and help</small></h2>
@@ -1095,6 +1126,7 @@ a { color:#1f5fa8; }
 <tr><td><kbd>I</kbd></td><td>Show / hide the inspector</td></tr>
 <tr><td><kbd>W</kbd></td><td>Next inspector tab</td></tr>
 <tr><td><kbd>F</kbd></td><td>Full screen (again, or <kbd>Escape</kbd>, to come back)</td></tr>
+<tr><td><kbd>D</kbd></td><td>Slideshow (again, <kbd>Escape</kbd> or <kbd>Return</kbd> to end); while it runs, <kbd>Space</kbd> pauses, <kbd>&larr;</kbd> <kbd>&rarr;</kbd> go back and on, <kbd>&uarr;</kbd> <kbd>&darr;</kbd> a second more or less each</td></tr>
 <tr><td><kbd>1</kbd>&ndash;<kbd>5</kbd>, <kbd>0</kbd></td><td>Stars for the selected photos; none</td></tr>
 <tr><td><kbd>9</kbd></td><td>Reject</td></tr>
 <tr><td><kbd>/</kbd></td><td>Flag / unflag</td></tr>
@@ -1158,8 +1190,8 @@ a { color:#1f5fa8; }
 </div>
 <table>
 <tr><th>Menu</th><th>Items</th></tr>
-<tr><td>Show</td><td>All photos; Flagged; Rejected; Last import; Projects &rarr;; Albums &rarr;; Rating filter &rarr;</td></tr>
-<tr><td>Selection</td><td>Rating &rarr;; Colour label &rarr;; Flag / unflag; Reject; Caption and keywords...; Select all; Clear selection; Copy adjustments; Paste adjustments; Apply preset &rarr; (Styles &rarr;, then your presets); Rotate and flip &rarr; (Left; Right; Flip horizontally; Flip vertically); Compare; Export...; Export as library...; Print...; Show on map; Stack frames...; Combine photos...; Remove from library...</td></tr>
+<tr><td>Show</td><td>All photos; Flagged; Rejected; Last import; Projects &rarr;; Albums &rarr;; Rating filter &rarr;; Find duplicates</td></tr>
+<tr><td>Selection</td><td>Rating &rarr;; Colour label &rarr;; Flag / unflag; Reject; Caption and keywords...; Date and place...; Select all; Clear selection; Copy adjustments; Paste adjustments; Apply preset &rarr; (Styles &rarr;, then your presets); Rotate and flip &rarr; (Left; Right; Flip horizontally; Flip vertically); Compare; Slideshow; Export...; Export as library...; Print...; Show on map; Stack frames...; Combine photos...; Remove from library...</td></tr>
 <tr><td>Album</td><td>New album from selection &rarr;; Add selection to &rarr;; Remove from this album; New smart album...</td></tr>
 <tr><td>Versions and stacks</td><td>Duplicate version; New version from original; Stack; Unstack; Make the pick; Open or close stack; Auto-stack, seconds apart &rarr;</td></tr>
 <tr><td>Thumbnail size</td><td>Small; Medium; Large</td></tr>

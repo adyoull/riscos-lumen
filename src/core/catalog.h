@@ -319,6 +319,52 @@ typedef struct
 int cat_geo_find (cat *c, const cat_geo_query *q, cat_geo_hit **out, int *count, int *total);
 /* The box round every place in the library: how many photos have one. */
 int cat_geo_bounds (cat *c, int *x0, int *y0, int *x1, int *y1);
+/* --- A date or place the library is told instead of the camera's
+   (schema 9: Change date and place). The photo's file is never changed;
+   exports carry the library's. Versions of the same photo share it. */
+#define CAT_EDITED_TAKEN 1
+#define CAT_EDITED_PLACE 2
+/* EXIF's "YYYY:MM:DD HH:MM:SS"? */
+int cat_taken_valid (const char *taken);
+/* Seconds from one such date to another (both valid). */
+long long cat_taken_difference (const char *from, const char *to);
+/* Each photo's date moved by seconds (a camera clock that was wrong):
+   how many changed (photos with no date are passed over), -1 on error. */
+int cat_shift_taken (cat *c, const cat_id *versions, int n, long long seconds);
+/* Each photo's date set to taken: how many, -1 on error (or taken isn't one). */
+int cat_set_taken (cat *c, const cat_id *versions, int n, const char *taken);
+/* Each photo's place set to g's (NULL, or without GEO_POS: no place). */
+int cat_set_place (cat *c, const cat_id *versions, int n, const cat_geo *g);
+/* Back to the camera's date, and the place read from the file again. */
+int cat_revert_taken_place (cat *c, const cat_id *versions, int n);
+/* CAT_EDITED_* bits; the camera's own date ("" if not changed). */
+int cat_get_edited (cat *c, cat_id version, char camera_taken[20]);
+/* For an export: the library's date and place into known where they
+   were changed; returns the bits for export_set_replace (EXIFOUT_*). */
+#define EXIFOUT_TAKEN_BIT 1           /* = EXIFOUT_TAKEN (exifout.h) */
+#define EXIFOUT_PLACE_BIT 2           /* = EXIFOUT_PLACE */
+int cat_export_meta (cat *c, cat_id version, img_info *known);
+
+/* --- Finding the same photo twice (dupes.h): each photo's fingerprint,
+   from its thumbnail, kept once worked out. */
+typedef struct
+{
+  cat_id version;              /* its first version that isn't rejected */
+  char path[1024];
+  char taken[20];
+  int have_hash;
+  unsigned long long hash;
+  int thumb_ready;
+} cat_dupe;
+/* Every photo whose file is there (malloc'd), but astronomers' FITS
+   pictures (a night's frames of one object look alike). 0 on success. */
+int cat_dupe_list (cat *c, cat_dupe **out, int *count);
+int cat_set_dhash (cat *c, cat_id version, unsigned long long hash);
+/* An album of your own by name (made if there's none). */
+cat_id cat_album_named (cat *c, const char *name);
+/* An album's photos made these (in this order). */
+int cat_album_set (cat *c, cat_id album, const cat_id *versions, int n);
+
 /* Metres between two points. */
 double cat_geo_distance (int lat1, int lon1, int lat2, int lon2);
 

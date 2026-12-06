@@ -94,7 +94,7 @@ int main (int argc, char **argv)
                      &reason, &sender))
             continue;
         }
-      else if (!busy && app_next_wake (&wake))
+      else if (!busy && app_poll_wake (&wake))
         {
           if (_swix (Wimp_PollIdle, _INR (0, 3) | _OUT (0) | _OUT (2), 0x30 | (fwd ? 1u << 22 : 0), b, (int) wake, fwd,
                      &reason, &sender))

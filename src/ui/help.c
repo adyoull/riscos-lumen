@@ -198,6 +198,20 @@ const char *help_text (int window, int icon, int x, int y)
       case 16: return "Prints. The photos are prepared in the background first (the bottom bar shows how far it has got).";
       default: return "Prints photos, one to a page.";
       }
+  if (window == datebox_window ())
+    switch (icon)
+      {
+      case 1: return "When the photo was taken, year-month-day hours:minutes:seconds. For several, the first one's: change it and "
+                     "they all move by the same amount (a camera clock that was wrong keeps their order).";
+      case 2: return "Gives every photo the date above, rather than moving each one by the same amount.";
+      case 4: return "Where it was taken: latitude and longitude in degrees, as 54.5975, -3.1306 (or 54.5975 N, 3.1306 W). "
+                     "RiscOSM shows it on the map, and exports carry it.";
+      case 5: return "Takes the place away from the photos.";
+      case 7: return "Puts back the date and place the camera recorded.";
+      case 8: return "Closes the window without changing anything.";
+      case 9: return "Saves the date and place in the library. The photos' files aren't changed.";
+      default: return "When and where the photos were taken: the library keeps the new ones, and exports carry them.";
+      }
   if (window == tagbox_window ())
     switch (icon)
       {

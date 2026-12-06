@@ -77,6 +77,7 @@ int filetypes_data (void);
 void filetypes_select (int item);
 /* Watched folders: look through them now; when to wake next (0: no need). */
 void app_watch_now (void);
+int app_poll_wake (unsigned *when);   /* app_next_wake, or a slideshow's next photo if sooner */
 int app_next_wake (unsigned *when);
 int app_has_focus (void);
 void app_keep_prefs (const prefs *p);
@@ -250,6 +251,19 @@ int viewer_create (void);
 int viewer_window (void);
 int viewer_is_open (void);
 void viewer_open (int index);          /* the browser's item index */
+void viewer_slideshow (void);          /* the selection (or all shown) full screen, one after another; again: stops */
+void viewer_slideshow_stop (void);
+int viewer_slideshow_on (void);
+int viewer_slideshow_paused (void);
+int viewer_slideshow_wake (unsigned *when);   /* Wimp_PollIdle's time: 1 if it wants one */
+void viewer_slideshow_tick (void);     /* null events */
+const char *viewer_slideshow_note (void);     /* the note on the photo now ("" none) */
+/* dupfind.c: Find duplicates (dupes.h), in the background. */
+void dupfind_start (void);
+int dupfind_busy (void);
+int dupfind_progress (void);           /* per cent */
+void dupfind_idle (unsigned deadline);
+void dupfind_stop (void);
 void viewer_show (int index);
 void viewer_open_window (int *block);
 void viewer_place (int *block);        /* inside the main window */
@@ -556,6 +570,26 @@ int printbox_create (void);
 int printbox_window (void);
 void printbox_open (int from_viewer, int x, int y);
 const char *printbox_info (void);
+/* datebox.c: the Change date and place window. */
+int datebox_create (void);
+int datebox_window (void);
+int datebox_is_open (void);
+void datebox_open (int from_viewer, int x, int y);      /* the selection, or the Viewer's photo */
+void datebox_open_ids (const cat_id *ids, int n, int x, int y);
+void datebox_click (int *b);
+int datebox_key (int key);
+void datebox_closed (void);
+void datebox_forget (const cat_id *ids, int n);
+int datebox_save (void);                                /* tests: Save; -1 if what was typed can't be read */
+void datebox_camera (void);                             /* tests: Camera's */
+void datebox_set_texts (const char *date, const char *place);   /* tests */
+void datebox_set_option (int i, int on);                /* tests: 0 All at this date, 1 No place */
+const char *datebox_date_text (void);
+const char *datebox_place_text (void);
+const char *datebox_note (void);
+int datebox_parse_date (const char *s, char out[20]);
+int datebox_parse_place (const char *s, int *lat, int *lon);
+
 /* tagbox.c: the Caption and keywords window. */
 int tagbox_create (void);
 int tagbox_window (void);

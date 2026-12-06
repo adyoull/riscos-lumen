@@ -862,6 +862,9 @@ const recipe_param recipe_mask_params[M_COUNT] =
   { "mask", "saturation", "Saturation", -100, 100, 0, 1,    0, 0 },
   { "mask", "clarity",    "Clarity",   -100, 100, 0, 1,     0, 0 },
   { "mask", "sharpness",  "Sharpness", -100, 100, 0, 1,     0, 0 },
+  { "mask", "tones",      "Tones",     -100, 100, 0, 1,     0, 0 },
+  { "mask", "hue",        "Hue",          0, 359, 0, 1,     0, 0 },
+  { "mask", "huew",       "Hue width",    0, 180, 0, 1,     0, 0 },
 };
 
 void recipe_mask_init (recipe_mask *m, int kind)

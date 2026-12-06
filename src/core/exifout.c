@@ -328,22 +328,72 @@ static int write_ifd (const builder *b, const ifd *d, unsigned char *out, size_t
   return 0;
 }
 
-static size_t build (builder *b, const unsigned char *src, size_t src_len, const img_info *known,
+static size_t build (builder *b, const unsigned char *src, size_t src_len, const img_info *known, int replace,
                      int w, int h, const char *software, int colour_space, unsigned char *out, size_t cap);
 
-size_t exif_for_export (const unsigned char *src, size_t src_len, const img_info *known,
-                        int w, int h, const char *software, int colour_space, unsigned char *out, size_t cap)
+size_t exif_for_export_ex (const unsigned char *src, size_t src_len, const img_info *known, int replace,
+                           int w, int h, const char *software, int colour_space, unsigned char *out, size_t cap)
 {
   /* 62 KB: not on the stack, and not static (exports run on worker threads, MT). */
   builder *b = malloc (sizeof *b);
   size_t n = 0;
   if (b)
-    n = build (b, src, src_len, known, w, h, software, colour_space, out, cap);
+    n = build (b, src, src_len, known, known ? replace : 0, w, h, software, colour_space, out, cap);
   free (b);
   return n;
 }
 
-static size_t build (builder *b, const unsigned char *src, size_t src_len, const img_info *known,
+size_t exif_for_export (const unsigned char *src, size_t src_len, const img_info *known,
+                        int w, int h, const char *software, int colour_space, unsigned char *out, size_t cap)
+{
+  return exif_for_export_ex (src, src_len, known, 0, w, h, software, colour_space, out, cap);
+}
+
+/* Degrees as GPS's three rationals: degrees, minutes, seconds (to a
+   hundredth). */
+static void add_dms (builder *b, ifd *d, unsigned tag, double deg)
+{
+  unsigned char x[24];
+  double m, s;
+  unsigned long dd, mm, ss;
+  if (deg < 0)
+    deg = -deg;
+  dd = (unsigned long) floor (deg);
+  m = (deg - dd) * 60;
+  mm = (unsigned long) floor (m);
+  s = (m - mm) * 60;
+  ss = (unsigned long) floor (s * 100 + 0.5);
+  if (ss >= 6000) { ss -= 6000; mm++; }
+  if (mm >= 60) { mm -= 60; dd++; }
+  put32 (x, dd); put32 (x + 4, 1);
+  put32 (x + 8, mm); put32 (x + 12, 1);
+  put32 (x + 16, ss); put32 (x + 20, 100);
+  add (b, d, tag, 5, 3, x, 24);
+}
+
+/* The library's place as the GPS block (replacing the camera's). */
+static void put_place (builder *b, const img_info *k)
+{
+  static const unsigned char version[4] = { 2, 3, 0, 0 };
+  b->gps.n = 0;
+  if (!(k->geo & GEO_POS))
+    return;
+  add (b, &b->gps, 0x0000, 1, 4, version, 4);
+  add (b, &b->gps, 0x0001, 2, 2, k->lat < 0 ? "S" : "N", 2);
+  add_dms (b, &b->gps, 0x0002, k->lat / 1e7);
+  add (b, &b->gps, 0x0003, 2, 2, k->lon < 0 ? "W" : "E", 2);
+  add_dms (b, &b->gps, 0x0004, k->lon / 1e7);
+  if (k->geo & GEO_ALT)
+    {
+      unsigned char ref = k->alt_mm < 0 ? 1 : 0, x[8];
+      put32 (x, (unsigned long) (k->alt_mm < 0 ? -(long) k->alt_mm : k->alt_mm));
+      put32 (x + 4, 1000);
+      add (b, &b->gps, 0x0005, 1, 1, &ref, 1);
+      add (b, &b->gps, 0x0006, 5, 1, x, 8);
+    }
+}
+
+static size_t build (builder *b, const unsigned char *src, size_t src_len, const img_info *known, int replace,
                      int w, int h, const char *software, int colour_space, unsigned char *out, size_t cap)
 {
   size_t off_exif, off_gps, total;
@@ -381,6 +431,25 @@ static size_t build (builder *b, const unsigned char *src, size_t src_len, const
       add_ascii (b, &b->exif, 0x9004, known->taken);
       add_rational (b, &b->exif, 0x920A, known->focal);
       have = b->ifd0.n + b->exif.n > 0;
+    }
+  /* What the library was told instead of the camera's. */
+  if ((replace & EXIFOUT_TAKEN) && known->taken[0])
+    {
+      add_ascii (b, &b->ifd0, 0x0132, known->taken);
+      add_ascii (b, &b->exif, 0x9003, known->taken);
+      add_ascii (b, &b->exif, 0x9004, known->taken);
+      remove_tag (&b->exif, 0x9010);   /* the offsets from UTC, and the subseconds, were the camera's */
+      remove_tag (&b->exif, 0x9011);
+      remove_tag (&b->exif, 0x9012);
+      remove_tag (&b->exif, 0x9290);
+      remove_tag (&b->exif, 0x9291);
+      remove_tag (&b->exif, 0x9292);
+      have = 1;
+    }
+  if (replace & EXIFOUT_PLACE)
+    {
+      put_place (b, known);
+      have = have || b->gps.n > 0;
     }
   if (!have)
     return 0;

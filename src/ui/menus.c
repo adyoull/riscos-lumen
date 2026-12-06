@@ -43,6 +43,7 @@ static char album_name[40], preset_name[40], stack_secs[6] = "2";
 static int export_after_menu, print_after_menu, compare_after_menu;
 static int libexport_after_menu;       /* Export library box: 1 the whole library, 2 the selection, 3 the group menu's */
 static int tags_after_menu;            /* 1: the selection's caption and keywords, 2: the Viewer's photo */
+static int date_after_menu;            /* 1: the selection's date and place */
 static int smart_after_menu;           /* open the Smart album window: 1 a new one, 2 the group menu's album */
 static cat_keyword *keywords;          /* the keyword menu's list */
 static int nkeywords;
@@ -314,8 +315,8 @@ static void load_groups (void)
 }
 
 /* Selection > ... (the order menus_selection decodes) */
-enum { SEL_RATING, SEL_LABEL, SEL_FLAG, SEL_REJECT, SEL_TAGS, SEL_ALL, SEL_CLEAR, SEL_COPY, SEL_PASTE, SEL_PRESET,
-       SEL_ROTATE, SEL_COMPARE, SEL_EXPORT, SEL_EXPORT_LIB, SEL_PRINT, SEL_MAP, SEL_STACK, SEL_COMBINE, SEL_REMOVE, SEL_COUNT };
+enum { SEL_RATING, SEL_LABEL, SEL_FLAG, SEL_REJECT, SEL_TAGS, SEL_DATE, SEL_ALL, SEL_CLEAR, SEL_COPY, SEL_PASTE, SEL_PRESET,
+       SEL_ROTATE, SEL_COMPARE, SEL_SLIDES, SEL_EXPORT, SEL_EXPORT_LIB, SEL_PRINT, SEL_MAP, SEL_STACK, SEL_COMBINE, SEL_REMOVE, SEL_COUNT };
 
 
 
@@ -409,7 +410,7 @@ static menu *build_window_menu (void)
   filter = new_menu ("Rating", 6);
   for (k = 0; k < 6 && filter; k++)
     set_item (filter, k, k == 5, filter_names[k], s->min_rating == k ? MF_TICK : 0, -1, s->kind == SRC_REJECTED);
-  show = new_menu ("Show", 7);
+  show = new_menu ("Show", 8);
   if (show)
     {
       set_item (show, 0, 0, "All photos", s->kind == SRC_ALL ? MF_TICK : 0, -1, 0);
@@ -418,7 +419,8 @@ static menu *build_window_menu (void)
       set_item (show, 3, 0, "Last import", (s->kind == SRC_LAST_IMPORT ? MF_TICK : 0) | MF_DOTTED, -1, 0);
       set_item (show, 4, 0, "Projects", s->kind == SRC_PROJECT ? MF_TICK : 0, (int) proj, 0);
       set_item (show, 5, 0, "Albums", (s->kind == SRC_ALBUM ? MF_TICK : 0) | MF_DOTTED, (int) alb, 0);
-      set_item (show, 6, 1, "Rating filter", 0, (int) filter, 0);
+      set_item (show, 6, 0, "Rating filter", MF_DOTTED, (int) filter, 0);
+      set_item (show, 7, 1, dupfind_busy () ? "Finding duplicates..." : "Find duplicates", 0, -1, dupfind_busy () || browser_count () < 0);
     }
 
   rating = new_menu ("Rating", 6);
@@ -443,14 +445,16 @@ static menu *build_window_menu (void)
       set_item (selm, SEL_LABEL, 0, "Colour label", 0, (int) label_menu ("Colour label", -1), nsel == 0);
       set_item (selm, SEL_FLAG, 0, "Flag / unflag " SH "P", 0, -1, nsel == 0);
       set_item (selm, SEL_REJECT, 0, "Reject " SH "X", 0, -1, nsel == 0);
-      set_item (selm, SEL_TAGS, 0, "Caption and keywords... ^K", MF_DOTTED, -1, nsel == 0);
+      set_item (selm, SEL_TAGS, 0, "Caption and keywords... ^K", 0, -1, nsel == 0);
+      set_item (selm, SEL_DATE, 0, "Date and place...", MF_DOTTED, -1, nsel == 0);
       set_item (selm, SEL_ALL, 0, "Select all ^A", 0, -1, browser_count () == 0);
       set_item (selm, SEL_CLEAR, 0, "Clear selection Esc", MF_DOTTED, -1, nsel == 0);
       set_item (selm, SEL_COPY, 0, "Copy adjustments ^C", 0, -1, nsel == 0);
       set_item (selm, SEL_PASTE, 0, "Paste adjustments ^V", 0, -1, nsel == 0 || !looks_clip ());
       set_item (selm, SEL_PRESET, 0, "Apply preset", 0, (int) apply, nsel == 0);
       set_item (selm, SEL_ROTATE, 0, "Rotate and flip", MF_DOTTED, (int) rotm, nsel == 0);
-      set_item (selm, SEL_COMPARE, 0, "Compare " SH "O", MF_DOTTED, -1, nsel != 2);
+      set_item (selm, SEL_COMPARE, 0, "Compare " SH "O", 0, -1, nsel != 2);
+      set_item (selm, SEL_SLIDES, 0, "Slideshow " SH "D", MF_DOTTED, -1, browser_count () == 0);
       set_item (selm, SEL_EXPORT, 0, "Export... ^E", 0, -1, nsel == 0);
       set_item (selm, SEL_EXPORT_LIB, 0, "Export as library...", 0, -1, nsel == 0);
       set_item (selm, SEL_PRINT, 0, "Print... ^P", 0, -1, nsel == 0);
@@ -1531,6 +1535,8 @@ static int window_choice (const int *c)
           s.min_rating = c[2];
           browser_set_source (&s);
         }
+      else if (c[1] == 7)
+        dupfind_start ();
       break;
     case 1:                            /* Selection */
       switch (c[1])
@@ -1540,6 +1546,8 @@ static int window_choice (const int *c)
         case SEL_FLAG: with_selection (1, 0); break;
         case SEL_REJECT: with_selection (0, RATING_REJECT); break;
         case SEL_TAGS: tags_after_menu = 1; break;
+        case SEL_DATE: date_after_menu = 1; break;
+        case SEL_SLIDES: viewer_slideshow (); break;
         case SEL_ALL: browser_select_all (1); break;
         case SEL_CLEAR: browser_select_all (0); break;
         case SEL_COPY: looks_copy_selection (); break;
@@ -1795,6 +1803,13 @@ int menus_selection (const int *choice)
       browser_compare ();
       return 0;
     }
+  if (date_after_menu)
+    {
+      date_after_menu = 0;
+      if (_swix (Wimp_GetPointerInfo, _IN (1), ptr) == NULL)
+        datebox_open (0, ptr[0], ptr[1]);
+      return 0;
+    }
   if (tags_after_menu)
     {
       /* The window opens once the menu has gone, at the pointer. */
@@ -1956,7 +1971,11 @@ const char *menus_help (int window, int icon)
   if (which == 1)
     switch (c[0])
       {
-      case 0: return "Which photos the Browser shows: all, flagged, rejected, the last import, a project or album, by rating.";
+      case 0:
+        if (c[1] == 7)
+          return "Looks through the library for the same photo in two files (saved again, resized, its EXIF changed) and "
+                 "puts them in the album Possible duplicates, side by side, to compare and reject or remove the ones not wanted.";
+        return "Which photos the Browser shows: all, flagged, rejected, the last import, a project or album, by rating.";
       case 1:
         if (c[1] == SEL_REMOVE)
           return "Takes the selected photos out of the library, after asking. Their files are not deleted.";
@@ -1978,6 +1997,12 @@ const char *menus_help (int window, int icon)
                  "(and their originals, if you choose): to take them to another computer.";
         if (c[1] == SEL_PRESET && c[2] >= 0)
           return presets_help (c + 2, 1);
+        if (c[1] == SEL_DATE)
+          return "Changes when and where the selected photos were taken: a camera clock that was wrong (they all move "
+                 "by the same amount), or a place for photos without one. Their files aren't changed; exports carry it.";
+        if (c[1] == SEL_SLIDES)
+          return "Shows the selected photos (or, with fewer than two selected, all of them) full screen, one after another. "
+                 "Space pauses, the arrow keys go back and on (Left, Right) or change how long each shows (Up, Down), Escape ends.";
         if (c[1] == SEL_TAGS)
           return "Gives the selected photos a caption and keywords, which search and smart albums find.";
         if (c[1] == SEL_LABEL)

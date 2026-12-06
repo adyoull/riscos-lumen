@@ -2712,6 +2712,198 @@ void viewer_list_changed (void)
     }
 }
 
+/* --- Slideshow: the selection (or, with fewer than two selected, every
+   photo the Browser shows) full screen, one after another, each for
+   Choices' slide_seconds (5), round again at the end. Space pauses and
+   goes on; the arrow keys go back and on (Left, Right) and show each one
+   for a second less or more (Down, Up); Escape ends it. A note on the
+   photo says so when something changes, for two seconds. */
+static int slide_on, slide_paused, slide_n, slide_pos;
+static cat_id *slide_ids;
+static unsigned slide_at, slide_note_until;   /* slide_at: when the next comes (0: once this one is shown) */
+static char slide_note[64];
+
+static int slide_index (cat_id id)
+{
+  int i, n = browser_count ();
+  cat_item it;
+  for (i = 0; i < n; i++)
+    if (browser_item (i, &it) && it.id == id)
+      return i;
+  return -1;
+}
+
+static void slide_say (const char *fmt, int v)
+{
+  snprintf (slide_note, sizeof slide_note, fmt, v);
+  slide_note_until = app_now () + 200;
+  force_image ();
+}
+
+/* Shows slide k (wrapping round); one gone from the list is passed over. */
+static void slide_go (int k)
+{
+  int tries;
+  for (tries = 0; tries < slide_n; tries++)
+    {
+      int i;
+      slide_pos = ((k % slide_n) + slide_n) % slide_n;
+      if ((i = slide_index (slide_ids[slide_pos])) >= 0)
+        {
+          browser_focus_on (i);
+          if (index_in_list != i)
+            viewer_show (i);
+          slide_at = 0;
+          return;
+        }
+      k += k >= slide_pos ? 1 : -1;
+    }
+  viewer_slideshow_stop ();            /* none left */
+}
+
+void viewer_slideshow (void)
+{
+  cat_id *sel = NULL;
+  int n = browser_selection (&sel), i, total = browser_count (), start = 0, f = browser_focus ();
+  cat_item it;
+  if (slide_on)
+    {
+      free (sel);
+      viewer_slideshow_stop ();
+      return;
+    }
+  free (slide_ids);
+  slide_ids = NULL;
+  slide_n = 0;
+  if (n >= 2)
+    {
+      slide_ids = sel;
+      slide_n = n;
+      sel = NULL;
+    }
+  else if (total > 0 && (slide_ids = malloc (sizeof *slide_ids * (size_t) total)))
+    for (i = 0; i < total; i++)
+      if (browser_item (i, &it))
+        slide_ids[slide_n++] = it.id;
+  free (sel);
+  if (slide_n == 0)
+    return;
+  /* From the photo in focus, if it's one of them. */
+  if (f >= 0 && browser_item (f, &it))
+    for (i = 0; i < slide_n; i++)
+      if (slide_ids[i] == it.id)
+        start = i;
+  slide_on = 1;
+  slide_paused = 0;
+  if (!mainwin_full_screen ())
+    {
+      mainwin_set_mode (LAYOUT_VIEWER);
+      mainwin_toggle_full_screen ();
+    }
+  slide_go (start);
+  slide_say ("Slideshow: %d photos. Space pauses, Escape ends.", slide_n);
+}
+
+void viewer_slideshow_stop (void)
+{
+  if (!slide_on)
+    return;
+  slide_on = 0;
+  free (slide_ids);
+  slide_ids = NULL;
+  slide_n = 0;
+  slide_note_until = 0;
+  if (mainwin_full_screen ())
+    mainwin_toggle_full_screen ();
+}
+
+int viewer_slideshow_on (void) { return slide_on; }
+int viewer_slideshow_paused (void) { return slide_on && slide_paused; }
+
+/* When Lumen should look again (Wimp_PollIdle): the next photo's time,
+   or the note's going. 1 if it wants one. */
+int viewer_slideshow_wake (unsigned *when)
+{
+  unsigned now = app_now ();
+  if (!slide_on)
+    return 0;
+  if (slide_note_until && (int) (slide_note_until - now) > 0)
+    {
+      *when = slide_note_until;
+      if (!slide_paused && slide_at && (int) (slide_at - slide_note_until) < 0)
+        *when = slide_at;
+      return 1;
+    }
+  if (slide_paused)
+    return 0;
+  *when = slide_at ? slide_at : now + 10;
+  return 1;
+}
+
+/* On null events: on to the next once this one has been shown long enough. */
+void viewer_slideshow_tick (void)
+{
+  unsigned now = app_now ();
+  if (!slide_on)
+    return;
+  if (!mainwin_full_screen ())
+    {
+      viewer_slideshow_stop ();        /* full screen ended some other way */
+      return;
+    }
+  if (slide_note_until && (int) (now - slide_note_until) >= 0)
+    {
+      slide_note_until = 0;
+      force_image ();
+    }
+  if (slide_paused || viewer_busy ())
+    return;                            /* still opening or rendering: its time starts once it's shown */
+  if (!slide_at)
+    {
+      int secs = app_prefs ()->slide_seconds;
+      slide_at = now + (unsigned) (secs < 1 ? 1 : secs) * 100;
+    }
+  else if ((int) (now - slide_at) >= 0)
+    slide_go (slide_pos + 1);
+}
+
+/* The slideshow's keys; 1 if used. */
+static int slide_key (int key)
+{
+  prefs p;
+  switch (key)
+    {
+    case ' ':
+      slide_paused = !slide_paused;
+      slide_at = 0;
+      slide_say (slide_paused ? "Paused" : "Going on", 0);
+      return 1;
+    case KEY_LEFT:
+    case KEY_RIGHT:
+      slide_go (slide_pos + (key == KEY_LEFT ? -1 : 1));
+      return 1;
+    case KEY_UP:
+    case KEY_DOWN:
+      p = *app_prefs ();
+      p.slide_seconds += key == KEY_UP ? 1 : -1;
+      p.slide_seconds = p.slide_seconds < 1 ? 1 : p.slide_seconds > 60 ? 60 : p.slide_seconds;
+      app_keep_prefs (&p);
+      slide_at = 0;
+      slide_say (p.slide_seconds == 1 ? "%d second each" : "%d seconds each", p.slide_seconds);
+      return 1;
+    case KEY_ESCAPE:
+    case KEY_RETURN:
+      viewer_slideshow_stop ();
+      return 1;
+    }
+  return 0;
+}
+
+const char *viewer_slideshow_note (void)
+{
+  return slide_on && slide_note_until ? slide_note : "";
+}
+
 /* A photo opened from the Browser: the Viewer layout. */
 void viewer_open (int i)
 {
@@ -3827,6 +4019,8 @@ void viewer_drag_end (void)
 
 int viewer_key (int key)
 {
+  if (slide_on && slide_key (key))
+    return 1;
   if (crop_mode && (key == KEY_RETURN || key == KEY_ESCAPE))
     {
       viewer_crop_finish (key == KEY_RETURN);
@@ -4862,6 +5056,37 @@ static void draw_masks (const int out[4])
     }
 }
 
+/* A hue's name, roughly ("blues"), for a layer kept to one. */
+static const char *hue_name (float h)
+{
+  static const char *const names[12] = { "reds", "oranges", "yellows", "yellow-greens", "greens", "green-cyans",
+                                         "cyans", "sky blues", "blues", "purples", "magentas", "pinks" };
+  int i = (int) lround (h / 30) % 12;
+  return names[i < 0 ? i + 12 : i];
+}
+
+/* A hue (degrees) as the desktop's colour, at full saturation. */
+static unsigned hue_rgb (float h)
+{
+  float c[3], f;
+  int i, k;
+  h = fmodf (h, 360);
+  i = (int) (h / 60);
+  f = h / 60 - i;
+  switch (i)
+    {
+    case 0: c[0] = 1; c[1] = f; c[2] = 0; break;
+    case 1: c[0] = 1 - f; c[1] = 1; c[2] = 0; break;
+    case 2: c[0] = 0; c[1] = 1; c[2] = f; break;
+    case 3: c[0] = 0; c[1] = 1 - f; c[2] = 1; break;
+    case 4: c[0] = f; c[1] = 0; c[2] = 1; break;
+    default: c[0] = 1; c[1] = 0; c[2] = 1 - f; break;
+    }
+  for (k = 0; k < 3; k++)
+    c[k] = 0.15f + 0.75f * c[k];
+  return (unsigned) lround (c[0] * 255) << 8 | (unsigned) lround (c[1] * 255) << 16 | (unsigned) lround (c[2] * 255) << 24;
+}
+
 /* A mask's name ("Gradient 2") and what it does ("-1.00 EV, Shadows +30"). */
 static void mask_words (int i, char *name, size_t nn, char *what, size_t wn)
 {
@@ -4871,7 +5096,7 @@ static void mask_words (int i, char *name, size_t nn, char *what, size_t wn)
   int k;
   snprintf (name, nn, "%s %d", kinds[m->kind], i + 1);
   what[0] = '\0';
-  for (k = 0; k < M_COUNT && used + 1 < wn; k++)
+  for (k = 0; k < M_EFFECTS && used + 1 < wn; k++)
     if (m->v[k] != 0)
       {
         int n = k == M_EV ? snprintf (what + used, wn - used, "%s%+.2f EV", used ? ", " : "", (double) m->v[k])
@@ -4883,6 +5108,11 @@ static void mask_words (int i, char *name, size_t nn, char *what, size_t wn)
       }
   if (!what[0])
     snprintf (what, wn, "nothing yet");
+  /* Kept to some tones or colours */
+  if (m->v[M_TONES] != 0 && strlen (what) + 24 < wn)
+    snprintf (what + strlen (what), wn - strlen (what), m->v[M_TONES] > 0 ? ", light tones" : ", dark tones");
+  if (m->v[M_HUEW] != 0 && strlen (what) + 24 < wn)
+    snprintf (what + strlen (what), wn - strlen (what), ", %s", hue_name (m->v[M_HUE]));
   if (m->invert && used + 12 < wn)
     snprintf (what + strlen (what), wn - strlen (what), ", inverted");
   /* Kept to the panel's width. */
@@ -5016,13 +5246,28 @@ static void draw_masks_panel (int ox, int oy)
       int kx = x0 + (int) lround ((val - d->min) / (d->max - d->min) * (x1 - x0));
       int zx = x0 + (int) lround ((0 - d->min) / (d->max - d->min) * (x1 - x0));
       draw_text (px + PAD, mid - 9, d->label, COL_TEXT, COL_PANEL);
-      draw_rect (x0, mid - 4, x1, mid + 4, COL_TRACK);
-      if (kx != zx)
-        draw_rect (kx < zx ? kx : zx, mid - 4, kx < zx ? zx : kx, mid + 4, COL_ACCENT);
+      if (k == M_TONES)
+        draw_rect (px + PAD, mid + ROW_H / 2 + 2, ox + PANEL_W - PAD, mid + ROW_H / 2 + 3, COL_TRACK);   /* where it applies, below */
+      if (k == M_HUE)
+        {
+          /* the colour wheel along the track (dimmed while Hue width is 0) */
+          int x;
+          for (x = x0; x < x1; x += 4)
+            draw_rect (x, mid - 5, x + 3 < x1 ? x + 3 : x1, mid + 5,
+                       mb_mask ()->v[M_HUEW] > 0 ? hue_rgb ((float) (x - x0) / (x1 - x0) * 359) : COL_TRACK);
+        }
+      else
+        {
+          draw_rect (x0, mid - 4, x1, mid + 4, COL_TRACK);
+          if (kx != zx)
+            draw_rect (kx < zx ? kx : zx, mid - 4, kx < zx ? zx : kx, mid + 4, COL_ACCENT);
+        }
       draw_rect (kx - 10, mid - 18, kx + 10, mid + 18, COL_FRAME);
       draw_rect (kx - 7, mid - 15, kx + 7, mid + 15, dragging == DRAG_MASK_SLIDER - k ? COL_ACCENT : COL_KNOB);
-      if (val == 0)
-        snprintf (t, sizeof t, "0");
+      if (k == M_HUE || k == M_HUEW)
+        snprintf (t, sizeof t, k == M_HUEW && val == 0 ? "all" : "%d\xB0", (int) lround (val));
+      else if (val == 0)
+        snprintf (t, sizeof t, k == M_TONES ? "all" : "0");
       else if (k == M_EV)
         snprintf (t, sizeof t, "%+.2f", (double) val);
       else
@@ -5998,9 +6243,10 @@ static void draw_image (int ox, int oy)
             draw_text (ox + r[0] + 24, oy + r[3] - 60, "Opening...", COL_LIGHT, COL_GROUND);
         }
       draw_loupe (ox, oy);
-      if (before || picking || crop_mode || zoom == 1 || (loupe_on && !ZFULL))
+      if (before || picking || crop_mode || zoom == 1 || (loupe_on && !ZFULL) || viewer_slideshow_note ()[0])
         {
-          const char *t = zoom == 1 || (loupe_on && !ZFULL) ? "Reading the full-size photo..." : before ? "Before" : picking ? "Click something that should be grey or white"
+          const char *t = viewer_slideshow_note ()[0] ? viewer_slideshow_note ()
+            : zoom == 1 || (loupe_on && !ZFULL) ? "Reading the full-size photo..." : before ? "Before" : picking ? "Click something that should be grey or white"
             : "Drag the corners or edges; Return to crop, Escape to cancel";
           int tw = draw_text_width (t);
           draw_rect (ox + r[0] + 16, oy + r[3] - 64, ox + r[0] + 56 + tw, oy + r[3] - 16, 0x00000000u);

@@ -48,6 +48,8 @@
 #include <math.h>
 #include "../src/core/lens.h"
 #include "../src/core/geodata.h"
+#include "../src/core/dupes.h"
+#include "../src/core/exifout.h"
 
 static int checks, fails;
 #define CHECK(c, what) do { checks++; if (!(c)) { fails++; fprintf (stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, what); } } while (0)
@@ -5375,6 +5377,155 @@ static size_t make_gps_exif (unsigned char *ex, int south, int below)
   return 6 + d + 64;
 }
 
+
+/* Change date and place (schema 9), and finding duplicates (dupes.h). */
+static void test_date_place (void)
+{
+  char path[1024], path2[1024], libdir[1024], err[256], cam[20];
+  unsigned char rgb[3] = { 90, 120, 160 }, ex[400];
+  size_t exn;
+  library *l;
+  cat_id v, v2, ids[2];
+  cat_details d;
+  cat_geo g;
+  img_info in;
+  int bits;
+  exn = make_gps_exif (ex, 1, 0);
+  p (path, "date-a.jpg");
+  make_flat_jpeg (path, 40, 30, rgb, NULL, 0, ex, exn);
+  rgb[0] = 200;
+  p (path2, "date-b.jpg");
+  make_flat_jpeg (path2, 40, 30, rgb, NULL, 0, NULL, 0);
+  p (libdir, "LibraryDate");
+  CHECK (lib_open (&l, libdir, err, sizeof err) == 0, "date: library opens");
+  lib_import (l, path);
+  lib_import (l, path2);
+  drain (l);
+  v = cat_version_of_path (lib_cat (l), path);
+  v2 = cat_version_of_path (lib_cat (l), path2);
+  ids[0] = v; ids[1] = v2;
+  sqlite3_exec (cat_sqlite (lib_cat (l)), "UPDATE original SET taken = '2024:12:31 23:30:00' WHERE path LIKE '%date-a%';"
+                "UPDATE original SET taken = '2024:12:31 23:45:10' WHERE path LIKE '%date-b%';", NULL, NULL, NULL);
+  /* A clock an hour slow: both on an hour, over the new year. */
+  CHECK (cat_shift_taken (lib_cat (l), ids, 2, 3600) == 2, "date: both moved");
+  cat_get_details (lib_cat (l), v, &d);
+  bits = cat_get_edited (lib_cat (l), v, cam);
+  CHECK (!strcmp (d.taken, "2025:01:01 00:30:00") && (bits & CAT_EDITED_TAKEN) && !strcmp (cam, "2024:12:31 23:30:00"),
+         "date: an hour on, into the next year; the camera's kept");
+  cat_get_details (lib_cat (l), v2, &d);
+  CHECK (!strcmp (d.taken, "2025:01:01 00:45:10"), "date: the second keeps its spacing");
+  CHECK (cat_shift_taken (lib_cat (l), ids, 1, -86400 * 366LL) == 1, "date: moved again");
+  cat_get_details (lib_cat (l), v, &d);
+  cat_get_edited (lib_cat (l), v, cam);
+  CHECK (!strcmp (d.taken, "2024:01:01 00:30:00") && !strcmp (cam, "2024:12:31 23:30:00"),
+         "date: a leap year back; the camera's still the first one");
+  CHECK (cat_taken_difference ("2024:02:28 12:00:00", "2024:03:01 12:00:00") == 2 * 86400, "date: 29 February counted");
+  CHECK (cat_set_taken (lib_cat (l), ids, 1, "2024-07-12") == -1 && cat_set_taken (lib_cat (l), &v2, 1, "2023:07:12 14:03:00") == 1,
+         "date: set to one, and only a real one");
+  /* The file read again (a plug-in, a relink): the library's date stays. */
+  memset (&in, 0, sizeof in);
+  in.width = 40; in.height = 30; in.orientation = 1;
+  snprintf (in.taken, sizeof in.taken, "1999:01:01 00:00:00");
+  cat_set_original_info (lib_cat (l), v2, &in);
+  cat_get_details (lib_cat (l), v2, &d);
+  CHECK (!strcmp (d.taken, "2023:07:12 14:03:00"), "date: not undone by the file read again");
+  /* A place for the one without, and over the one with. */
+  memset (&g, 0, sizeof g);
+  g.geo = GEO_POS;
+  g.lat = 545975000; g.lon = -31306000;
+  CHECK (cat_set_place (lib_cat (l), ids, 2, &g) == 2, "place: both given one");
+  CHECK (cat_get_geo (lib_cat (l), v2, &g) == 1 && g.lat == 545975000 && g.lon == -31306000
+         && (cat_get_edited (lib_cat (l), v2, NULL) & CAT_EDITED_PLACE), "place: kept, marked as changed");
+  { cat_details dd; cat_get_details (lib_cat (l), v, &dd); cat_set_geo (lib_cat (l), dd.original, &in); }   /* the file read for its GPS again: none */
+  CHECK (cat_get_geo (lib_cat (l), v, &g) == 1 && g.lat == 545975000, "place: not undone by the file read again");
+  cat_relink (lib_cat (l), v, path, 0);
+  CHECK (cat_get_geo (lib_cat (l), v, &g) == 1 && g.lat == 545975000, "place: not undone by a relink");
+  /* An export carries them instead of the camera's. */
+  {
+    img_info k, back;
+    unsigned char blk[EXIFOUT_MAX];
+    int rep;
+    size_t n;
+    memset (&k, 0, sizeof k);
+    rep = cat_export_meta (lib_cat (l), v, &k);
+    CHECK (rep == (EXIFOUT_TAKEN | EXIFOUT_PLACE) && !strcmp (k.taken, "2024:01:01 00:30:00") && k.lat == 545975000,
+           "export: the library's date and place, to replace the camera's");
+    n = exif_for_export_ex (ex + 6, exn - 6, &k, rep, 40, 30, "Lumen", 1, blk, sizeof blk);
+    memset (&back, 0, sizeof back);
+    img_read_tiff_tags (blk, n, &back);
+    CHECK (n > 0 && !strcmp (back.taken, "2024:01:01 00:30:00") && (back.geo & GEO_POS)
+           && abs (back.lat - 545975000) < 30 && abs (back.lon + 31306000) < 30,
+           "export: its EXIF says the new date and place (not Sydney's)");
+    k.geo = 0;
+    n = exif_for_export_ex (ex + 6, exn - 6, &k, EXIFOUT_PLACE, 40, 30, "Lumen", 1, blk, sizeof blk);
+    memset (&back, 0, sizeof back);
+    img_read_tiff_tags (blk, n, &back);
+    CHECK (n > 0 && !(back.geo & GEO_POS), "export: no place, none sent");
+  }
+  /* Back to the camera's. */
+  CHECK (cat_revert_taken_place (lib_cat (l), ids, 2) == 2, "camera's: both put back");
+  cat_get_details (lib_cat (l), v, &d);
+  CHECK (!strcmp (d.taken, "2024:12:31 23:30:00") && cat_get_edited (lib_cat (l), v, NULL) == 0 && cat_get_geo (lib_cat (l), v, &g) == 0,
+         "camera's: the date it said, the place to be read again");
+  lib_close (l);
+
+  /* Fingerprints */
+  {
+    enum { W = 120, H = 90 };
+    static unsigned char a[W * H * 3], b[60 * 45 * 3], c[W * H * 3];
+    int x, y, grp[6], ng;
+    dupes_photo ph[6];
+    for (y = 0; y < H; y++)
+      for (x = 0; x < W; x++)
+        {
+          unsigned char *q = a + ((size_t) y * W + x) * 3, *r = c + ((size_t) y * W + x) * 3;
+          q[0] = q[1] = q[2] = (unsigned char) (128 + 100 * sin (x / 9.0) * cos (y / 13.0));
+          r[0] = r[1] = r[2] = (unsigned char) (128 + 100 * cos (x / 5.0 + y / 7.0));
+        }
+    for (y = 0; y < 45; y++)          /* a half-size copy */
+      for (x = 0; x < 60; x++)
+        memcpy (b + ((size_t) y * 60 + x) * 3, a + ((size_t) y * 2 * W + x * 2) * 3, 3);
+    CHECK (dupes_distance (dupes_hash (a, W, H), dupes_hash (b, 60, 45)) <= 3
+           && dupes_distance (dupes_hash (a, W, H), dupes_hash (c, W, H)) > 15, "dupes: a smaller copy is near, another picture far");
+    memset (ph, 0, sizeof ph);
+    for (x = 0; x < 6; x++)
+      {
+        ph[x].version = x + 1;
+        ph[x].have_hash = 1;
+        ph[x].hash = 0xF0F0F0F0F0F0F0F0ull;
+        ph[x].folder = 1;
+      }
+    snprintf (ph[0].taken, 20, "2024:07:12 14:03:00");
+    snprintf (ph[1].taken, 20, "2024:07:12 14:03:00");   /* same second, another folder: the same */
+    ph[1].folder = 2;
+    ph[1].hash ^= 0x7;
+    snprintf (ph[2].taken, 20, "2024:07:12 14:03:00");   /* same second, same folder, 4 bits: a burst */
+    ph[2].hash ^= 0xF00;
+    ph[3].taken[0] = '\0';                               /* no date: the same as 0 */
+    ph[3].hash ^= 0x1;
+    snprintf (ph[4].taken, 20, "2024:07:12 14:03:05");   /* another second: not */
+    ph[5].hash = 0x0F0F0F0F0F0F0F0Full;                  /* another picture */
+    ph[5].folder = 3;
+    {
+      dupes_photo q[5];
+      q[0] = ph[0]; q[1] = ph[1]; q[2] = ph[2]; q[3] = ph[4]; q[4] = ph[5];
+      ng = dupes_group (q, 5, grp);
+      CHECK (ng == 1 && grp[0] == 0 && grp[1] == 0 && grp[2] == -1 && grp[3] == -1 && grp[4] == -1,
+             "dupes: a copy elsewhere grouped; a burst's frame, another second, another picture not");
+      q[1] = ph[3];
+      ng = dupes_group (q, 2, grp);
+      CHECK (ng == 1 && grp[0] == 0 && grp[1] == 0, "dupes: a copy without a date grouped");
+    }
+#ifdef __riscos
+    CHECK (dupes_folder ("$.Photos.A.p1") == dupes_folder ("$.Photos.A.p2") && dupes_folder ("$.Photos.A.p1") != dupes_folder ("$.Photos.B.p1"),
+           "dupes: folders told apart");
+#else
+    CHECK (dupes_folder ("/a/b/c.jpg") == dupes_folder ("/a/b/d.jpg") && dupes_folder ("/a/b/c.jpg") != dupes_folder ("/a/x/c.jpg"),
+           "dupes: folders told apart");
+#endif
+  }
+}
+
 static void test_geo (void)
 {
   unsigned char ex[400], buf[4096];
@@ -5761,6 +5912,7 @@ int main (int argc, char **argv)
   fsys_mkdirs (work);
   test_exif ();
   test_geo ();
+  test_date_place ();
   test_colour ();
   test_jpeg_scaling ();
   test_raw ();

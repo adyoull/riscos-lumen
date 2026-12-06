@@ -1134,6 +1134,75 @@ static int mask_row_neon (const pic *p, int y, int x0, int x1, const float *mrow
 #pragma GCC pop_options
 #endif
 
+/* --- range masks: a layer kept to some tones or some colours */
+
+static float smooth01 (float e0, float e1, float x)
+{
+  float t = (x - e0) / (e1 - e0);
+  t = t < 0 ? 0 : t > 1 ? 1 : t;
+  return t * t * (3 - 2 * t);
+}
+
+int retouch_mask_ranged (const recipe_mask *mk)
+{
+  return mk->v[M_TONES] != 0 || mk->v[M_HUEW] != 0;
+}
+
+/* How much of a pixel (linear r, g, b, 0..1) the layer's range keeps,
+   0..1. Tones go by its lightness as seen (the square root of its
+   luminance, near enough how light it looks), from 8 below the Tones
+   level to 8 above (or the other way, for the darker parts); a colour
+   by its hue, all of it within half the width and fading over the next
+   half again (at least 10 degrees), and not at all where there's hardly
+   any colour (greys). */
+float retouch_range_weight (const recipe_mask *mk, float r, float g, float b)
+{
+  float w = 1, t = mk->v[M_TONES], hw = mk->v[M_HUEW];
+  if (t != 0)
+    {
+      float L = 0.2126f * r + 0.7152f * g + 0.0722f * b, l = L > 0 ? sqrtf (L) * 100 : 0;
+      w = t > 0 ? smooth01 (t - 8, t + 8, l) : 1 - smooth01 (100 + t - 8, 100 + t + 8, l);
+    }
+  if (hw > 0 && w > 0)
+    {
+      float c[3], mx, mn, h, d, half = hw / 2, soft = half / 2 > 10 ? half / 2 : 10;
+      c[0] = r > 0 ? sqrtf (r) : 0;
+      c[1] = g > 0 ? sqrtf (g) : 0;
+      c[2] = b > 0 ? sqrtf (b) : 0;
+      mx = c[0] > c[1] ? (c[0] > c[2] ? c[0] : c[2]) : (c[1] > c[2] ? c[1] : c[2]);
+      mn = c[0] < c[1] ? (c[0] < c[2] ? c[0] : c[2]) : (c[1] < c[2] ? c[1] : c[2]);
+      if (mx - mn < 1e-6f)
+        return 0;
+      if (mx == c[0])
+        h = 60 * fmodf ((c[1] - c[2]) / (mx - mn) + 6, 6);
+      else if (mx == c[1])
+        h = 60 * ((c[2] - c[0]) / (mx - mn) + 2);
+      else
+        h = 60 * ((c[0] - c[1]) / (mx - mn) + 4);
+      d = fabsf (h - mk->v[M_HUE]);
+      if (d > 180)
+        d = 360 - d;
+      w *= 1 - smooth01 (half, half + soft, d);
+      w *= smooth01 (0.03f, 0.10f, mx - mn);
+    }
+  return w;
+}
+
+/* A row's coverage, x0..x1, kept to the layer's range (as the pixels are
+   now, before this layer changes them). */
+static void range_row (const pic *p, const recipe_mask *mk, int y, int x0, int x1, float *m)
+{
+  int x;
+  if (!retouch_mask_ranged (mk))
+    return;
+  for (x = x0; x <= x1; x++)
+    if (m[x - x0] > 0)
+      {
+        size_t at = ((size_t) y * p->w + x) * 3;
+        m[x - x0] *= retouch_range_weight (mk, lin_px (p, at), lin_px (p, at + 1), lin_px (p, at + 2));
+      }
+}
+
 static void apply_mask (const pic *p, const recipe *r, int mi)
 {
   const recipe_mask *mk = &r->mask[mi];
@@ -1149,9 +1218,9 @@ static void apply_mask (const pic *p, const recipe *r, int mi)
   int k;
   float gain[3][1025];                 /* by coverage, 1024ths */
   memset (&cs, 0, sizeof cs);
-  for (k = 0; k < M_COUNT && mk->v[k] == 0; k++)
+  for (k = 0; k < M_EFFECTS && mk->v[k] == 0; k++)
     ;
-  if (k == M_COUNT)
+  if (k == M_EFFECTS)
     return;
   for (i = 0; i < 3; i++)
     for (x = 0; x <= 1024; x++)
@@ -1187,8 +1256,10 @@ static void apply_mask (const pic *p, const recipe *r, int mi)
       float *pb_row = cmap ? mrow + bw : NULL;
       if (rows)
         light_row (p, y + 1, x0, bw, ROW (y + 1));
-      /* This row's coverage (and surroundings, for clarity). */
+      /* This row's coverage (and surroundings, for clarity), kept to the
+         tones and colours the layer is for. */
       cover_row (&V, y, mrow);
+      range_row (p, mk, y, x0, x1, mrow);
       if (cmap)
         gs_rowf (&cs, cmap, y, pb_row);
       x = x0;
@@ -1692,6 +1763,10 @@ void retouch_lin_part (uint16_t *lin, int w, int h, const recipe *r, int spots, 
       for (y = V.y0; y <= V.y1; y++)
         {
           cover_row (&V, y, row);
+          {
+            pic sp = { w, h, 65535, get16, put16, lin };
+            range_row (&sp, &r->mask[show], y, V.x0, V.x1, row);
+          }
           for (x = V.x0; x <= V.x1; x++)
             {
               float m = row[x - V.x0] * 0.6f;

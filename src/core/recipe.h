@@ -141,7 +141,14 @@ enum { SPOT_HEAL, SPOT_CLONE, SPOT_REDEYE };
    with the exposure or saturation it gave.) */
 enum { MASK_BRUSH, MASK_GRADIENT, MASK_RADIAL, MASK_KINDS };
 extern const char *const recipe_mask_keys[MASK_KINDS];     /* "brush", "gradient", "radial" */
-enum { M_EV, M_CONTRAST, M_HIGHLIGHTS, M_SHADOWS, M_TEMP, M_TINT, M_SATURATION, M_CLARITY, M_SHARPNESS, M_COUNT };
+/* After the adjustments, which parts the layer keeps to besides its shape
+   (a range mask): Tones (+ the lighter parts only, the more so the
+   higher; - the darker; 0 all), and a colour: Hue (degrees round the
+   colour wheel, 0 red, 120 green, 240 blue) and Hue width (how many
+   degrees round it; 0 every colour, and Hue isn't used). */
+enum { M_EV, M_CONTRAST, M_HIGHLIGHTS, M_SHADOWS, M_TEMP, M_TINT, M_SATURATION, M_CLARITY, M_SHARPNESS,
+       M_TONES, M_HUE, M_HUEW, M_COUNT };
+#define M_EFFECTS M_TONES                 /* v[0 .. M_EFFECTS-1] change the picture; the rest choose where */
 extern const recipe_param recipe_mask_params[M_COUNT];      /* key, label, range; group unused */
 #define RECIPE_MASKS 32
 typedef struct { int kind, invert, off; float v[M_COUNT]; float x0, y0, x1, y1, f, angle; } recipe_mask;   /* off: switched off (kept, not applied); angle: an oval's turn, degrees clockwise */
