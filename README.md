@@ -40,13 +40,13 @@ were written with Anthropic's Claude as a coding assistant.
 
 1. Install SharedUnixLibrary and ARMEABISupport with PackMan, if you
    haven't already.
-2. Unzip `Lumen-0.0.45.zip` and copy `!Lumen` to where you keep your
+2. Unzip `Lumen-0.0.46.zip` and copy `!Lumen` to where you keep your
    applications, for example `$.Apps.Graphics`.
-3. For camera raw files, unzip `LumenRaw-1.5.zip`: it holds
+3. For camera raw files, unzip `LumenRaw-1.7.zip`: it holds
    `!Lumen.Plugins.LibRaw`. Drag that `LibRaw` directory into Lumen's
    Plug-ins > Add plug-in window, or copy it into your
    `!Lumen.Plugins`.
-4. For HEIF and AVIF photos, likewise unzip `LumenHEIF-1.3.zip` and add its
+4. For HEIF and AVIF photos, likewise unzip `LumenHEIF-1.4.zip` and add its
    `!Lumen.Plugins.HEIF` directory.
 5. For Lens Correction's lens profiles, likewise unzip `LumenLens-1.0.zip`
    and add its `!Lumen.Plugins.Lens` directory.
@@ -159,7 +159,7 @@ night sky (FITS or, with LumenRaw 1.5, raw), lining them up by their
 stars; the LumenWebP plug-in reads WebP pictures. 0.0.41 turns and flips photos
 in the Browser and the Viewer, and reads DWARF telescopes' FITS
 stacks the right way round. 0.0.42 lets you control how strongly a FITS
-picture is stretched, and adds keys for flipping. 0.0.43 is built with UnixLib 5.0.3.12. 0.0.44 adds Sort by, and puts photos without a date taken in order by their file's date. 0.0.45 reads FITS pictures much faster and keeps them in the scratch cache.
+picture is stretched, and adds keys for flipping. 0.0.43 is built with UnixLib 5.0.3.12. 0.0.44 adds Sort by, and puts photos without a date taken in order by their file's date. 0.0.45 reads FITS pictures much faster and keeps them in the scratch cache. 0.0.46 works at 16 bits a colour (16-bit PNG, TIFF, FITS and raw), adds colour management and soft-proofing, sprites, FITS export, Combine photos, Texture, Clarity, Dehaze, Defringe and red eye, layer masks kept to tones or a colour, a slideshow, changing the date and place, finding duplicates and a catalogue backup, and uses the Pi's other cores with the MWC module (still being tested; without it Lumen works as before).
 Lumen has
 been tested on RISC OS 5.31 on a Raspberry Pi 4, and on RISC OS running on
 Linux (RISC OS 5.31-5 under QEMU); its automated tests run on Linux

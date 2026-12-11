@@ -2,4 +2,5 @@
 # Released under the MIT licence: see the LICENSE file.
 # SPDX-License-Identifier: MIT
 out/
+out*/
 __pycache__/

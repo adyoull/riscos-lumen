@@ -1,9 +1,10 @@
 # Lumen changelog
 
-## 0.0.46 (not released yet)
+## 0.0.46 (11 Dec 2026)
 
-- Built with UnixLib 5.0.3.13-rc69 (was rc31): the plug-ins too. Checked
-  on the Pi with MWC 0.46c and with MWC unloaded.
+- Built with UnixLib 5.0.3.13-rc69 (was rc31): LumenRaw 1.7 and
+  LumenHEIF 1.4 too. Checked on the Pi with MWC 0.46c and with MWC
+  unloaded (the same pictures and the same exported files).
 - An export's activity line names the plug-in that read the photo
   (LumenHEIF, not always LumenRaw).
 - Less memory at 100% and in the loupe: the full-size photo is kept as

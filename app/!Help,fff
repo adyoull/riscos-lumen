@@ -1,4 +1,4 @@
-Lumen 0.0.46 (11 Dec 2026, test build 15)
+Lumen 0.0.46 (11 Dec 2026)
 ============================
 Copyright (c) 2026 Andrew Youll. Released under the MIT licence: see
 !Lumen.Licences.Lumen.
@@ -604,9 +604,9 @@ noise reduction. A 12 MP photo straightened, developed and sharpened
 takes about 0.8 s rather than 3.1 on a Pi 4, with the same pixels.
 *Set Lumen$NoBands 1 before starting Lumen keeps that on one core.
 Exports at once are kept to about 30 million pixels of originals between
-them (two 12 MP photos, one 24 MP), so memory isn't run out of. This needs
-UnixLib 5.0.3.13, a test version: Lumen 0.0.46's test builds are made
-with it.
+them (two 12 MP photos, one 24 MP), so memory isn't run out of. Lumen
+0.0.46 is built with UnixLib 5.0.3.13 (a pre-release, rc69) for this.
+MWC itself is still being tested and isn't released yet.
 
 The Viewer: a change shows the new picture over the old one (it is made
 at the size shown before it is drawn, so nothing flickers). For a camera
