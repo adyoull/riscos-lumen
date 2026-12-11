@@ -167,7 +167,9 @@ int fsys_neon (void)
    a string), R2 the output's form, R3 a buffer for a string (128 bytes or
    more); out, R3 the filetype for form 0. Forms: 0 filetype, 1 its name,
    2 MIME type, 3 extension (no dot). */
+#ifndef MimeMap_Translate              /* (newer UnixLib swis.h has it) */
 #define MimeMap_Translate 0x50B00
+#endif
 
 static int strncasecmp_ (const char *a, const char *b, size_t n)
 {

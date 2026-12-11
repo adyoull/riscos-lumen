@@ -2,6 +2,10 @@
 
 ## 0.0.46 (not released yet)
 
+- Built with UnixLib 5.0.3.13-rc69 (was rc31): the plug-ins too. Checked
+  on the Pi with MWC 0.46c and with MWC unloaded.
+- An export's activity line names the plug-in that read the photo
+  (LumenHEIF, not always LumenRaw).
 - Less memory at 100% and in the loupe: the full-size photo is kept as
   read, and spots, layers, texture, clarity, dehaze and defringe are
   worked out for the part looked at only (with a margin as wide as they

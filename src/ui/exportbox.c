@@ -36,6 +36,7 @@
 #include "export.h"
 #include "mt.h"
 #include "naming.h"
+#include "rawjob.h"
 #include "fsys.h"
 #include "ui.h"
 
@@ -415,10 +416,13 @@ static int queue (const char *dst)
    photos, and adjusting, sharpening and writing; for the history. */
 static unsigned spent[3], phase_t;
 static int phase = -1;
+static char plug_who[32] = "LumenRaw";  /* the plug-in at work (LumenRaw, LumenHEIF...) */
 
 static void phase_now (int p)
 {
   unsigned t = app_now ();
+  if (p == 0 && p != phase)
+    snprintf (plug_who, sizeof plug_who, "%s", rawjob_busy_title ());
   if (phase >= 0)
     spent[phase] += t - phase_t;
   phase = p;
@@ -445,7 +449,7 @@ static void all_done (void)
       secs (b, sizeof b, spent[1]);
       secs (c, sizeof c, spent[2]);
       if (spent[0])
-        snprintf (how, sizeof how, " in %s (LumenRaw %s, its picture read %s, adjusted and written %s)", t, a, b, c);
+        snprintf (how, sizeof how, " in %s (%s %s, its picture read %s, adjusted and written %s)", t, plug_who, a, b, c);
       else
         snprintf (how, sizeof how, " in %s (read %s, adjusted and written %s)", t, b, c);
     }
