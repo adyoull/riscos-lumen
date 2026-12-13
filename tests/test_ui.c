@@ -3002,7 +3002,7 @@ int main (int argc, char **argv)
            && strstr (item_text (submenu (menu_open, 1), 18), "Stack frames") != NULL
            && strstr (item_text (submenu (menu_open, 1), 19), "Combine photos") != NULL
            && !(item (submenu (menu_open, 1), 19)[2] & (1 << 22))
-           && strstr (item_text (submenu (menu_open, 1), 20), "Layer photos") != NULL && !(item (submenu (menu_open, 1), 20)[2] & (1 << 22))
+           && strstr (item_text (submenu (menu_open, 1), 20), "Overlay photo") != NULL && !(item (submenu (menu_open, 1), 20)[2] & (1 << 22))
            && strstr (item_text (submenu (menu_open, 1), 15), "Export as library") != NULL, "Selection > Export as library..., Print..., Remove from library");
     CHECK (!strcmp (item_text (submenu (menu_open, 1), 2), "Flag / unflag \x8BP"), "Selection > Flag / unflag, Shift-P shown");
     asked[0] = '\0';
@@ -3807,14 +3807,14 @@ int main (int argc, char **argv)
       browser_focus_on (stars);
       browser_select_all (1);
       click (5, -5, Button_Menu);
-      CHECK (strstr (item_text (submenu (menu_open, 1), 20), "Layer photos") != NULL && !(item (submenu (menu_open, 1), 20)[2] & (1 << 22)),
-             "Selection > Layer photos, for two");
+      CHECK (strstr (item_text (submenu (menu_open, 1), 20), "Overlay photo") != NULL && !(item (submenu (menu_open, 1), 20)[2] & (1 << 22)),
+             "Selection > Overlay photo, for two");
       choose (1, 20, -1);
       nulls_until_idle ();
       browser_item (stars, &it);
       px = viewer_full_pixel (32, 24);
       CHECK (mainwin_mode () == LAYOUT_VIEWER && viewer_layer_id () == it.id && strstr (viewer_layer_line (), "Over it: ")
-             && strstr (viewer_layer_line (), "Stars"), "Layer photos: Nebula in the Viewer, Stars over it");
+             && strstr (viewer_layer_line (), "Stars"), "Overlay photo: Nebula in the Viewer, Stars over it");
       CHECK (before_px != 0xFFFFFFFFu && px != 0xFFFFFFFFu && (px & 255) > (before_px & 255) + 60
              && (viewer_full_pixel (5, 5) & 255) < (before_px & 255) + 6, "the star shows through, Screen; the sky as it was");
       CHECK (viewer_row_top (P_LAYER_MODE) && viewer_row_top (P_LAYER_OPACITY), "its Layer group: Blend and Opacity");
@@ -3830,7 +3830,7 @@ int main (int argc, char **argv)
         char text[RECIPE_TEXT_MAX];
         browser_item (nebula, &it);
         cat_get_recipe (lib_cat (app_library ()), it.id, text, sizeof text);
-        CHECK (strstr (text, "layer id=") && strstr (text, "mode=screen opacity=100") && r.layer.on, "kept in the photo's recipe");
+        CHECK (strstr (text, "overlay id=") && strstr (text, "mode=screen opacity=100") && r.layer.on, "kept in the photo's recipe");
         {
           char tp[1100], e[200];
           rgb_image t;

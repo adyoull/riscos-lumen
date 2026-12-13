@@ -72,8 +72,8 @@ const recipe_param recipe_params[P_COUNT] = {
   { "presence", "clarity",    "Clarity",     -100, 100, 0, 1, 0, 0 },
   { "presence", "dehaze",     "Dehaze",      -100, 100, 0, 1, 0, 0 },
   { "defringe", "amount",     "Amount",         0, 100, 0, 1, 0, 0 },
-  { "layer",    "mode",       "Blend",          0, BLEND_MODES - 1, 0, 1, 0, 0 },
-  { "layer",    "opacity",    "Opacity",        0, 100, 100, 1, 0, 0 },
+  { "overlay",  "mode",       "Blend",          0, BLEND_MODES - 1, 0, 1, 0, 0 },
+  { "overlay",  "opacity",    "Opacity",        0, 100, 100, 1, 0, 0 },
   { "geometry", "rotate",     "Rotate",         0,   3, 0, 1, 0, 1 },
   { "geometry", "flip",       "Flip",           0,   1, 0, 1, 0, 1 },
   { "geometry", "angle",      "Straighten",   -15,  15, 0, 0.1f, 1, 0 },
@@ -107,7 +107,7 @@ const recipe_group recipe_groups[] = {
   { "Glow", P_GLOW_AMOUNT, P_GLOW_WARM, 1, 0, 0 },
   { "Lens Correction", P_LENS_DIST, P_LENS_MANUAL, 1, 0, 0 },
   { "Defringe", P_DEFRINGE, P_DEFRINGE, 1, 0, 0 },
-  { "Layer", P_LAYER_MODE, P_LAYER_OPACITY, 1, 0, 0 },   /* only with a layer */
+  { "Overlay", P_LAYER_MODE, P_LAYER_OPACITY, 1, 0, 0 },   /* only with an overlay (recipe_layer) */
   { "Geometry", P_ROTATE, P_PERSP_H, 1, 0, 0 },
   { "Crop", P_CROP_X0, P_CROP_Y1, 0, 0, 0 },
 };
@@ -601,7 +601,7 @@ int recipe_parse (recipe *r, const char *text)
           recipe_mask_add (r, &mk);
           continue;
         }
-      if (strcmp (tok, "layer") == 0)
+      if (strcmp (tok, "overlay") == 0 || strcmp (tok, "layer") == 0)   /* ("layer": 0.0.47's test builds) */
         {
           recipe_layer L = { 1, 0, 0 };
           int k;
@@ -1244,7 +1244,7 @@ int recipe_format (const recipe *r, char *out, size_t n)
     if (r->layer.on)
       {
         int m = (int) r->v[P_LAYER_MODE];
-        int k = snprintf (out + used, n - used, "layer id=%lld mode=%s opacity=%.0f%s\n", r->layer.id,
+        int k = snprintf (out + used, n - used, "overlay id=%lld mode=%s opacity=%.0f%s\n", r->layer.id,
                           recipe_blend_keys[m >= 0 && m < BLEND_MODES ? m : 0],
                           (double) r->v[P_LAYER_OPACITY], r->layer.off ? " off=1" : "");
         if (k < 0 || used + (size_t) k >= n)

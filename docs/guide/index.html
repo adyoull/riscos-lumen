@@ -71,7 +71,7 @@ a { color:#1f5fa8; }
 <ul><li><a href="#ch1">1. What Lumen does</a></li><li><a href="#ch2">2. Installing and starting</a></li><li><a href="#ch3">3. Finding your way round the window</a></li></ul></li>
 <li><a href="#part2">Part II: Your Photos</a>
 <ul><li><a href="#ch4">4. Bringing photos in</a>
-<ul><li><a href="#fits">Astronomy pictures (FITS) and how they're stretched</a></li><li><a href="#stacking">Stacking frames of the night sky</a></li><li><a href="#combine">Combine photos</a></li><li><a href="#layers">Live layers: Layer photos</a></li></ul></li><li><a href="#ch5">5. Looking through, rating and flagging</a></li><li><a href="#ch6">6. Projects, albums, stacks and watched folders</a></li><li><a href="#ch7">7. Keywords and finding photos</a></li><li><a href="#ch8">8. Removing photos, and photos that have moved</a></li></ul></li>
+<ul><li><a href="#fits">Astronomy pictures (FITS) and how they're stretched</a></li><li><a href="#stacking">Stacking frames of the night sky</a></li><li><a href="#combine">Combine photos</a></li><li><a href="#overlay">Live overlays: Overlay photo</a></li></ul></li><li><a href="#ch5">5. Looking through, rating and flagging</a></li><li><a href="#ch6">6. Projects, albums, stacks and watched folders</a></li><li><a href="#ch7">7. Keywords and finding photos</a></li><li><a href="#ch8">8. Removing photos, and photos that have moved</a></li></ul></li>
 <li><a href="#part3">Part III: Making Photos Better</a>
 <ul><li><a href="#ch9">9. Looking closely: the Viewer</a></li><li><a href="#ch10">10. The adjustments</a></li><li><a href="#ch11">11. Cropping, straightening, retouching and layers</a></li><li><a href="#ch12">12. Styles, presets, versions and copying adjustments</a></li><li><a href="#ch13">13. What the camera recorded: the Info tab</a></li></ul></li>
 <li><a href="#part4">Part IV: Sharing and Setting Up</a>
@@ -91,7 +91,7 @@ a { color:#1f5fa8; }
 
 <h4 id="new">What's new in Lumen 0.0.47</h4>
 <ul>
-<li><b>Live layers</b> (<a href="#layers">Layer photos</a>): lay one photo over another in the Viewer, blended with Screen, Add, Lighten, Subtract, Multiply or Divide at any opacity, each photo keeping its own adjustments. Exports, prints and thumbnails have the layer too. Ideal for putting a stars-only picture back over a starless nebula.</li>
+<li><b>Live overlays</b> (<a href="#overlay">Overlay photo</a>): lay one photo over another in the Viewer, blended with Screen, Add, Lighten, Subtract, Multiply or Divide at any opacity, each photo keeping its own adjustments. Exports, prints and thumbnails have the overlay too. Ideal for putting a stars-only picture back over a starless nebula.</li>
 <li><b>Combine photos</b> has three more blends: <a href="#combine">Subtract, Multiply and Divide</a>.</li>
 <li><b>Astronomy pictures stretch better</b> (<a href="#fits">the Stretch group</a>):
 <ul><li><b>Core</b> brings a blown-out nebula core back, with its colour and detail, and leaves the rest of the picture exactly as you had it.</li>
@@ -294,7 +294,7 @@ a { color:#1f5fa8; }
 <li><b>Linked</b>: On stretches every colour alike from its own sky, instead of each by its own noise. A colour whose sky is noisier (a DWARF's blue) is otherwise stretched less, and its blues and greens come out washed out or green; Linked keeps them. The sky stays grey either way.</li>
 <li><b>Core</b>: keeps the look you've chosen for the rest of the picture, and stretches only its <b>bright parts</b> differently, so a nebula's core keeps its shape and colour instead of blowing out. Lumen finds the bright parts from the picture as stretched, blurred a little, and there uses an arcsinh stretch of its own (its colours linked), blending smoothly into the rest, and brings out the core's detail with an unsharp mask of about half a percent of the picture. The higher Core is, the further the core is held down from white. 0 leaves it as the rest.</li>
 </ul>
-<div class="box tip"><b class="label">TIP</b><b>A bright core blown out, or a green nebula.</b> If you like the rest of the picture as it is, turn <b>Core</b> up (50 to 100) and leave everything else alone: only the core changes. For a whole new look, turn <b>Linked</b> on and <b>Protect</b> to about 50, and leave Contrast alone at first: it pushes a bright core further towards white. Bring out the colour with Saturation (30 to 40) and the Colour group's blues and oranges, and the core's detail with Clarity (about 40), or with <b>Sharpen</b> at a big radius (6 to 10) and an amount of 40 to 80, the unsharp mask astrophotographers use for local contrast. For a stubborn core, a <b>radial mask</b> over it (Masks, in the panel) with Exposure down and Highlights down darkens just the core. For a DWARF's pictures, work on its starless FITS and lay its stars-only JPEG over it with <a href="#layers">Layer photos</a> (Add or Screen), so the stretch doesn't swell the stars./div>
+<div class="box tip"><b class="label">TIP</b><b>A bright core blown out, or a green nebula.</b> If you like the rest of the picture as it is, turn <b>Core</b> up (50 to 100) and leave everything else alone: only the core changes. For a whole new look, turn <b>Linked</b> on and <b>Protect</b> to about 50, and leave Contrast alone at first: it pushes a bright core further towards white. Bring out the colour with Saturation (30 to 40) and the Colour group's blues and oranges, and the core's detail with Clarity (about 40), or with <b>Sharpen</b> at a big radius (6 to 10) and an amount of 40 to 80, the unsharp mask astrophotographers use for local contrast. For a stubborn core, a <b>radial mask</b> over it (Masks, in the panel) with Exposure down and Highlights down darkens just the core. For a DWARF's pictures, work on its starless FITS and lay its stars-only JPEG over it with <a href="#overlay">Overlay photo</a> (Add or Screen), so the stretch doesn't swell the stars./div>
 <p>The stretch is made from the picture's full depth, so it keeps the detail that brightening an 8-bit picture afterwards would lose. Lumen keeps the picture it read, before stretching it, so moving a slider doesn't read the file again: the change shows as soon as you let go, even for a big picture on a network drive. Like any adjustment, it is kept with the photo, can be copied and pasted onto other frames, and can be put back with the group's Reset. A picture that is already bright, and isn't stretched, isn't changed by them.</p>
 <figure><img src="images/fits.png" alt="A FITS picture in the Viewer"><figcaption>A single 60-second frame from a Canon 70D, saved as FITS (a synthetic test picture): its colour mosaic made into colour and stretched. The Info tab shows what the FITS header says about the night.</figcaption></figure>
 <ul>
@@ -349,19 +349,19 @@ a { color:#1f5fa8; }
 <p>The result is the size of the picture underneath. If the other is a little different (a DWARF's starless FITS is 2 pixels wider than its stars-only JPEG), it's centred on it, and the window says so.</p>
 <div class="box tech"><b class="label">TECHNICAL STUFF</b>The two are blended in sRGB, 8 bits a colour, as a paint program does, so Screen and Add look as they do there. Each picture is exported in full (its adjustments, crop and straightening applied) to a work file beside the result, then the two are read a row at a time and blended, so neither need be held whole in memory; the work files are removed after.</div>
 
-<h4 id="layers">A live layer: Layer photos</h4>
-<p>Combine makes a new picture once. A <b>layer</b> does the same live: one photo laid over another while you work on them, so you can go on adjusting either and see the result straight away, and change the blend or how strongly it shows at any time.</p>
+<h4 id="overlay">A live overlay: Overlay photo</h4>
+<p>Combine makes a new picture once. An <b>overlay</b> does the same live: one photo laid over another while you work on them, so you can go on adjusting either and see the result straight away, and change the blend or how strongly it shows at any time.</p>
 <ol>
-<li>Select the two photos in the Browser, clicking last the one to go on top (the stars-only picture), and choose <b>Selection &rarr; Layer photos</b>.</li>
-<li>The other one (the starless picture) opens in the Viewer, with the first laid over it, and a <b>Layer</b> group in its Adjustments: the photo over it, then
+<li>Select the two photos in the Browser, clicking last the one to go on top (the stars-only picture), and choose <b>Selection &rarr; Overlay photo</b>.</li>
+<li>The other one (the starless picture) opens in the Viewer, with the first laid over it, and an <b>Overlay</b> group in its Adjustments: the photo over it, then
 <ul>
 <li><b>Blend</b>: Screen (the usual for stars), Add, Lighten, Subtract, Multiply or Divide, as in Combine.</li>
-<li><b>Opacity</b>: how strongly the layer shows, from 100% down to 0%.</li>
+<li><b>Opacity</b>: how strongly the overlay shows, from 100% down to 0%.</li>
 </ul>
-<b>Hide</b> (and <b>Show</b>) on the group's header switch the layer off for a moment; <b>Remove</b> takes it away.</li>
-<li>Adjust the photo underneath as usual: its adjustments are applied to it alone, and the layer is laid over the finished picture. To change the layer itself (the stars smaller or fainter), open its photo and adjust that; the photo with the layer shows the change the next time it's opened.</li>
+<b>Hide</b> (and <b>Show</b>) on the group's header switch the overlay off for a moment; <b>Remove</b> takes it away.</li>
+<li>Adjust the photo underneath as usual: its adjustments are applied to it alone, and the overlay is laid over the finished picture. To change the overlay itself (the stars smaller or fainter), open its photo and adjust that; the photo with the overlay shows the change the next time it's opened.</li>
 </ol>
-<p>The layer is centred on the photo as it was taken, before its crop, straightening and turns, so cropping or straightening the photo takes the layer with it. It's kept with the photo, so its thumbnail, 100%, the loupe, exports and prints all have it. Copying adjustments to other photos doesn't copy the layer.</p>
+<p>The overlay is centred on the photo as it was taken, before its crop, straightening and turns, so cropping or straightening the photo takes the overlay with it. It's kept with the photo, so its thumbnail, 100%, the loupe, exports and prints all have it. Copying adjustments to other photos doesn't copy the overlay.</p>
 <div class="box tip"><b class="label">TIP</b>For a DWARF's pictures, lay its stars-only JPEG over its starless FITS with Screen, bring out the nebula with Stretch, Presence and Colour, and turn Opacity down if the stars are too strong.</div>
 
 <p>Other files in the directory are left alone. Applications (directories whose names start with <code>!</code>) are skipped.</p>
@@ -629,7 +629,7 @@ a { color:#1f5fa8; }
 <tr><td>Split Toning</td><td>Shadow hue, Shadows, Highlight hue, Highlights</td><td>Tint the dark parts one colour and the light parts another: warm highlights and cool shadows for a film look, or brown or blue for a toned black and white print. A hue is a colour round the colour wheel (0 red, 30 orange, 60 yellow, 120 green, 180 cyan, 210 blue, 300 magenta); its strength says how much.</td></tr>
 <tr><td>Noise Reduction</td><td>Luminance, Colour; Raw (camera raw files)</td><td>Smooth away the speckles in photos taken in poor light. See below.</td></tr>
 <tr><td>Sharpen</td><td>Amount, Radius</td><td>Crisper edges. A little goes a long way. Radius goes up to 12: a big radius (6 to 10) with a moderate Amount brings out local contrast, such as the structure in a nebula.</td></tr>
-<tr><td>Layer (photos with a layer only)</td><td>Blend, Opacity</td><td>How another photo laid over this one is blended, and how strongly. See <a href="#layers">Layer photos</a>.</td></tr>
+<tr><td>Overlay (photos with an overlay only)</td><td>Blend, Opacity</td><td>How another photo laid over this one is blended, and how strongly. See <a href="#overlay">Overlay photo</a>.</td></tr>
 <tr><td>Vignette</td><td>Amount, Midpoint</td><td>Darken the corners to draw the eye in (a negative Amount), or lighten them. See below.</td></tr>
 <tr><td>Glow</td><td>Amount, Spread, Highlights, Warmth</td><td>Let the bright parts spill a soft light round them, for a luminous, sunlit look. See below.</td></tr>
 <tr><td>Lens Correction</td><td>Distortion, Fringing, Vignetting, Manual</td><td>Undo what the lens did: bowed lines, dark corners, red and blue fringes. See below.</td></tr>
@@ -724,7 +724,7 @@ a { color:#1f5fa8; }
 <div class="box tech"><b class="label">TECHNICAL STUFF</b>Lumen works on a copy of the photo up to 1600 pixels across while you adjust, in 16-bit linear light, so changes are quick and smooth. 100%, the loupe and exports work from the full-size photo. A photo's adjustments are kept as a short text "recipe" in the catalogue.</div>
 
 <h3 class="chapter" id="ch11"><span>11</span> Cropping, straightening, retouching and layers</h3>
-<div class="box rem"><b class="label">REMEMBER</b>The <b>layers</b> in this chapter (the Layers button) are adjustments painted onto parts of one photo. To lay a whole <i>other photo</i> over this one, see <a href="#layers">Layer photos</a> in Chapter 4.</div>
+<div class="box rem"><b class="label">REMEMBER</b>The <b>layers</b> in this chapter (the Layers button) are adjustments painted onto parts of one photo. To lay a whole <i>other photo</i> over this one, see <a href="#overlay">Overlay photo</a> in Chapter 4.</div>
 
 <p>Click <b>Crop</b> in the Adjustments tab, or press <kbd>C</kbd>. Lumen shows the whole photo with the crop over it; the parts outside are darkened.</p>
 <figure><img src="images/crop.png" alt="Cropping"><figcaption>Cropping, with the Thirds grid to help place horse and rider.</figcaption></figure>
@@ -1229,7 +1229,7 @@ a { color:#1f5fa8; }
 <table>
 <tr><th>Menu</th><th>Items</th></tr>
 <tr><td>Show</td><td>All photos; Flagged; Rejected; Last import; Projects &rarr;; Albums &rarr;; Rating filter &rarr;; Find duplicates</td></tr>
-<tr><td>Selection</td><td>Rating &rarr;; Colour label &rarr;; Flag / unflag; Reject; Caption and keywords...; Date and place...; Select all; Clear selection; Copy adjustments; Paste adjustments; Apply preset &rarr; (Styles &rarr;, then your presets); Rotate and flip &rarr; (Left; Right; Flip horizontally; Flip vertically); Compare; Slideshow; Export...; Export as library...; Print...; Show on map; Stack frames...; Combine photos...; Layer photos; Remove from library...</td></tr>
+<tr><td>Selection</td><td>Rating &rarr;; Colour label &rarr;; Flag / unflag; Reject; Caption and keywords...; Date and place...; Select all; Clear selection; Copy adjustments; Paste adjustments; Apply preset &rarr; (Styles &rarr;, then your presets); Rotate and flip &rarr; (Left; Right; Flip horizontally; Flip vertically); Compare; Slideshow; Export...; Export as library...; Print...; Show on map; Stack frames...; Combine photos...; Overlay photo; Remove from library...</td></tr>
 <tr><td>Album</td><td>New album from selection &rarr;; Add selection to &rarr;; Remove from this album; New smart album...</td></tr>
 <tr><td>Versions and stacks</td><td>Duplicate version; New version from original; Stack; Unstack; Make the pick; Open or close stack; Auto-stack, seconds apart &rarr;</td></tr>
 <tr><td>Thumbnail size</td><td>Small; Medium; Large</td></tr>

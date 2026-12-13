@@ -48,18 +48,18 @@ layer_job *layer_start (const recipe *base, int fw, int fh, int cw, int ch, char
   int uw, uh, ow, oh, side;
   if (!recipe_layer_shown (base) || cw <= 0 || ch <= 0)
     {
-      snprintf (err, en, "No layer");
+      snprintf (err, en, "No overlay");
       return NULL;
     }
   if (!(j = calloc (1, sizeof *j)) || !(s = malloc (sizeof *s)))
     {
       free (j);
-      snprintf (err, en, "Not enough memory for the layer");
+      snprintf (err, en, "Not enough memory for the overlay");
       return NULL;
     }
   if (layer_resolve (base->layer.id, s))
     {
-      snprintf (err, en, "The layer's photo isn't in the library");
+      snprintf (err, en, "The overlay's photo isn't in the library");
       free (s);
       free (j);
       return NULL;
@@ -102,7 +102,7 @@ int layer_step (layer_job *j, int rows)
 {
   int r = export_step (j->e, rows);
   if (r < 0)
-    snprintf (j->err, sizeof j->err, "The layer: %s", export_error (j->e));
+    snprintf (j->err, sizeof j->err, "The overlay: %s", export_error (j->e));
   return r;
 }
 
@@ -183,7 +183,7 @@ int layer_make (const recipe *base, int fw, int fh, int cw, int ch, layer_canvas
     ;
   if (r < 0 || layer_take (j, c))
     {
-      snprintf (err, en, "%s", r < 0 ? layer_error (j) : "Not enough memory for the layer");
+      snprintf (err, en, "%s", r < 0 ? layer_error (j) : "Not enough memory for the overlay");
       layer_free (j);
       return -1;
     }

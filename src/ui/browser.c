@@ -856,8 +856,8 @@ void browser_compare (void)
   viewer_compare_pair (i, i + 1 < n ? i + 1 : i - 1);
 }
 
-/* Layer photos: the two selected, the one clicked last laid over the
-   other, which opens in the Viewer with it (its Layer group). */
+/* Overlay photo: the two selected, the one clicked last laid over the
+   other, which opens in the Viewer with it (its Overlay group). */
 void browser_layer (void)
 {
   int i, a = -1, b = -1, k = 0, under, over;

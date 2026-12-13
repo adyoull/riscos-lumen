@@ -2,16 +2,18 @@
 
 ## 0.0.47 (not released yet)
 
-- A live layer (Selection > Layer photos): another photo in the library
-  laid over the one in the Viewer as it's edited, as Combine does once:
-  the one clicked last goes on top. The Viewer's new Layer group names it
-  and has Blend (Screen, Add, Lighten, Subtract, Multiply, Divide) and
-  Opacity, with Hide/Show and Remove. Each photo keeps its own
-  adjustments; the layer is laid over the finished picture (in sRGB, as
+- A live overlay (Selection > Overlay photo): another photo in the
+  library laid over the one in the Viewer as it's edited, as Combine does
+  once: the one clicked last goes on top. The Viewer's new Overlay group
+  names it and has Blend (Screen, Add, Lighten, Subtract, Multiply,
+  Divide) and Opacity, with Hide/Show and Remove. Each photo keeps its own
+  adjustments; the overlay is laid over the finished picture (in sRGB, as
   a paint program does), centred on the photo before its geometry, so a
-  crop or a turn takes it along. It's kept in the recipe ("layer id=
+  crop or a turn takes it along. It's kept in the recipe ("overlay id=
   mode= opacity="), and the Viewer, 100%, the loupe, exports, prints and
-  thumbnails all have it. layer.c; export's EXPORT_MEMORY.
+  thumbnails all have it. (Called Overlay, not Layer, so it isn't taken
+  for the Layers button's painted adjustments.) layer.c; export's
+  EXPORT_MEMORY.
 - Combine photos: Subtract, Multiply and Divide too.
 - FITS Stretch: Protect (0-100; 0 the auto-stretch as before): above 0
   an arcsinh stretch, nearly straight just above the sky and bending over

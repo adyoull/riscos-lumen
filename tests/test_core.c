@@ -569,15 +569,17 @@ static void test_layer (void)
   int mode;
   recipe_default (&r);
   CHECK (!recipe_layer_shown (&r), "layer: none by default");
-  recipe_parse (&r, "layer id=1234 mode=multiply opacity=55\n");
+  recipe_parse (&r, "overlay id=1234 mode=multiply opacity=55\n");
   CHECK (r.layer.on && r.layer.id == 1234 && r.v[P_LAYER_MODE] == BLEND_MULTIPLY && fabsf (r.v[P_LAYER_OPACITY] - 55) < 0.01f
          && recipe_layer_shown (&r) && !recipe_is_default (&r), "layer: read from the recipe");
   recipe_format (&r, text, sizeof text);
   recipe_parse (&r2, text);
-  CHECK (strstr (text, "layer id=1234 mode=multiply opacity=55") && recipe_equal (&r, &r2), "layer: written and read back the same");
+  CHECK (strstr (text, "overlay id=1234 mode=multiply opacity=55") && recipe_equal (&r, &r2), "layer: written and read back the same");
   r2.layer.off = 1;
   CHECK (!recipe_equal (&r, &r2) && !recipe_layer_shown (&r2), "layer: switched off, kept but not shown");
-  recipe_parse (&r2, "layer mode=add\n");
+  recipe_parse (&r2, "layer id=99 mode=add opacity=40\n");
+  CHECK (r2.layer.on && r2.layer.id == 99 && r2.v[P_LAYER_MODE] == BLEND_ADD, "layer: a test build's \"layer\" line still read");
+  recipe_parse (&r2, "overlay mode=add\n");
   CHECK (!r2.layer.on, "layer: no photo, no layer");
   /* Blending, as Combine's; opacity part of the way. */
   {
@@ -664,7 +666,7 @@ static void test_layer (void)
     o.format = EXPORT_PNG;
     p (out, "Layer/out-none.png");
     err[0] = 0;
-    CHECK (!export_start (a, 40, 30, 1, &r, out, &o, err, sizeof err) && strstr (err, "layer"), "layer: its photo missing, the export says why");
+    CHECK (!export_start (a, 40, 30, 1, &r, out, &o, err, sizeof err) && strstr (err, "overlay"), "layer: its photo missing, the export says why");
   }
   layer_set_resolver (NULL, NULL);
 }

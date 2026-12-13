@@ -1031,7 +1031,7 @@ static int thumb_finish (thumbgen *tg, int r, const char *recipe_text, const cha
    laid over it, at the same scale. Said in a line added to the recipe
    text the thumbnail is finished with (thumb_finish_, maybe on a worker,
    where the catalogue can't be asked):
-     layerthumb bw=4032 bh=3024 lw=4032 lh=3024 path=<its thumbnail>
+     overlaythumb bw=4032 bh=3024 lw=4032 lh=3024 path=<its thumbnail>
    bw x bh this photo upright at full size, lw x lh the layer's photo as
    shown (its crop and all) at full size. */
 static void thumb_layer_line (library *l, cat_id v, char *recipe_text, size_t rn)
@@ -1043,7 +1043,7 @@ static void thumb_layer_line (library *l, cat_id v, char *recipe_text, size_t rn
   fsys_entry fe;
   size_t used;
   int lw, lh, uw, uh;
-  if (!strstr (recipe_text, "layer "))
+  if (!strstr (recipe_text, "overlay "))
     return;
   recipe_parse (&r, recipe_text);
   if (!recipe_layer_shown (&r) || cat_get_details (l->db, v, &d) || resolve_layer (l, r.layer.id, &ls))
@@ -1057,21 +1057,21 @@ static void thumb_layer_line (library *l, cat_id v, char *recipe_text, size_t rn
   used = strlen (recipe_text);
   if (used && recipe_text[used - 1] != '\n' && used + 1 < rn)
     recipe_text[used++] = '\n', recipe_text[used] = 0;
-  snprintf (recipe_text + used, rn - used, "layerthumb bw=%d bh=%d lw=%d lh=%d path=%s\n",
+  snprintf (recipe_text + used, rn - used, "overlaythumb bw=%d bh=%d lw=%d lh=%d path=%s\n",
             d.orientation >= 5 ? d.height : d.width, d.orientation >= 5 ? d.width : d.height, lw, lh, path);
 }
 
 /* The layer's canvas for a thumbnail img (upright, before geometry), from
-   the layerthumb line; 0, or -1 if there's none. */
+   the overlaythumb line; 0, or -1 if there's none. */
 static int thumb_layer_canvas (const char *recipe_text, const recipe *r, const rgb_image *img, layer_canvas *c)
 {
-  const char *ln = strstr (recipe_text, "layerthumb ");
+  const char *ln = strstr (recipe_text, "overlaythumb ");
   int bw = 0, bh = 0, lw = 0, lh = 0, tw, th, ok;
   char path[1100], e[200];
   const char *pp;
   rgb_image t;
   double sc;
-  if (!ln || sscanf (ln, "layerthumb bw=%d bh=%d lw=%d lh=%d", &bw, &bh, &lw, &lh) != 4 || bw <= 0 || bh <= 0
+  if (!ln || sscanf (ln, "overlaythumb bw=%d bh=%d lw=%d lh=%d", &bw, &bh, &lw, &lh) != 4 || bw <= 0 || bh <= 0
       || !(pp = strstr (ln, " path=")))
     return -1;
   snprintf (path, sizeof path, "%s", pp + 6);

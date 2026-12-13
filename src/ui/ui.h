@@ -269,10 +269,10 @@ void viewer_show (int index);
    to start with), live (layer.h); 0 takes it away. */
 void viewer_set_layer (long long id);
 long long viewer_layer_id (void);      /* 0 for none (for the tests) */
-const char *viewer_layer_line (void);  /* the Layer group's line (for the tests) */
+const char *viewer_layer_line (void);  /* the Overlay group's line (for the tests) */
 unsigned viewer_full_pixel (int x, int y);
 unsigned viewer_zoom_pixel (int x, int y);   /* the same at 100% (photo pixels) */   /* the finished picture's &BBGGRR (tests; &FFFFFFFF if not finished) */
-/* Layer photos: the two selected, the one clicked last over the other. */
+/* Overlay photo: the two selected, the one clicked last over the other. */
 void browser_layer (void);
 void viewer_open_window (int *block);
 void viewer_place (int *block);        /* inside the main window */

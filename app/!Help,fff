@@ -1,4 +1,4 @@
-Lumen 0.0.47 (13 Dec 2026, test build 5)
+Lumen 0.0.47 (13 Dec 2026, test build 6)
 ========================================
 Copyright (c) 2026 Andrew Youll. Released under the MIT licence: see
 !Lumen.Licences.Lumen.
@@ -60,12 +60,12 @@ usual choice), Add, Lighten, Subtract, Multiply or Divide. The result
 is a PNG beside the first, the first's size (a second of a slightly
 different size is centred), and comes into the library.
 
-Layers: the same live. Select two photos, clicking last the one to go
-on top, and choose Selection > Layer photos. The other opens in the
-Viewer with it laid over, and a Layer group: Blend (Screen, Add,
+Overlays: the same live. Select two photos, clicking last the one to go
+on top, and choose Selection > Overlay photo. The other opens in the
+Viewer with it laid over, and an Overlay group: Blend (Screen, Add,
 Lighten, Subtract, Multiply, Divide) and Opacity, with Hide and Remove.
 Each photo keeps its own adjustments; exports, prints and thumbnails
-have the layer too.
+have the overlay too.
 
 FITS Stretch: Protect above 0 is an arcsinh stretch that keeps a bright
 nebula core from going white (about 50 for a DWARF's); Linked stretches

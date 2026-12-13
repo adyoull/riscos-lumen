@@ -671,7 +671,7 @@ static int group_shown (int g)
   if (recipe_groups[g].first == P_FITS_AMOUNT && !photo_is_fits)
     return 0;
   if (recipe_groups[g].first == P_LAYER_MODE && !current.layer.on)
-    return 0;                          /* only with a layer (Layer photos, in the Browser) */
+    return 0;                          /* only with an overlay (Overlay photo, in the Browser) */
   return recipe_groups[g].panel && !(retouching && brushing);
 }
 
@@ -1700,7 +1700,7 @@ static int lay_geo (void)
       if (!lgeo || !lgeo_half)
         {
           lgeo_free ();
-          snprintf (lay_err, sizeof lay_err, "Not enough memory to show the layer");
+          snprintf (lay_err, sizeof lay_err, "Not enough memory to show the overlay");
           return -1;
         }
       mt_bands (lgeo_half_band, NULL, 0, ghh, 8);
@@ -1764,7 +1764,7 @@ static void lay_idle (unsigned deadline)
   else if (layer_take (lay_job, &lay_full) || layer_canvas_scale (&lay_full, hw, hh, &lay_half))
     {
       layer_canvas_free (&lay_full);
-      snprintf (lay_err, sizeof lay_err, "Not enough memory to show the layer");
+      snprintf (lay_err, sizeof lay_err, "Not enough memory to show the overlay");
     }
   layer_free (lay_job);
   lay_job = NULL;
@@ -1780,7 +1780,7 @@ static const char *lay_mode_name (int m)
   return m >= 0 && m < BLEND_MODES ? names[m] : "";
 }
 
-/* The Layer group's line: which photo is over this one, or why not. */
+/* The Overlay group's line: which photo is over this one, or why not. */
 static void lay_line (char *b, size_t n)
 {
   cat_details d;
@@ -1790,7 +1790,7 @@ static void lay_line (char *b, size_t n)
   if (lay_err[0])
     snprintf (b, n, "%s", lay_err);
   else if (lay_job)
-    snprintf (b, n, "Making the layer: %s...", name);
+    snprintf (b, n, "Making the overlay: %s...", name);
   else
     snprintf (b, n, "Over it: %s%s", name, current.layer.off ? " (hidden)" : "");
 }
@@ -3522,7 +3522,7 @@ void viewer_set_layer (long long id)
     return;
   if (id > 0 && id == item.id)
     {
-      app_report ("A photo can't be a layer over itself. Choose another one.");
+      app_report ("A photo can't be laid over itself. Choose another one.");
       return;
     }
   if (id > 0)

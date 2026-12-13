@@ -461,7 +461,7 @@ static menu *build_window_menu (void)
       set_item (selm, SEL_MAP, 0, "Show on map", 0, -1, nsel == 0);
       set_item (selm, SEL_STACK, 0, "Stack frames...", 0, -1, nsel < 2);
       set_item (selm, SEL_COMBINE, 0, "Combine photos...", 0, -1, nsel != 2);
-      set_item (selm, SEL_LAYER, 0, "Layer photos", MF_DOTTED, -1, nsel != 2);
+      set_item (selm, SEL_LAYER, 0, "Overlay photo", MF_DOTTED, -1, nsel != 2);
       set_item (selm, SEL_REMOVE, 1, "Remove from library... Delete", 0, -1, nsel == 0);
     }
 
@@ -1994,8 +1994,8 @@ const char *menus_help (int window, int icon)
           return "Combines the two selected photos into one new picture: the second laid over the first with Screen, Add, "
                  "Lighten, Subtract, Multiply or Divide, as a starless picture and its stars are put back together.";
         if (c[1] == SEL_LAYER)
-          return "Lays the photo you selected last over the other, live, in the Viewer: its Layer group chooses the blend "
-                 "and opacity, and each photo keeps its own adjustments. Exports and prints have the layer too.";
+          return "Lays the photo you selected last over the other, live, in the Viewer: its Overlay group chooses the "
+                 "blend and opacity, and each photo keeps its own adjustments. Exports and prints have the overlay too.";
         if (c[1] == SEL_STACK)
           return "Stacks the selected raw files or FITS frames of the night sky into one picture: lined up by their stars, dark "
                  "frames taken away, and averaged, leaving out satellites, planes and hot pixels. Select two or more.";

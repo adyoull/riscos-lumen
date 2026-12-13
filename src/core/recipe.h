@@ -198,7 +198,8 @@ typedef struct
   char type;                           /* 'r' rectilinear, 'f' fisheye... (lensdb.py) */
 } recipe_lens;
 
-/* A layer: another photo in the library laid over this one, live, as
+/* An overlay (the user sees "Overlay"; "layer" in the code): another
+   photo in the library laid over this one, live, as
    Combine does (combine.h) but kept in the recipe and shown as it's
    edited. The other photo is used as Lumen shows it (its own recipe), at
    the same scale as this one, centred on this photo upright (before its
@@ -206,7 +207,7 @@ typedef struct
    with this photo's finished picture (after all its adjustments) by mode
    (BLEND_*, v[P_LAYER_MODE]), opacity 0-100 (v[P_LAYER_OPACITY]). Text
    form, one line (the two parameters written in it, not as a group's):
-     layer id=1234 mode=screen opacity=100       (off=1: there, not shown)
+     overlay id=1234 mode=screen opacity=100     (off=1: there, not shown)
    id is the other version's in the library (catalog.h). */
 enum { BLEND_SCREEN, BLEND_ADD, BLEND_LIGHTEN, BLEND_SUBTRACT, BLEND_MULTIPLY, BLEND_DIVIDE, BLEND_MODES };
 extern const char *const recipe_blend_keys[BLEND_MODES];   /* "screen", "add"... */

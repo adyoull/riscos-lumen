@@ -763,7 +763,7 @@ static int take_layer (exporter *e)
   layer_canvas c;
   if (layer_take (e->lj, &c))
     {
-      snprintf (e->err, sizeof e->err, "Not enough memory for the layer");
+      snprintf (e->err, sizeof e->err, "Not enough memory for the overlay");
       return -1;
     }
   layer_free (e->lj);
@@ -840,7 +840,7 @@ int export_step (exporter *e, int rows)
             layer_canvas c;
             if (layer_canvas_scale (&e->lc, e->img.w, e->img.h, &c))
               {
-                snprintf (e->err, sizeof e->err, "Not enough memory for the layer");
+                snprintf (e->err, sizeof e->err, "Not enough memory for the overlay");
                 return e->done = -1;
               }
             layer_canvas_free (&e->lc);
@@ -906,7 +906,7 @@ int export_step (exporter *e, int rows)
       e->lin = malloc ((size_t) e->g.ow * (e->band + 2 * e->margin) * 6);
       if (e->lc.px && !(e->llin = malloc ((size_t) e->g.ow * e->band * 6)))
         {
-          snprintf (e->err, sizeof e->err, "Not enough memory for the layer");
+          snprintf (e->err, sizeof e->err, "Not enough memory for the overlay");
           return e->done = -1;
         }
       if (e->out16)
