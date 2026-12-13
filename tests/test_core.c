@@ -452,7 +452,8 @@ static unsigned char *read_rgb_png (const char *path, int *w, int *h)
 static void test_combine (void)
 {
   static const unsigned char grey[3] = { 100, 100, 100 }, over[3] = { 100, 0, 255 };
-  static const unsigned char want[BLEND_MODES][3] = { { 161, 100, 255 }, { 200, 100, 255 }, { 100, 100, 255 } };
+  static const unsigned char want[BLEND_MODES][3] = { { 161, 100, 255 }, { 200, 100, 255 }, { 100, 100, 255 },
+                                                       { 0, 100, 0 }, { 39, 0, 100 }, { 255, 255, 100 } };
   char a[1024], b[1024], out[1024], err[300];
   unsigned char px[3] = { 200, 10, 0 }, ov[3] = { 100, 250, 0 };
   int mode;
@@ -465,6 +466,15 @@ static void test_combine (void)
   px[0] = 200; px[1] = 10;
   combine_blend (px, ov, 1, BLEND_LIGHTEN);
   CHECK (px[0] == 200 && px[1] == 250, "combine: Lighten, the lighter of each colour");
+  px[0] = 200; px[1] = 10; px[2] = 0;
+  combine_blend (px, ov, 1, BLEND_SUBTRACT);
+  CHECK (px[0] == 100 && px[1] == 0 && px[2] == 0, "combine: Subtract, a - b to black");
+  px[0] = 200; px[1] = 10; px[2] = 0;
+  combine_blend (px, ov, 1, BLEND_MULTIPLY);
+  CHECK (px[0] == 78 && px[1] == 10 && px[2] == 0, "combine: Multiply, a b");
+  px[0] = 50; px[1] = 10; px[2] = 0;
+  combine_blend (px, ov, 1, BLEND_DIVIDE);
+  CHECK (px[0] == 128 && px[1] == 10 && px[2] == 0, "combine: Divide, a / b to white; 0 / 0 black");
   p (a, "Combine");
   fsys_mkdirs (a);
   p (a, "Combine/base.png");
@@ -3102,16 +3112,16 @@ static void test_fits (void)
     moon_full = b.rgb ? b.rgb[(24 * 64 + 32) * 3] : -1;
     sky_full = b.rgb ? b.rgb[(2 * 64 + 2) * 3] : -1;
     free (b.rgb);
-    thumbgen_set_fits_stretch (10, 0);
+    thumbgen_set_fits_stretch (10, 0, 0);
     fits_decode (path2, 1 << 30, &b, err, sizeof err);
     moon_less = b.rgb ? b.rgb[(24 * 64 + 32) * 3] : -1;
     sky_less = b.rgb ? b.rgb[(2 * 64 + 2) * 3] : -1;
     free (b.rgb);
-    thumbgen_set_fits_stretch (100, 100);
+    thumbgen_set_fits_stretch (100, 100, 0);
     fits_decode (path2, 1 << 30, &b, err, sizeof err);
     sky_dark = b.rgb ? b.rgb[(2 * 64 + 2) * 3] : -1;
     free (b.rgb);
-    thumbgen_set_fits_stretch (100, 0);
+    thumbgen_set_fits_stretch (100, 0, 0);
     CHECK (moon_full >= 250 && moon_less < 235 && moon_less > sky_less + 100,
            "fits stretch: the Moon blown out by the auto-stretch, not with less (Amount 10)");
     CHECK (sky_less < sky_full && sky_dark < sky_full, "fits stretch: less, or the black point higher: a darker sky");
@@ -3161,9 +3171,9 @@ static void test_fits (void)
       fits_linear fl = { 0, 0, 0, NULL, { 0, { 0 }, { 0 } } };
       rgb_image direct = { 0, 0, NULL }, again = { 0, 0, NULL }, first = { 0, 0, NULL };
       int r2;
-      thumbgen_set_fits_stretch (40, 30);
+      thumbgen_set_fits_stretch (40, 30, 0);
       tg2 = thumbgen_start (path2, NULL, 300, 6, err, sizeof err);
-      thumbgen_set_fits_stretch (100, 0);
+      thumbgen_set_fits_stretch (100, 0, 0);
       while (tg2 && (r2 = thumbgen_step (tg2, 64)) == 0)
         ;
       if (tg2)
@@ -3175,7 +3185,7 @@ static void test_fits (void)
       CHECK (tg2 && thumbgen_take (tg2, &first) == 0 && thumbgen_take_fits (tg2, &fl) == 0 && fl.px && fl.w == 300
              && fl.h == 90, "fits: the linear picture handed over with the stretched one");
       thumbgen_free (tg2);
-      CHECK (fl.px && thumbgen_fits_render (&fl, 40, 30, &again) == 0 && direct.rgb && again.w == direct.w
+      CHECK (fl.px && thumbgen_fits_render (&fl, 40, 30, 0, &again) == 0 && direct.rgb && again.w == direct.w
              && again.h == direct.h && direct.w == 90 && !memcmp (again.rgb, direct.rgb, (size_t) direct.w * direct.h * 3),
              "fits: stretched again from what was read, turned, the same as read with that stretch");
       CHECK (first.rgb && again.rgb && memcmp (again.rgb, first.rgb, (size_t) first.w * first.h * 3),

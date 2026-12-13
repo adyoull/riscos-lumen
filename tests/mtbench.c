@@ -586,7 +586,7 @@ static void fits_one (const char *path, const char *outdir, int k)
       t[pass][0] = now_s () - t0;
       /* the stretch changed: made again, to linear, the half-size copy, the H&S map */
       t0 = now_s ();
-      thumbgen_fits_render16 (&fl, 140, 10, &img);
+      thumbgen_fits_render16 (&fl, 140, 10, 0, &img);
       w = img.w; h = img.h; hw = w / 2; hh = h / 2;
       lin = malloc ((size_t) w * h * 6);
       hl = malloc ((size_t) hw * hh * 6);

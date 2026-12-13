@@ -18,6 +18,11 @@
               black sky leave the rest as it was. The usual choice.
      Add      a + b (to white): brighter, the stars' cores harder.
      Lighten  the lighter of the two, each colour on its own.
+     Subtract a - b (to black): the second taken from the first, as a
+              gradient or a glow is.
+     Multiply a b: darkens; white leaves it as it was, as a mask does.
+     Divide   a / b (to white): white leaves it as it was, darker
+              brightens; the second's black leaves white.
    It's saved as a PNG (lossless). It works a little at a time: each
    photo is exported (export.h) to a file beside the result, then the
    two are read a row at a time and blended, so neither need be held
@@ -27,7 +32,7 @@
 #include <stddef.h>
 #include "recipe.h"
 
-enum { BLEND_SCREEN, BLEND_ADD, BLEND_LIGHTEN, BLEND_MODES };
+enum { BLEND_SCREEN, BLEND_ADD, BLEND_LIGHTEN, BLEND_SUBTRACT, BLEND_MULTIPLY, BLEND_DIVIDE, BLEND_MODES };
 
 /* A photo to combine: its file, stored size, orientation (EXIF) and
    adjustments, as the library has them. */

@@ -349,7 +349,7 @@ struct thumbgen
   fits_reader *fits;
   uint16_t *row16;
   fits_stats fstats;
-  float famount, fblack;
+  float famount, fblack, fprotect;
   /* The copy being made in the scratch cache as it's read (rawjob.h) */
   FILE *tee;
   char tee_tmp[1100], tee_src[1024];
@@ -1248,13 +1248,14 @@ static void flatten (unsigned char *row, int w)
 /* A FITS picture: its header, the stretch for the screen, then a row at
    a time (a colour mosaic read 2 x 2 to a pixel when it's shown at half
    size or less). */
-static float fits_amount = 100, fits_black = 0;
+static float fits_amount = 100, fits_black = 0, fits_protect = 0;
 #define FITS_LINEAR_MAX (4 * 1024 * 1024)   /* pixels: bigger at full size is stretched as read */
 
-void thumbgen_set_fits_stretch (float amount, float black)
+void thumbgen_set_fits_stretch (float amount, float black, float protect)
 {
   fits_amount = amount;
   fits_black = black;
+  fits_protect = protect;
 }
 
 static int start_fits (thumbgen *t, const char *src)
@@ -1304,6 +1305,7 @@ static int start_fits (thumbgen *t, const char *src)
   fits_reader_stats (t->fits, &t->fstats);
   t->famount = fits_amount;
   t->fblack = fits_black;
+  t->fprotect = fits_protect;
   fits_reader_size (t->fits, &w, &hh);
   if (scaler_init (&t->sc, w, hh, t->max_side))
     {
@@ -1322,7 +1324,7 @@ static int start_fits (thumbgen *t, const char *src)
           t->flut = malloc (sizeof *t->flut * 3);
           ok = t->row16 && t->flut && go_deep (t) == 0;
           if (ok)
-            fits_stretch_lut16 (&t->fstats, fits_amount / 100.0, fits_black / 100.0, t->flut);
+            fits_stretch_lut16 (&t->fstats, fits_amount / 100.0, fits_black / 100.0, fits_protect / 100.0, t->flut);
         }
       else
         ok = t->row16 && scaler_use16 (&t->sc) == 0;
@@ -1335,7 +1337,7 @@ static int start_fits (thumbgen *t, const char *src)
          made smaller as floats and stretched when done, the floats kept
          (thumbgen_take_fits) to stretch again. */
       t->rowfl = malloc ((size_t) w * 3 * sizeof *t->rowfl);
-      fits_stretch_make (&t->fstats, fits_amount / 100.0, fits_black / 100.0, &t->fst);
+      fits_stretch_make (&t->fstats, fits_amount / 100.0, fits_black / 100.0, fits_protect / 100.0, &t->fst);
       t->fbig = t->sc.tw == w && t->sc.th == hh && (long long) w * hh > FITS_LINEAR_MAX;
       ok = t->rowfl && (t->fbig ? go_deep (t) == 0 : scaler_usef (&t->sc) == 0);
       t->deep = 1;
@@ -1344,7 +1346,7 @@ static int start_fits (thumbgen *t, const char *src)
     {
       /* A big picture at its full size (100%, export): stretched as it is
          read, without a second copy at 16 bits. */
-      fits_reader_set_stretch (t->fits, fits_amount / 100.0, fits_black / 100.0);
+      fits_reader_set_stretch (t->fits, fits_amount / 100.0, fits_black / 100.0, fits_protect / 100.0);
       t->row = malloc ((size_t) w * 4);
       ok = t->row != NULL;
     }
@@ -1407,14 +1409,14 @@ static int step_fits (thumbgen *t, int rows)
 }
 
 /* The picture stretched: out16 (n pixels) through the stretch into rgb. */
-static int fits_stretch_into (const fits_stats *st, float amount, float black, const uint16_t *px, size_t n,
+static int fits_stretch_into (const fits_stats *st, float amount, float black, float protect, const uint16_t *px, size_t n,
                               unsigned char *rgb)
 {
   unsigned char (*lut)[65536] = malloc (3 * 65536);
   size_t i;
   if (!lut)
     return -1;
-  fits_stretch_lut (st, amount / 100.0, black / 100.0, lut);
+  fits_stretch_lut (st, amount / 100.0, black / 100.0, protect / 100.0, lut);
   for (i = 0; i < n; i++, px += 3, rgb += 3)
     {
       rgb[0] = lut[0][px[0]];
@@ -1443,7 +1445,7 @@ static void stretch_band (void *arg, int y0, int y1, int slot)
   fits_stretch_rowf (j->st, j->in + o, j->out + o, (size_t) (y1 - y0) * j->w);
 }
 
-int thumbgen_fits_render16 (const fits_linear *fl, float amount, float black, rgb16_image *img)
+int thumbgen_fits_render16 (const fits_linear *fl, float amount, float black, float protect, rgb16_image *img)
 {
   fits_stretch st;
   size_t n = (size_t) fl->w * fl->h;
@@ -1452,7 +1454,7 @@ int thumbgen_fits_render16 (const fits_linear *fl, float amount, float black, rg
   img->rgb = malloc (n * 3 * sizeof *img->rgb);
   if (!img->rgb)
     return -1;
-  fits_stretch_make (&fl->st, amount / 100.0, black / 100.0, &st);
+  fits_stretch_make (&fl->st, amount / 100.0, black / 100.0, protect / 100.0, &st);
   {
     stretch_job j = { &st, fl->px, img->rgb, fl->w };
     mt_bands (stretch_band, &j, 0, fl->h, 8);   /* on every core (mt.h) */
@@ -1490,11 +1492,11 @@ int thumbgen_take_fits (thumbgen *t, fits_linear *fl)
   return 0;
 }
 
-int thumbgen_fits_render (const fits_linear *fl, float amount, float black, rgb_image *img)
+int thumbgen_fits_render (const fits_linear *fl, float amount, float black, float protect, rgb_image *img)
 {
   rgb16_image i16;
   size_t n = (size_t) fl->w * fl->h;
-  if (thumbgen_fits_render16 (fl, amount, black, &i16))
+  if (thumbgen_fits_render16 (fl, amount, black, protect, &i16))
     return -1;
   img->w = i16.w;
   img->h = i16.h;
@@ -1717,7 +1719,7 @@ static int finish_deep (thumbgen *t)
           seterr (t, "Not enough memory to stretch the FITS picture");
           return -1;
         }
-      fits_stretch_lut16 (&t->fstats, t->famount / 100.0, t->fblack / 100.0, lut);
+      fits_stretch_lut16 (&t->fstats, t->famount / 100.0, t->fblack / 100.0, t->fprotect / 100.0, lut);
       for (i = 0; i < n; i++)
         {
           im.rgb[3 * i] = lut[0][t->sc.out16[3 * i]];
@@ -1821,7 +1823,7 @@ int thumbgen_step (thumbgen *t, int rows)
   if (t->deep)
     return t->done = finish_deep (t);
   if (t->format == IMG_FITS && t->sc.out16
-      && fits_stretch_into (&t->fstats, t->famount, t->fblack, t->sc.out16, (size_t) t->sc.tw * t->sc.th, t->sc.out))
+      && fits_stretch_into (&t->fstats, t->famount, t->fblack, t->fprotect, t->sc.out16, (size_t) t->sc.tw * t->sc.th, t->sc.out))
     {
       seterr (t, "Not enough memory to stretch the FITS picture");
       return t->done = -1;

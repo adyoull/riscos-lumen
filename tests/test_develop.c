@@ -3362,7 +3362,7 @@ static void test_simd (void)
           seed = seed * 1103515245u + 12345u;
           fl[i] = (float) ((seed >> 8) & 0xFFFF) / 65535.0f * 0.2f;
         }
-      fits_stretch_make (&st, 1, 0, &fs);
+      fits_stretch_make (&st, 1, 0, 0, &fs);
       simd_force (0);
       fits_stretch_rowf (&fs, fl, o1, (size_t) W * H);
       simd_force (1);

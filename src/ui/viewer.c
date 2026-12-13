@@ -206,7 +206,7 @@ static int photo_raw;                  /* a camera raw file: its full size is re
 static cat_id photo_original;          /* its original (for its preview, library.h) */
 static int photo_is_raw;               /* the original is read by a plug-in (a camera raw or HEIF photo) */
 static int photo_is_fits;              /* a FITS picture: the Stretch group */
-static float loaded_amount = 100, loaded_black;   /* the stretch it was read with */
+static float loaded_amount = 100, loaded_black, loaded_protect;   /* the stretch it was read with */
 /* A FITS picture as read, before its stretch: the stretch changed is made
    from this, not by reading the file again. */
 static fits_linear vfits;
@@ -419,9 +419,9 @@ static thumbgen *start_full (char *e, size_t en)
   thumbgen *t;
   rawjob_set_raw_noise (loaded_noise);
   rawjob_set_raw_quality (1);
-  thumbgen_set_fits_stretch (loaded_amount, loaded_black);
+  thumbgen_set_fits_stretch (loaded_amount, loaded_black, loaded_protect);
   t = thumbgen_start_ex (photo_path, NULL, 1 << 30, photo_orientation, THUMBGEN_DEEP, e, en);
-  thumbgen_set_fits_stretch (100, 0);
+  thumbgen_set_fits_stretch (100, 0, 0);
   rawjob_set_raw_quality (0);
   rawjob_set_raw_noise (0);
   return t;
@@ -678,18 +678,20 @@ static int param_hidden (int p)
   if (p == P_LENS_VIG)
     return !current.lens.on || !current.lens.vig;
   return recipe_params[p].hidden || (p == P_NOISE_RAW && !raw_nr_photo ())
-         || ((p == P_FITS_AMOUNT || p == P_FITS_BLACK) && !photo_is_fits);
+         || (p >= P_FITS_AMOUNT && p <= P_FITS_PROTECT && !photo_is_fits);
 }
 
 /* The FITS picture's stretch has changed since it was read. */
 static int stretch_changed (void)
 {
-  return photo_is_fits && (current.v[P_FITS_AMOUNT] != loaded_amount || current.v[P_FITS_BLACK] != loaded_black);
+  return photo_is_fits && (current.v[P_FITS_AMOUNT] != loaded_amount || current.v[P_FITS_BLACK] != loaded_black
+                          || current.v[P_FITS_PROTECT] != loaded_protect);
 }
 
 static int stretch_default (void)
 {
-  return !photo_is_fits || (loaded_amount == recipe_params[P_FITS_AMOUNT].def && loaded_black == recipe_params[P_FITS_BLACK].def);
+  return !photo_is_fits || (loaded_amount == recipe_params[P_FITS_AMOUNT].def && loaded_black == recipe_params[P_FITS_BLACK].def
+                            && loaded_protect == recipe_params[P_FITS_PROTECT].def);
 }
 
 /* Lens Correction: two lines (the lens, and what it's for) above its sliders. */
@@ -2147,7 +2149,7 @@ static void refresh (int full)
       return;
     }
   /* A FITS picture's stretch changed: read again, stretched so. */
-  if (stretch_changed () && dragging != P_FITS_AMOUNT && dragging != P_FITS_BLACK)
+  if (stretch_changed () && dragging != P_FITS_AMOUNT && dragging != P_FITS_BLACK && dragging != P_FITS_PROTECT)
     {
       redevelop ();
       return;
@@ -2471,13 +2473,14 @@ static thumbgen *open_proxy (const cat_details *d, char *e, size_t en)
   photo_is_fits = o.format == IMG_FITS;
   loaded_amount = photo_is_fits ? current.v[P_FITS_AMOUNT] : 100;
   loaded_black = photo_is_fits ? current.v[P_FITS_BLACK] : 0;
+  loaded_protect = photo_is_fits ? current.v[P_FITS_PROTECT] : 0;
   from_kept = 0;
   if (!stretch_default ())
     {
       /* Read with its own stretch (previews have the usual one). */
-      thumbgen_set_fits_stretch (loaded_amount, loaded_black);
+      thumbgen_set_fits_stretch (loaded_amount, loaded_black, loaded_protect);
       t = thumbgen_start_ex (d->path, NULL, PROXY_SIDE, d->orientation, THUMBGEN_DEEP, e, en);
-      thumbgen_set_fits_stretch (100, 0);
+      thumbgen_set_fits_stretch (100, 0, 0);
       thumbgen_hurry (t);
       return t;
     }
@@ -2520,11 +2523,12 @@ static int restretch (void)
 {
   rgb16_image img;
   if (!photo_is_fits || !vfits.px
-      || thumbgen_fits_render16 (&vfits, current.v[P_FITS_AMOUNT], current.v[P_FITS_BLACK], &img))
+      || thumbgen_fits_render16 (&vfits, current.v[P_FITS_AMOUNT], current.v[P_FITS_BLACK], current.v[P_FITS_PROTECT], &img))
     return -1;
   free_photo ();
   loaded_amount = current.v[P_FITS_AMOUNT];
   loaded_black = current.v[P_FITS_BLACK];
+  loaded_protect = current.v[P_FITS_PROTECT];
   err[0] = '\0';
   state = V_LOADING;
   if (proxy_from_image16 (&img, 0))
@@ -4022,7 +4026,7 @@ void viewer_drag_end (void)
         force_image ();                /* the straightening grid goes */
       if (!crop_mode || p < P_FIRST_GEOMETRY)
         commit ();
-      if (p == P_NOISE_RAW || p == P_FITS_AMOUNT || p == P_FITS_BLACK)
+      if (p == P_NOISE_RAW || p == P_FITS_AMOUNT || p == P_FITS_BLACK || p == P_FITS_PROTECT)
         {
           refresh (1);                 /* developed (or read) again with it */
           return;
@@ -4256,7 +4260,7 @@ static void draw_slider (int p, int ox, int oy)
   draw_rect (kx - 7, mid - 15, kx + 7, mid + 15, p == dragging ? COL_ACCENT : COL_KNOB);
   snprintf (value, sizeof value, "%s%.*f", current.v[p] > 0 && d->min < 0 ? "+" : "",
             d->decimals, (double) current.v[p]);
-  if ((p >= P_LENS_DIST && p <= P_LENS_VIG) || p == P_FITS_AMOUNT)
+  if ((p >= P_LENS_DIST && p <= P_LENS_VIG) || p == P_FITS_AMOUNT || p == P_FITS_PROTECT)
     snprintf (value, sizeof value, "%.0f%%", (double) current.v[p]);
   if (p == P_NOISE_RAW)
     {

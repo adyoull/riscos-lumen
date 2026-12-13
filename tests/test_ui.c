@@ -52,7 +52,7 @@
 #define TASK 0x1234
 
 static char work[512];
-static unsigned stack_icon_flags[16], comb_icon_flags[16], date_icon_flags[16];
+static unsigned stack_icon_flags[16], comb_icon_flags[32], date_icon_flags[16];
 static int nwindows, browser_block[23], viewer_block[23];
 static int vopened[8], vopen_calls, vclosed, drag_block[10], drag_calls, ptr_x, ptr_y, ptr_buttons, ptr_window = -1, ptr_icon = -1;
 static char *vtitle;
@@ -309,7 +309,7 @@ static const _kernel_oserror *wimp (int swi, int r[10])
         smart_icon_flags[b[1]] = (smart_icon_flags[b[1]] & ~(unsigned) b[3]) ^ (unsigned) b[2];
       if (b[0] == STACKW && b[1] >= 0 && b[1] < 16)
         stack_icon_flags[b[1]] = (stack_icon_flags[b[1]] & ~(unsigned) b[3]) ^ (unsigned) b[2];
-      if (b[0] == COMBW && b[1] >= 0 && b[1] < 16)
+      if (b[0] == COMBW && b[1] >= 0 && b[1] < 32)
         comb_icon_flags[b[1]] = (comb_icon_flags[b[1]] & ~(unsigned) b[3]) ^ (unsigned) b[2];
       if (b[0] == DATEW && b[1] >= 0 && b[1] < 16)
         date_icon_flags[b[1]] = (date_icon_flags[b[1]] & ~(unsigned) b[3]) ^ (unsigned) b[2];
@@ -342,7 +342,7 @@ static const _kernel_oserror *wimp (int swi, int r[10])
         }
       if (b[0] == COMBW)
         {
-          b[6] = b[1] >= 0 && b[1] < 16 ? (int) comb_icon_flags[b[1]] : 0;
+          b[6] = b[1] >= 0 && b[1] < 32 ? (int) comb_icon_flags[b[1]] : 0;
           return NULL;
         }
       if (b[0] == DATEW)
@@ -3791,7 +3791,7 @@ int main (int argc, char **argv)
     {
       int nebula_first = strstr (combinebox_line (0), "Nebula") != NULL;
       CHECK (strstr (combinebox_line (0), "Underneath: ") && strstr (combinebox_line (1), "Over it: ") && (comb_icon_flags[6] & (1u << 21))
-             && !(comb_icon_flags[13] & (1u << 22)), "Combine photos: the two, Screen chosen, Combine there to click");
+             && !(comb_icon_flags[16] & (1u << 22)), "Combine photos: the two, Screen chosen, Combine there to click");
       if (nebula_first)                /* Stars underneath, to try Swap */
         {
           memset (b, 0, sizeof b);
@@ -3808,10 +3808,16 @@ int main (int argc, char **argv)
     b[2] = Button_Select; b[3] = COMBW; b[4] = 7;      /* Add */
     app_event (Mouse_Click, b, 0);
     CHECK ((comb_icon_flags[7] & (1u << 21)) && !(comb_icon_flags[6] & (1u << 21)), "Add chosen");
+    b[2] = Button_Select; b[3] = COMBW; b[4] = 11;     /* Divide */
+    combinebox_click (b);
+    CHECK ((comb_icon_flags[11] & (1u << 21)) && !(comb_icon_flags[7] & (1u << 21)) && strstr (combinebox_hint (), "Divide"),
+           "Divide chosen, its hint shown");
+    b[2] = Button_Select; b[3] = COMBW; b[4] = 7;      /* back to Add */
+    combinebox_click (b);
     memset (b, 0, sizeof b);
-    b[2] = Button_Select; b[3] = COMBW; b[4] = 13;
+    b[2] = Button_Select; b[3] = COMBW; b[4] = 16;
     app_event (Mouse_Click, b, 0);
-    CHECK (combinebox_busy () && (comb_icon_flags[13] & (1u << 22)), "Combine: it runs, Combine shaded");
+    CHECK (combinebox_busy () && (comb_icon_flags[16] & (1u << 22)), "Combine: it runs, Combine shaded");
     nulls_until_idle ();
     CHECK (!combinebox_busy () && strstr (combinebox_line (2), "Done: 64 x 48.") != NULL, "combined: what happened");
     CHECK (stat (combinebox_output (), &sb) == 0 && strstr (combinebox_output (), "Layers/Combined.png"), "saved beside the first");
@@ -3819,7 +3825,7 @@ int main (int argc, char **argv)
     nulls_until_idle ();
     CHECK (browser_count () == 1 && browser_source ()->kind == SRC_LAST_IMPORT, "the result in the library, shown as the last import");
     memset (b, 0, sizeof b);
-    b[2] = Button_Select; b[3] = COMBW; b[4] = 12;     /* Close */
+    b[2] = Button_Select; b[3] = COMBW; b[4] = 15;     /* Close */
     app_event (Mouse_Click, b, 0);
     memset (b, 0, sizeof b);
     b[0] = 1000; b[2] = Button_Menu; b[3] = -2;        /* the icon bar menu, for what follows */

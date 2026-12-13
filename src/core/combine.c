@@ -41,7 +41,7 @@ struct combine_job
   char err[300];
 };
 
-static const char *const names[BLEND_MODES] = { "Screen", "Add", "Lighten" };
+static const char *const names[BLEND_MODES] = { "Screen", "Add", "Lighten", "Subtract", "Multiply", "Divide" };
 
 const char *combine_mode_name (int mode)
 {
@@ -61,6 +61,16 @@ void combine_blend (unsigned char *base, const unsigned char *over, size_t n, in
           break;
         case BLEND_LIGHTEN:
           v = a > b ? a : b;
+          break;
+        case BLEND_SUBTRACT:
+          v = a > b ? a - b : 0;
+          break;
+        case BLEND_MULTIPLY:
+          v = (a * b + 127) / 255;
+          break;
+        case BLEND_DIVIDE:
+          v = b == 0 ? (a ? 255 : 0) : (a * 255 + b / 2) / b;
+          v = v > 255 ? 255 : v;
           break;
         default:
           v = 255 - ((255 - a) * (255 - b) + 127) / 255;

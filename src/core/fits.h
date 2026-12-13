@@ -92,17 +92,19 @@ typedef struct
 } fits_stats;
 void fits_reader_stats (const fits_reader *r, fits_stats *st);
 /* The stretch as a table from 0-65535 linear values to 8-bit ones for
-   each colour (fits_stretch_params_ex's amount and black). 1 if it is
-   stretched, 0 if shown as it is (already bright). */
-int fits_stretch_lut (const fits_stats *st, double amount, double black, unsigned char lut[3][65536]);
+   each colour (fits_stretch_params_ex's amount and black; protect 0-1,
+   how far towards fits_protect_a's arcsinh curve, which keeps a bright
+   core from being squeezed up to white). 1 if it is stretched, 0 if
+   shown as it is (already bright). */
+int fits_stretch_lut (const fits_stats *st, double amount, double black, double protect, unsigned char lut[3][65536]);
 /* The same to 16-bit values (as seen, 0-65535), for the 16-bit pipeline. */
-int fits_stretch_lut16 (const fits_stats *st, double amount, double black, uint16_t lut[3][65536]);
+int fits_stretch_lut16 (const fits_stats *st, double amount, double black, double protect, uint16_t lut[3][65536]);
 /* The stretch worked on the values themselves (0-1 of the range, as
    fits_reader_row_linear gives them), not through 65536 steps: what the
    16-bit pipeline uses. */
-typedef struct { int on; float c0[3], inv[3], a[3], b[3], m[3]; } fits_stretch;
+typedef struct { int on, protect; float c0[3], inv[3], a[3], b[3], m[3], h[3], ia[3], na[3]; } fits_stretch;
 /* 1 if it stretches, 0 if the picture is shown as it is. */
-int fits_stretch_make (const fits_stats *st, double amount, double black, fits_stretch *s);
+int fits_stretch_make (const fits_stats *st, double amount, double black, double protect, fits_stretch *s);
 /* n pixels (three values each) to 16 bits as seen, 0-65535. */
 void fits_stretch_rowf (const fits_stretch *s, const float *in, uint16_t *out, size_t n);
 /* How many times the file has been read from (rows are read a block at
@@ -136,9 +138,9 @@ void fits_reader_set_dark (fits_reader *r, const uint16_t *dark);
    holds. Set every frame of a stack to the first's, so all are read alike. */
 void fits_reader_range (const fits_reader *r, double *lo, double *hi);
 void fits_reader_set_range (fits_reader *r, double lo, double hi);
-/* How much it is stretched (fits_stretch_params_ex's amount and black):
-   the full auto-stretch until this is called. Before rows are read. */
-void fits_reader_set_stretch (fits_reader *r, double amount, double black);
+/* How much it is stretched (fits_stretch_params_ex's amount and black, and
+   fits_stretch_lut's protect): the full auto-stretch until this is called. Before rows are read. */
+void fits_reader_set_stretch (fits_reader *r, double amount, double black, double protect);
 /* How it is being shown: 1 stretched (the picture is linear), 0 as it is. */
 int fits_reader_stretched (const fits_reader *r);
 void fits_reader_free (fits_reader *r);
@@ -166,6 +168,9 @@ int fits_stretch_params (double med, double mad, double *c0, double *m);
    the black point), black -1 to 1 (the black point lower, the sky
    lighter; or higher, the sky darker). */
 int fits_stretch_params_ex (double med, double mad, double amount, double black, double *c0, double *m);
+/* The scale a of the arcsinh curve asinh (v / a) / asinh (1 / a) that
+   takes x0 (0-1, from the black point) to y0, as the balance does. */
+double fits_protect_a (double x0, double y0);
 /* The midtones transfer function: x (0-1) with midtones balance m. */
 double fits_mtf (double m, double x);
 

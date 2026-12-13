@@ -483,6 +483,7 @@ int combinebox_percent (void);
 void combinebox_status (char *out, size_t n);
 void combinebox_quit (void);
 const char *combinebox_line (int k);  /* for the tests */
+const char *combinebox_hint (void);    /* the blend's hint, for the tests */
 void combinebox_set_name (const char *s);
 const char *combinebox_output (void);
 

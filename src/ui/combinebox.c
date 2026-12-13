@@ -33,13 +33,14 @@
 #define PNG_EXT ".png"
 #endif
 
-enum { B_L1, B_L2, B_L3, B_L4, B_SWAP, B_MODEL, B_SCREEN, B_ADD, B_LIGHTEN, B_HINT, B_NAMEL, B_NAME, B_CANCEL, B_GO, B_COUNT };
+enum { B_L1, B_L2, B_L3, B_L4, B_SWAP, B_MODEL, B_SCREEN, B_ADD, B_LIGHTEN, B_SUBTRACT, B_MULTIPLY, B_DIVIDE, B_HINT, B_NAMEL, B_NAME, B_CANCEL, B_GO, B_COUNT };
 #define WW 1400
 #define WH 520
 
 static int win = -1, mode = BLEND_SCREEN, finished;
 static char lines[NLINES][LINE], hint[LINE], name[64] = "Combined", cancel_text[8] = "Cancel", go_text[8] = "Combine";
-static char t_screen[] = "Screen", t_add[] = "Add", t_lighten[] = "Lighten";
+static char t_screen[] = "Screen", t_add[] = "Add", t_lighten[] = "Lighten", t_sub[] = "Subtract", t_mul[] = "Multiply",
+            t_div[] = "Divide";
 static cat_id ids[2];
 static int have;                       /* photos chosen: 2, or 0 */
 static combine_job *job;
@@ -80,6 +81,9 @@ int combinebox_create (void)
   icon_at (ic + 8 * B_SCREEN, 210, -276, 400, -228, T_RADIO | (1u << 16), t_screen, v_radio, (int) sizeof t_screen);
   icon_at (ic + 8 * B_ADD, 410, -276, 560, -228, T_RADIO | (1u << 16), t_add, v_radio, (int) sizeof t_add);
   icon_at (ic + 8 * B_LIGHTEN, 570, -276, 760, -228, T_RADIO | (1u << 16), t_lighten, v_radio, (int) sizeof t_lighten);
+  icon_at (ic + 8 * B_SUBTRACT, 770, -276, 970, -228, T_RADIO | (1u << 16), t_sub, v_radio, (int) sizeof t_sub);
+  icon_at (ic + 8 * B_MULTIPLY, 980, -276, 1180, -228, T_RADIO | (1u << 16), t_mul, v_radio, (int) sizeof t_mul);
+  icon_at (ic + 8 * B_DIVIDE, 1190, -276, 1370, -228, T_RADIO | (1u << 16), t_div, v_radio, (int) sizeof t_div);
   icon_at (ic + 8 * B_HINT, 24, -336, WW - 24, -288, T_TEXT, hint, NULL, LINE);
   icon_at (ic + 8 * B_NAMEL, 24, -400, 260, -352, T_TEXT, "Save it as", NULL, 11);
   icon_at (ic + 8 * B_NAME, 270, -400, 760, -352, T_WRITE, name, v_name, (int) sizeof name);
@@ -102,6 +106,9 @@ static void refresh (void)
     "Screen lightens, never past white: the stars go back in, the rest stays. The usual choice.",
     "Add puts the two together, to white: brighter, with harder star cores.",
     "Lighten keeps the lighter of the two, colour by colour.",
+    "Subtract takes the second from the first, to black: a gradient or glow taken out.",
+    "Multiply darkens: white in the second leaves the first as it was, black makes black.",
+    "Divide brightens where the second is darker: white in it leaves the first as it was.",
   };
   snprintf (hint, sizeof hint, "%s", hints[mode]);
   for (k = 0; k < NLINES; k++)
@@ -361,6 +368,9 @@ void combinebox_click (int *b)
     case B_SCREEN:
     case B_ADD:
     case B_LIGHTEN:
+    case B_SUBTRACT:
+    case B_MULTIPLY:
+    case B_DIVIDE:
       if (!job && !finished)
         mode = b[4] - B_SCREEN;
       refresh ();
@@ -420,5 +430,6 @@ void combinebox_quit (void)
 
 /* For the tests. */
 const char *combinebox_line (int k) { return k >= 0 && k < NLINES ? lines[k] : ""; }
+const char *combinebox_hint (void) { return hint; }
 void combinebox_set_name (const char *s) { snprintf (name, sizeof name, "%s", s); }
 const char *combinebox_output (void) { return out_path; }

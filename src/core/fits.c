@@ -930,17 +930,79 @@ static int measure (fits_reader *r, char *err, size_t en)
   for (c = 0; c < nch; c++)
     r->med[c] = med[c], r->mad[c] = mad[c];
   (void) c0; (void) m; (void) stretch;
-  fits_reader_set_stretch (r, 1, 0);
+  fits_reader_set_stretch (r, 1, 0, 0);
   return 0;
 }
 
-int fits_stretch_lut (const fits_stats *st, double amount, double black, unsigned char lut[3][65536])
+/* Protecting the highlights: the midtones balance's curve blended with an
+   arcsinh one, asinh (v / a) / asinh (1 / a), whose a puts the sky (x0
+   from the black point, 0-1) where the balance puts it (y0). Both lift
+   the sky as much; the arcsinh one rises like a logarithm above it, so a
+   bright core comes out lower and keeps its shape where the balance
+   squeezes it up against white. a large is near a straight line. */
+double fits_protect_a (double x0, double y0)
 {
-  double c0[3], m[3];
+  double lo = log (1e-12), hi = log (1e4);
+  int i;
+  if (!(x0 > 0) || x0 >= 1 || y0 <= x0)
+    return 1e4;
+  if (y0 >= 1)
+    return 1e-12;
+  for (i = 0; i < 80; i++)            /* the curve at x0 falls as a grows */
+    {
+      double mid = 0.5 * (lo + hi), a = exp (mid);
+      if (asinh (x0 / a) / asinh (1 / a) > y0)
+        lo = mid;
+      else
+        hi = mid;
+    }
+  return exp (0.5 * (lo + hi));
+}
+
+/* Each channel's black point, balance and (protect > 0) arcsinh scale.
+   1 if it is stretched. */
+static int stretch_setup (const fits_stats *st, double amount, double black, double protect, double c0[3],
+                          double m[3], double a[3])
+{
   int c, stretch = 1;
-  for (c = 0; c < st->nch; c++)
+  for (c = 0; c < 3; c++)
+    c0[c] = 0, m[c] = 0.5, a[c] = 1e4;
+  for (c = 0; c < st->nch && c < 3; c++)
     if (fits_stretch_params_ex (st->med[c], st->mad[c], amount, black, &c0[c], &m[c]))
       stretch = 0;
+  if (stretch && protect > 0)
+    for (c = 0; c < st->nch && c < 3; c++)
+      {
+        double x0 = (st->med[c] - c0[c]) / (1 - c0[c]);
+        a[c] = fits_protect_a (x0, fits_mtf (m[c], x0));
+      }
+  return stretch;
+}
+
+/* One channel's curve, v 0-1 of the range. */
+static double curve (double c0, double m, double h, double a, double v)
+{
+  double y;
+  if (v <= c0)
+    return 0;
+  v = (v - c0) / (1 - c0);
+  if (v >= 1)
+    return 1;
+  y = fits_mtf (m, v);
+  if (h > 0)
+    y = (1 - h) * y + h * asinh (v / a) / asinh (1 / a);
+  return y;
+}
+
+static double clamp01 (double v)
+{
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+int fits_stretch_lut (const fits_stats *st, double amount, double black, double protect, unsigned char lut[3][65536])
+{
+  double c0[3], m[3], a[3], h = clamp01 (protect);
+  int c, stretch = stretch_setup (st, amount, black, h, c0, m, a);
   for (c = 0; c < 3; c++)
     {
       int cc = c < st->nch ? c : 0, k;
@@ -953,20 +1015,17 @@ int fits_stretch_lut (const fits_stats *st, double amount, double black, unsigne
         {
           double v = k / 65535.0;
           if (stretch)
-            v = v <= c0[cc] ? 0 : fits_mtf (m[cc], (v - c0[cc]) / (1 - c0[cc]));
+            v = curve (c0[cc], m[cc], h, a[cc], v);
           lut[c][k] = (unsigned char) (v * 255 + 0.5);
         }
     }
   return stretch;
 }
 
-int fits_stretch_lut16 (const fits_stats *st, double amount, double black, uint16_t lut[3][65536])
+int fits_stretch_lut16 (const fits_stats *st, double amount, double black, double protect, uint16_t lut[3][65536])
 {
-  double c0[3], m[3];
-  int c, stretch = 1;
-  for (c = 0; c < st->nch; c++)
-    if (fits_stretch_params_ex (st->med[c], st->mad[c], amount, black, &c0[c], &m[c]))
-      stretch = 0;
+  double c0[3], m[3], a[3], h = clamp01 (protect);
+  int c, stretch = stretch_setup (st, amount, black, h, c0, m, a);
   for (c = 0; c < 3; c++)
     {
       int cc = c < st->nch ? c : 0, k;
@@ -979,32 +1038,34 @@ int fits_stretch_lut16 (const fits_stats *st, double amount, double black, uint1
         {
           double v = k / 65535.0;
           if (stretch)
-            v = v <= c0[cc] ? 0 : fits_mtf (m[cc], (v - c0[cc]) / (1 - c0[cc]));
+            v = curve (c0[cc], m[cc], h, a[cc], v);
           lut[c][k] = (uint16_t) (v * 65535 + 0.5);
         }
     }
   return stretch;
 }
 
-int fits_stretch_make (const fits_stats *st, double amount, double black, fits_stretch *s)
+int fits_stretch_make (const fits_stats *st, double amount, double black, double protect, fits_stretch *s)
 {
-  double c0[3], m[3];
+  double c0[3], m[3], a[3], h = clamp01 (protect);
   int c;
   memset (s, 0, sizeof *s);
-  s->on = 1;
-  for (c = 0; c < st->nch; c++)
-    if (fits_stretch_params_ex (st->med[c], st->mad[c], amount, black, &c0[c], &m[c]))
-      s->on = 0;
-  for (c = 0; c < 3; c++)
+  s->on = stretch_setup (st, amount, black, h, c0, m, a);
+  for (c = 0; c < 3 && s->on; c++)
     {
       int cc = c < st->nch ? c : 0;
-      if (!s->on)
-        break;
       s->c0[c] = (float) c0[cc];
       s->inv[c] = (float) (1 / (1 - c0[cc]));
       s->m[c] = (float) m[cc];
       s->a[c] = (float) (m[cc] - 1);
       s->b[c] = (float) (2 * m[cc] - 1);
+      if (h > 0)
+        {
+          s->h[c] = (float) h;
+          s->ia[c] = (float) (1 / a[cc]);
+          s->na[c] = (float) (h / asinh (1 / a[cc]));
+          s->protect = 1;
+        }
     }
   return s->on;
 }
@@ -1018,6 +1079,8 @@ static inline uint16_t stretch1 (const fits_stretch *s, int c, float x)
   if (v >= 1)
     return 65535;
   y = s->a[c] * v / (s->b[c] * v - s->m[c]);
+  if (s->protect)                     /* blended with the arcsinh curve (fits_protect_a) */
+    y = (1 - s->h[c]) * y + s->na[c] * asinhf (v * s->ia[c]);
   y = y * 65535 + 0.5f;
   return (uint16_t) (y <= 0 ? 0 : y >= 65535 ? 65535 : y);
 }
@@ -1069,7 +1132,7 @@ void fits_stretch_rowf (const fits_stretch *s, const float *in, uint16_t *out, s
       return;
     }
 #if defined(__arm__)
-  if (simd_neon ())
+  if (simd_neon () && !s->protect)
     i = stretch_neon (s, in, out, n);
 #endif
   for (; i < n; i++)
@@ -1094,11 +1157,11 @@ long fits_reader_reads (const fits_reader *r)
   return r->reads;
 }
 
-void fits_reader_set_stretch (fits_reader *r, double amount, double black)
+void fits_reader_set_stretch (fits_reader *r, double amount, double black, double protect)
 {
   fits_stats st;
   fits_reader_stats (r, &st);
-  r->stretched = fits_stretch_lut (&st, amount, black, r->lut);
+  r->stretched = fits_stretch_lut (&st, amount, black, protect, r->lut);
 }
 
 fits_reader *fits_reader_open (FILE *f, const fits_hdr *h, int half, char *err, size_t en)

@@ -1017,12 +1017,12 @@ static thumbgen *thumb_begin (library *l, cat_id v, const char *src, int orient,
          it's read. */
       static recipe rs;
       recipe_parse (&rs, recipe_text);
-      thumbgen_set_fits_stretch (rs.v[P_FITS_AMOUNT], rs.v[P_FITS_BLACK]);
+      thumbgen_set_fits_stretch (rs.v[P_FITS_AMOUNT], rs.v[P_FITS_BLACK], rs.v[P_FITS_PROTECT]);
     }
   /* With worker threads, read into memory here first (THUMBGEN_PRELOAD). */
   tg = thumbgen_start_ex (src, recipe_text[0] || in_memory ? NULL : dst, THUMB_SIDE, orient, in_memory ? THUMBGEN_PRELOAD : 0, e,
                           sizeof e);
-  thumbgen_set_fits_stretch (100, 0);
+  thumbgen_set_fits_stretch (100, 0, 0);
   if (!tg)
     {
       snprintf (l->err, sizeof l->err, "%s: %s", fsys_leaf (src), e);
