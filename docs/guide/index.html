@@ -66,11 +66,12 @@ a { color:#1f5fa8; }
 <nav class="toc">
 <h3>Contents</h3>
 <ul>
-<li><a href="#intro">Introduction</a></li>
+<li><a href="#intro">Introduction</a> (and <a href="#new">what's new in 0.0.47</a>)</li>
 <li><a href="#part1">Part I: Getting Started</a>
 <ul><li><a href="#ch1">1. What Lumen does</a></li><li><a href="#ch2">2. Installing and starting</a></li><li><a href="#ch3">3. Finding your way round the window</a></li></ul></li>
 <li><a href="#part2">Part II: Your Photos</a>
-<ul><li><a href="#ch4">4. Bringing photos in</a></li><li><a href="#ch5">5. Looking through, rating and flagging</a></li><li><a href="#ch6">6. Projects, albums, stacks and watched folders</a></li><li><a href="#ch7">7. Keywords and finding photos</a></li><li><a href="#ch8">8. Removing photos, and photos that have moved</a></li></ul></li>
+<ul><li><a href="#ch4">4. Bringing photos in</a>
+<ul><li><a href="#fits">Astronomy pictures (FITS) and how they're stretched</a></li><li><a href="#stacking">Stacking frames of the night sky</a></li><li><a href="#combine">Combine photos</a></li><li><a href="#layers">Live layers: Layer photos</a></li></ul></li><li><a href="#ch5">5. Looking through, rating and flagging</a></li><li><a href="#ch6">6. Projects, albums, stacks and watched folders</a></li><li><a href="#ch7">7. Keywords and finding photos</a></li><li><a href="#ch8">8. Removing photos, and photos that have moved</a></li></ul></li>
 <li><a href="#part3">Part III: Making Photos Better</a>
 <ul><li><a href="#ch9">9. Looking closely: the Viewer</a></li><li><a href="#ch10">10. The adjustments</a></li><li><a href="#ch11">11. Cropping, straightening, retouching and layers</a></li><li><a href="#ch12">12. Styles, presets, versions and copying adjustments</a></li><li><a href="#ch13">13. What the camera recorded: the Info tab</a></li></ul></li>
 <li><a href="#part4">Part IV: Sharing and Setting Up</a>
@@ -87,6 +88,17 @@ a { color:#1f5fa8; }
 
 <p>Lumen keeps all your photos in one place. You show it where your photos are, and it makes a <b>library</b> of them: small pictures you can look through quickly, star ratings, albums, and everything your camera recorded about each shot. When you want to make a photo look better, you do it in Lumen too: brighter, warmer, straighter, cropped. Then you <b>export</b> a copy to share.</p>
 <p>Lumen never changes your photos. Your files stay exactly as they were, wherever they are. What you change in Lumen is kept in the library, and only goes into a new file when you export one.</p>
+
+<h4 id="new">What's new in Lumen 0.0.47</h4>
+<ul>
+<li><b>Live layers</b> (<a href="#layers">Layer photos</a>): lay one photo over another in the Viewer, blended with Screen, Add, Lighten, Subtract, Multiply or Divide at any opacity, each photo keeping its own adjustments. Exports, prints and thumbnails have the layer too. Ideal for putting a stars-only picture back over a starless nebula.</li>
+<li><b>Combine photos</b> has three more blends: <a href="#combine">Subtract, Multiply and Divide</a>.</li>
+<li><b>Astronomy pictures stretch better</b> (<a href="#fits">the Stretch group</a>):
+<ul><li><b>Core</b> brings a blown-out nebula core back, with its colour and detail, and leaves the rest of the picture exactly as you had it.</li>
+<li><b>Protect</b> switches to an arcsinh stretch that keeps bright parts from going white.</li>
+<li><b>Linked</b> stretches the colours alike, so a nebula doesn't come out green.</li></ul></li>
+<li><b>Sharpen</b>'s Radius goes up to 12: at 6 to 10, with an Amount of 40 to 80, it's the unsharp mask astrophotographers use for local contrast (<a href="#ch10">Chapter 10</a>).</li>
+</ul>
 
 <h4>From the author</h4>
 <div class="author">
@@ -604,6 +616,7 @@ a { color:#1f5fa8; }
 <h4>The groups</h4>
 <table>
 <tr><th>Group</th><th>Sliders</th><th>Use it to</th></tr>
+<tr><td>Stretch (FITS pictures only)</td><td>Amount, Black point, Protect, Linked, Core</td><td>How an astronomy picture is brightened for the screen; Core and Protect keep a bright nebula core from blowing out, Linked keeps its colours. See <a href="#fits">Astronomy pictures</a>.</td></tr>
 <tr><td>White Balance</td><td>Temperature, Tint</td><td>Make colours look natural: a photo that's too blue or too orange. <b>Pick</b> then lets you click something in the photo that should be white or grey; <b>Auto</b> guesses.</td></tr>
 <tr><td>Exposure</td><td>Exposure</td><td>Make the whole photo lighter or darker, in stops (+1 is twice as bright).</td></tr>
 <tr><td>Highlights &amp; Shadows</td><td>Highlights, Shadows</td><td>Bring back detail in a bright sky (Highlights) or in dark shadows (Shadows), without changing the rest.</td></tr>
@@ -615,7 +628,8 @@ a { color:#1f5fa8; }
 <tr><td>Black &amp; White</td><td>Amount, Red, Green, Blue</td><td>Turn the photo black and white, choosing how light each colour comes out: like a coloured filter on a black and white film camera. See below.</td></tr>
 <tr><td>Split Toning</td><td>Shadow hue, Shadows, Highlight hue, Highlights</td><td>Tint the dark parts one colour and the light parts another: warm highlights and cool shadows for a film look, or brown or blue for a toned black and white print. A hue is a colour round the colour wheel (0 red, 30 orange, 60 yellow, 120 green, 180 cyan, 210 blue, 300 magenta); its strength says how much.</td></tr>
 <tr><td>Noise Reduction</td><td>Luminance, Colour; Raw (camera raw files)</td><td>Smooth away the speckles in photos taken in poor light. See below.</td></tr>
-<tr><td>Sharpen</td><td>Amount, Radius</td><td>Crisper edges. A little goes a long way.</td></tr>
+<tr><td>Sharpen</td><td>Amount, Radius</td><td>Crisper edges. A little goes a long way. Radius goes up to 12: a big radius (6 to 10) with a moderate Amount brings out local contrast, such as the structure in a nebula.</td></tr>
+<tr><td>Layer (photos with a layer only)</td><td>Blend, Opacity</td><td>How another photo laid over this one is blended, and how strongly. See <a href="#layers">Layer photos</a>.</td></tr>
 <tr><td>Vignette</td><td>Amount, Midpoint</td><td>Darken the corners to draw the eye in (a negative Amount), or lighten them. See below.</td></tr>
 <tr><td>Glow</td><td>Amount, Spread, Highlights, Warmth</td><td>Let the bright parts spill a soft light round them, for a luminous, sunlit look. See below.</td></tr>
 <tr><td>Lens Correction</td><td>Distortion, Fringing, Vignetting, Manual</td><td>Undo what the lens did: bowed lines, dark corners, red and blue fringes. See below.</td></tr>
@@ -710,6 +724,7 @@ a { color:#1f5fa8; }
 <div class="box tech"><b class="label">TECHNICAL STUFF</b>Lumen works on a copy of the photo up to 1600 pixels across while you adjust, in 16-bit linear light, so changes are quick and smooth. 100%, the loupe and exports work from the full-size photo. A photo's adjustments are kept as a short text "recipe" in the catalogue.</div>
 
 <h3 class="chapter" id="ch11"><span>11</span> Cropping, straightening, retouching and layers</h3>
+<div class="box rem"><b class="label">REMEMBER</b>The <b>layers</b> in this chapter (the Layers button) are adjustments painted onto parts of one photo. To lay a whole <i>other photo</i> over this one, see <a href="#layers">Layer photos</a> in Chapter 4.</div>
 
 <p>Click <b>Crop</b> in the Adjustments tab, or press <kbd>C</kbd>. Lumen shows the whole photo with the crop over it; the parts outside are darkened.</p>
 <figure><img src="images/crop.png" alt="Cropping"><figcaption>Cropping, with the Thirds grid to help place horse and rider.</figcaption></figure>
