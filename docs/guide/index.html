@@ -274,11 +274,13 @@ a { color:#1f5fa8; }
 
 <h4 id="fits">Astronomy pictures (FITS)</h4>
 <p>Pictures of the night sky straight from a camera are <b>linear</b>: the sky is nearly black, and the stars, nebulae and galaxies are in its faintest levels. Lumen shows a FITS picture <b>stretched</b> for the screen, as Siril's and PixInsight's auto-stretch do. It finds the level of the sky in each colour and how much it varies, puts the sky at about a quarter of the way up from black, and brightens the faint detail above it the most. Each colour is stretched on its own, so the sky comes out grey, whatever the camera's colour balance. A FITS picture that's already been stretched and saved is shown as it is. One whose sky is well up from black only because the camera added an offset (a DWARF's stacks sit nearly a third of the way up, with the nebula a few dozen steps of 65,535 above that) is still linear, and Lumen stretches it. A stack saved as 16-bit integers with its stars taken out (as a DWARF's Stellar Studio saves them) can hold the whole picture in a few dozen steps; Lumen stretches that too, though very faint detail may look a little blotchy.</p>
-<p><b>How much it's stretched</b> is yours to choose. A FITS picture has a <b>Stretch</b> group at the top of its Adjustments, with two sliders:</p>
+<p><b>How much it's stretched</b> is yours to choose. A FITS picture has a <b>Stretch</b> group at the top of its Adjustments, with three sliders:</p>
 <ul>
 <li><b>Amount</b>: how strongly the faint detail is brought up, from 100% (the full auto-stretch) down to 0% (no brightening, only the black point). Turn it down for a bright subject that the auto-stretch blows out to white (the Moon, a planet, a bright cluster), or a galaxy whose sky comes up too grey.</li>
 <li><b>Black point</b>: higher clips more of the sky away and darkens it; lower keeps more of the faintest levels and lightens it.</li>
+<li><b>Protect</b>: keeps the bright parts from being pushed up to white. A strong stretch lifts everything above the sky so far that a nebula's bright core (M42's, NGC 1333's) ends up as a featureless white glow. Protect bends the curve above the sky over gently instead, as an arcsinh stretch does, so the sky and the faint nebula stay where they were and the core comes out lower, with room left for Clarity and Contrast to bring out its shape. 0 (the usual) leaves the stretch as it was.</li>
 </ul>
+<div class="box tip"><b class="label">TIP</b><b>A bright core blown out.</b> Contrast and Sharpen on top of a strong stretch push a bright core further towards white. Try, in order: Amount down a little (50 to 60%), with Black point lower; Protect up; then Clarity (40 to 80) rather than Contrast, to bring the core's detail back out. For a stubborn one, a <b>radial mask</b> over the core (Masks, in the panel) with Exposure down and Highlights down darkens just the core.</div>
 <p>The stretch is made from the picture's full depth, so it keeps the detail that brightening an 8-bit picture afterwards would lose. Lumen keeps the picture it read, before stretching it, so moving a slider doesn't read the file again: the change shows as soon as you let go, even for a big picture on a network drive. Like any adjustment, it is kept with the photo, can be copied and pasted onto other frames, and can be put back with the group's Reset. A picture that is already bright, and isn't stretched, isn't changed by them.</p>
 <figure><img src="images/fits.png" alt="A FITS picture in the Viewer"><figcaption>A single 60-second frame from a Canon 70D, saved as FITS (a synthetic test picture): its colour mosaic made into colour and stretched. The Info tab shows what the FITS header says about the night.</figcaption></figure>
 <ul>
@@ -324,11 +326,29 @@ a { color:#1f5fa8; }
 <li><b>Screen</b> lightens, but never past white: the stars go back in, and where the stars-only picture is black the nebula stays exactly as it was. The usual choice.</li>
 <li><b>Add</b> adds the two together, up to white: brighter, with harder cores to the stars.</li>
 <li><b>Lighten</b> keeps whichever is lighter, colour by colour.</li>
+<li><b>Subtract</b> takes the second from the first, down to black: a gradient or a glow photographed on its own, taken out.</li>
+<li><b>Multiply</b> darkens: white in the second leaves the first as it was, black makes black, as a mask does.</li>
+<li><b>Divide</b> brightens where the second is darker: white in it leaves the first as it was. (On the colours as seen, so it isn't a flat-field correction; Stack frames does that properly with the raw frames.)</li>
 </ul></li>
 <li>Give it a name and click <b>Combine</b>. The result is saved as a PNG beside the first picture, and comes into the library as the Last import, to adjust and export as any photo.</li>
 </ol>
 <p>The result is the size of the picture underneath. If the other is a little different (a DWARF's starless FITS is 2 pixels wider than its stars-only JPEG), it's centred on it, and the window says so.</p>
 <div class="box tech"><b class="label">TECHNICAL STUFF</b>The two are blended in sRGB, 8 bits a colour, as a paint program does, so Screen and Add look as they do there. Each picture is exported in full (its adjustments, crop and straightening applied) to a work file beside the result, then the two are read a row at a time and blended, so neither need be held whole in memory; the work files are removed after.</div>
+
+<h4 id="layers">A live layer: Layer photos</h4>
+<p>Combine makes a new picture once. A <b>layer</b> does the same live: one photo laid over another while you work on them, so you can go on adjusting either and see the result straight away, and change the blend or how strongly it shows at any time.</p>
+<ol>
+<li>Select the two photos in the Browser, clicking last the one to go on top (the stars-only picture), and choose <b>Selection &rarr; Layer photos</b>.</li>
+<li>The other one (the starless picture) opens in the Viewer, with the first laid over it, and a <b>Layer</b> group in its Adjustments: the photo over it, then
+<ul>
+<li><b>Blend</b>: Screen (the usual for stars), Add, Lighten, Subtract, Multiply or Divide, as in Combine.</li>
+<li><b>Opacity</b>: how strongly the layer shows, from 100% down to 0%.</li>
+</ul>
+<b>Hide</b> (and <b>Show</b>) on the group's header switch the layer off for a moment; <b>Remove</b> takes it away.</li>
+<li>Adjust the photo underneath as usual: its adjustments are applied to it alone, and the layer is laid over the finished picture. To change the layer itself (the stars smaller or fainter), open its photo and adjust that; the photo with the layer shows the change the next time it's opened.</li>
+</ol>
+<p>The layer is centred on the photo as it was taken, before its crop, straightening and turns, so cropping or straightening the photo takes the layer with it. It's kept with the photo, so its thumbnail, 100%, the loupe, exports and prints all have it. Copying adjustments to other photos doesn't copy the layer.</p>
+<div class="box tip"><b class="label">TIP</b>For a DWARF's pictures, lay its stars-only JPEG over its starless FITS with Screen, bring out the nebula with Stretch, Presence and Colour, and turn Opacity down if the stars are too strong.</div>
 
 <p>Other files in the directory are left alone. Applications (directories whose names start with <code>!</code>) are skipped.</p>
 
@@ -1192,7 +1212,7 @@ a { color:#1f5fa8; }
 <table>
 <tr><th>Menu</th><th>Items</th></tr>
 <tr><td>Show</td><td>All photos; Flagged; Rejected; Last import; Projects &rarr;; Albums &rarr;; Rating filter &rarr;; Find duplicates</td></tr>
-<tr><td>Selection</td><td>Rating &rarr;; Colour label &rarr;; Flag / unflag; Reject; Caption and keywords...; Date and place...; Select all; Clear selection; Copy adjustments; Paste adjustments; Apply preset &rarr; (Styles &rarr;, then your presets); Rotate and flip &rarr; (Left; Right; Flip horizontally; Flip vertically); Compare; Slideshow; Export...; Export as library...; Print...; Show on map; Stack frames...; Combine photos...; Remove from library...</td></tr>
+<tr><td>Selection</td><td>Rating &rarr;; Colour label &rarr;; Flag / unflag; Reject; Caption and keywords...; Date and place...; Select all; Clear selection; Copy adjustments; Paste adjustments; Apply preset &rarr; (Styles &rarr;, then your presets); Rotate and flip &rarr; (Left; Right; Flip horizontally; Flip vertically); Compare; Slideshow; Export...; Export as library...; Print...; Show on map; Stack frames...; Combine photos...; Layer photos; Remove from library...</td></tr>
 <tr><td>Album</td><td>New album from selection &rarr;; Add selection to &rarr;; Remove from this album; New smart album...</td></tr>
 <tr><td>Versions and stacks</td><td>Duplicate version; New version from original; Stack; Unstack; Make the pick; Open or close stack; Auto-stack, seconds apart &rarr;</td></tr>
 <tr><td>Thumbnail size</td><td>Small; Medium; Large</td></tr>

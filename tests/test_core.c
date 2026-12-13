@@ -42,6 +42,7 @@
 #include "../src/core/astro.h"
 #include "../src/core/stack.h"
 #include "../src/core/combine.h"
+#include "../src/core/layer.h"
 #include "../src/core/export.h"
 #include "../src/core/plugins.h"
 #include "../src/core/prefs.h"
@@ -542,6 +543,130 @@ static void test_combine (void)
     if (f)
       fclose (f);
   }
+}
+
+/* A live layer (layer.h): the recipe line, the blending, and an export
+   with one, as Combine would make it. */
+static char layer_over_path[1024];
+static int test_resolver (void *ctx, long long id, layer_source *src)
+{
+  (void) ctx;
+  if (id != 7)
+    return -1;
+  snprintf (src->path, sizeof src->path, "%s", layer_over_path);
+  src->w = 38; src->h = 26; src->orientation = 1;
+  recipe_default (&src->r);
+  return 0;
+}
+
+static void test_layer (void)
+{
+  static const unsigned char grey[3] = { 100, 100, 100 }, over[3] = { 100, 0, 255 };
+  static const unsigned char want[BLEND_MODES][3] = { { 161, 100, 255 }, { 200, 100, 255 }, { 100, 100, 255 },
+                                                       { 0, 100, 0 }, { 39, 0, 100 }, { 255, 255, 100 } };
+  recipe r, r2;
+  char text[512], a[1024], out[1024], err[300];
+  int mode;
+  recipe_default (&r);
+  CHECK (!recipe_layer_shown (&r), "layer: none by default");
+  recipe_parse (&r, "layer id=1234 mode=multiply opacity=55\n");
+  CHECK (r.layer.on && r.layer.id == 1234 && r.v[P_LAYER_MODE] == BLEND_MULTIPLY && fabsf (r.v[P_LAYER_OPACITY] - 55) < 0.01f
+         && recipe_layer_shown (&r) && !recipe_is_default (&r), "layer: read from the recipe");
+  recipe_format (&r, text, sizeof text);
+  recipe_parse (&r2, text);
+  CHECK (strstr (text, "layer id=1234 mode=multiply opacity=55") && recipe_equal (&r, &r2), "layer: written and read back the same");
+  r2.layer.off = 1;
+  CHECK (!recipe_equal (&r, &r2) && !recipe_layer_shown (&r2), "layer: switched off, kept but not shown");
+  recipe_parse (&r2, "layer mode=add\n");
+  CHECK (!r2.layer.on, "layer: no photo, no layer");
+  /* Blending, as Combine's; opacity part of the way. */
+  {
+    uint32_t px = 200 | (10u << 8);
+    uint16_t lin[3], px16[3] = { 40000, 0, 65535 };
+    const uint16_t *s2l = dev_srgb_to_linear ();
+    lin[0] = s2l[100]; lin[1] = s2l[250]; lin[2] = 0;
+    layer_blend32 (&px, lin, 1, BLEND_SUBTRACT, 100);
+    CHECK ((px & 255) == 100 && ((px >> 8) & 255) == 0 && ((px >> 16) & 255) == 0, "layer: Subtract on the picture as seen");
+    px = 200 | (10u << 8);
+    layer_blend32 (&px, lin, 1, BLEND_SUBTRACT, 50);
+    CHECK ((px & 255) == 150, "layer: half opacity, half way");
+    lin[0] = lin[1] = lin[2] = 65535;
+    layer_blend48 (px16, lin, 1, BLEND_MULTIPLY, 100);
+    CHECK (px16[0] == 40000 && px16[1] == 0 && px16[2] == 65535, "layer: white multiplies to the same (16 bits)");
+  }
+  /* Exported: the layer centred on the photo, blended where it covers. */
+  p (a, "Layer");
+  fsys_mkdirs (a);
+  p (a, "Layer/base.png");
+  p (layer_over_path, "Layer/over.png");
+  flat_png (a, 40, 30, grey);
+  flat_png (layer_over_path, 38, 26, over);
+  layer_set_resolver (test_resolver, NULL);
+  for (mode = 0; mode < BLEND_MODES; mode++)
+    {
+      export_opts o;
+      exporter *e;
+      unsigned char *rgb;
+      int k, w = 0, h = 0;
+      char what[100];
+      recipe_default (&r);
+      r.layer.on = 1; r.layer.id = 7; r.v[P_LAYER_MODE] = (float) mode;
+      memset (&o, 0, sizeof o);
+      o.format = EXPORT_PNG;
+      p (out, "Layer/out.png");
+      e = export_start (a, 40, 30, 1, &r, out, &o, err, sizeof err);
+      CHECK (e != NULL, "layer: an export with a layer starts");
+      if (!e)
+        continue;
+      while ((k = export_step (e, 16)) == 0)
+        ;
+      snprintf (what, sizeof what, "layer %s: exported", recipe_blend_keys[mode]);
+      CHECK (k == 1, what);
+      export_free (e);
+      rgb = read_rgb_png (out, &w, &h);
+      if (rgb && w == 40 && h == 30)
+        {
+          snprintf (what, sizeof what, "layer %s: blended where it covers, the photo as it was elsewhere", recipe_blend_keys[mode]);
+          CHECK (near3 (rgb + (15 * 40 + 20) * 3, want[mode][0], want[mode][1], want[mode][2], 2)
+                 && near3 (rgb + (1 * 40 + 20) * 3, 100, 100, 100, 2) && near3 (rgb + (15 * 40) * 3, 100, 100, 100, 2), what);
+        }
+      else
+        CHECK (0, "layer: the export reads back");
+      free (rgb);
+    }
+  /* Half size and turned: the layer is made at the photo's scale and turns with it. */
+  {
+    export_opts o;
+    exporter *e;
+    unsigned char *rgb;
+    int k, w = 0, h = 0;
+    recipe_default (&r);
+    r.layer.on = 1; r.layer.id = 7; r.v[P_LAYER_MODE] = BLEND_ADD;
+    r.v[P_ROTATE] = 1;
+    memset (&o, 0, sizeof o);
+    o.format = EXPORT_PNG;
+    o.max_side = 20;
+    p (out, "Layer/out-half.png");
+    e = export_start (a, 40, 30, 1, &r, out, &o, err, sizeof err);
+    while (e && (k = export_step (e, 16)) == 0)
+      ;
+    export_free (e);
+    rgb = read_rgb_png (out, &w, &h);
+    CHECK (rgb && w == 15 && h == 20 && near3 (rgb + (10 * 15 + 7) * 3, 200, 100, 255, 3), "layer: at half size, turned with the photo");
+    free (rgb);
+  }
+  /* Its photo gone from the library: the export says so. */
+  {
+    export_opts o;
+    recipe_default (&r);
+    r.layer.on = 1; r.layer.id = 8; r.v[P_LAYER_MODE] = BLEND_ADD;
+    memset (&o, 0, sizeof o);
+    o.format = EXPORT_PNG;
+    p (out, "Layer/out-none.png");
+    err[0] = 0;
+    CHECK (!export_start (a, 40, 30, 1, &r, out, &o, err, sizeof err) && strstr (err, "layer"), "layer: its photo missing, the export says why");
+  }
+  layer_set_resolver (NULL, NULL);
 }
 
 static int thumbs_done;
@@ -5990,6 +6115,7 @@ int main (int argc, char **argv)
   test_align ();
   test_stack ();
   test_combine ();
+  test_layer ();
   test_mt ();
   test_bands ();
   test_prefs ();

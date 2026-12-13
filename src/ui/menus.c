@@ -40,7 +40,7 @@ static int which;                      /* 1 window menu, 2 icon bar menu, 3 view
 static int open_x, open_y;
 static int info_window = -1;
 static char album_name[40], preset_name[40], stack_secs[6] = "2";
-static int export_after_menu, print_after_menu, compare_after_menu;
+static int export_after_menu, print_after_menu, compare_after_menu, layer_after_menu;
 static int libexport_after_menu;       /* Export library box: 1 the whole library, 2 the selection, 3 the group menu's */
 static int tags_after_menu;            /* 1: the selection's caption and keywords, 2: the Viewer's photo */
 static int date_after_menu;            /* 1: the selection's date and place */
@@ -316,7 +316,7 @@ static void load_groups (void)
 
 /* Selection > ... (the order menus_selection decodes) */
 enum { SEL_RATING, SEL_LABEL, SEL_FLAG, SEL_REJECT, SEL_TAGS, SEL_DATE, SEL_ALL, SEL_CLEAR, SEL_COPY, SEL_PASTE, SEL_PRESET,
-       SEL_ROTATE, SEL_COMPARE, SEL_SLIDES, SEL_EXPORT, SEL_EXPORT_LIB, SEL_PRINT, SEL_MAP, SEL_STACK, SEL_COMBINE, SEL_REMOVE, SEL_COUNT };
+       SEL_ROTATE, SEL_COMPARE, SEL_SLIDES, SEL_EXPORT, SEL_EXPORT_LIB, SEL_PRINT, SEL_MAP, SEL_STACK, SEL_COMBINE, SEL_LAYER, SEL_REMOVE, SEL_COUNT };
 
 
 
@@ -460,7 +460,8 @@ static menu *build_window_menu (void)
       set_item (selm, SEL_PRINT, 0, "Print... ^P", 0, -1, nsel == 0);
       set_item (selm, SEL_MAP, 0, "Show on map", 0, -1, nsel == 0);
       set_item (selm, SEL_STACK, 0, "Stack frames...", 0, -1, nsel < 2);
-      set_item (selm, SEL_COMBINE, 0, "Combine photos...", MF_DOTTED, -1, nsel != 2);
+      set_item (selm, SEL_COMBINE, 0, "Combine photos...", 0, -1, nsel != 2);
+      set_item (selm, SEL_LAYER, 0, "Layer photos", MF_DOTTED, -1, nsel != 2);
       set_item (selm, SEL_REMOVE, 1, "Remove from library... Delete", 0, -1, nsel == 0);
     }
 
@@ -1574,6 +1575,7 @@ static int window_choice (const int *c)
           break;
         case SEL_STACK: stackbox_open (); break;
         case SEL_COMBINE: combinebox_open (); break;
+        case SEL_LAYER: layer_after_menu = 1; break;
         case SEL_REMOVE: remove_after_menu = 1; break;
         }
       break;
@@ -1803,6 +1805,12 @@ int menus_selection (const int *choice)
       browser_compare ();
       return 0;
     }
+  if (layer_after_menu)
+    {
+      layer_after_menu = 0;
+      browser_layer ();
+      return 0;
+    }
   if (date_after_menu)
     {
       date_after_menu = 0;
@@ -1983,8 +1991,11 @@ const char *menus_help (int window, int icon)
           return "Shows the selected photos on a map in RiscOSM, as pins, from where they were taken (those with a "
                  "Location in Info). Ctrl-click a pin in RiscOSM to open its photo here.";
         if (c[1] == SEL_COMBINE)
-          return "Combines the two selected photos into one: the second laid over the first with Screen, Add or Lighten, as "
-                 "a starless picture and its stars are put back together. Each as Lumen shows it, with its adjustments.";
+          return "Combines the two selected photos into one new picture: the second laid over the first with Screen, Add, "
+                 "Lighten, Subtract, Multiply or Divide, as a starless picture and its stars are put back together.";
+        if (c[1] == SEL_LAYER)
+          return "Lays the photo you selected last over the other, live, in the Viewer: its Layer group chooses the blend "
+                 "and opacity, and each photo keeps its own adjustments. Exports and prints have the layer too.";
         if (c[1] == SEL_STACK)
           return "Stacks the selected raw files or FITS frames of the night sky into one picture: lined up by their stars, dark "
                  "frames taken away, and averaged, leaving out satellites, planes and hot pixels. Select two or more.";

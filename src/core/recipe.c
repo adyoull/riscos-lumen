@@ -59,7 +59,7 @@ const recipe_param recipe_params[P_COUNT] = {
   { "noise",    "colour",     "Colour",         0, 100, 0, 1, 0, 0 },
   { "noise",    "raw",        "Raw",            0,   2, 0, 1, 0, 0 },
   { "sharpen",  "amount",     "Amount",         0, 200, 0, 1, 0, 0 },
-  { "sharpen",  "radius",     "Radius",       0.3,   3, 1, 0.1f, 1, 0 },
+  { "sharpen",  "radius",     "Radius",       0.3,  12, 1, 0.1f, 1, 0 },
   { "vignette", "amount",     "Amount",      -100, 100, 0, 1, 0, 0 },
   { "vignette", "midpoint",   "Midpoint",       0, 100, 50, 1, 0, 0 },
   { "glow",     "amount",     "Amount",         0, 100, 0, 1, 0, 0 },
@@ -70,6 +70,8 @@ const recipe_param recipe_params[P_COUNT] = {
   { "presence", "clarity",    "Clarity",     -100, 100, 0, 1, 0, 0 },
   { "presence", "dehaze",     "Dehaze",      -100, 100, 0, 1, 0, 0 },
   { "defringe", "amount",     "Amount",         0, 100, 0, 1, 0, 0 },
+  { "layer",    "mode",       "Blend",          0, BLEND_MODES - 1, 0, 1, 0, 0 },
+  { "layer",    "opacity",    "Opacity",        0, 100, 100, 1, 0, 0 },
   { "geometry", "rotate",     "Rotate",         0,   3, 0, 1, 0, 1 },
   { "geometry", "flip",       "Flip",           0,   1, 0, 1, 0, 1 },
   { "geometry", "angle",      "Straighten",   -15,  15, 0, 0.1f, 1, 0 },
@@ -103,6 +105,7 @@ const recipe_group recipe_groups[] = {
   { "Glow", P_GLOW_AMOUNT, P_GLOW_WARM, 1, 0, 0 },
   { "Lens Correction", P_LENS_DIST, P_LENS_MANUAL, 1, 0, 0 },
   { "Defringe", P_DEFRINGE, P_DEFRINGE, 1, 0, 0 },
+  { "Layer", P_LAYER_MODE, P_LAYER_OPACITY, 1, 0, 0 },   /* only with a layer */
   { "Geometry", P_ROTATE, P_PERSP_H, 1, 0, 0 },
   { "Crop", P_CROP_X0, P_CROP_Y1, 0, 0, 0 },
 };
@@ -126,6 +129,20 @@ static int same (float a, float b)
   return fabsf (a - b) < 1e-4f;
 }
 
+const char *const recipe_blend_keys[BLEND_MODES] = { "screen", "add", "lighten", "subtract", "multiply", "divide" };
+
+int recipe_layer_shown (const recipe *r)
+{
+  return r->layer.on && !r->layer.off && r->layer.id > 0 && r->v[P_LAYER_OPACITY] > 0;
+}
+
+static int layer_equal (const recipe_layer *a, const recipe_layer *b)
+{
+  if (a->on != b->on)
+    return 0;
+  return !a->on || (a->id == b->id && a->off == b->off);
+}
+
 int recipe_is_default (const recipe *r)
 {
   int i;
@@ -135,7 +152,7 @@ int recipe_is_default (const recipe *r)
   for (i = 0; i < CURVE_COUNT; i++)
     if (!recipe_curve_is_identity (&r->curve[i]))
       return 0;
-  if (r->nspots || r->nstrokes || r->nmasks || r->lens.on)
+  if (r->nspots || r->nstrokes || r->nmasks || r->lens.on || r->layer.on)
     return 0;
   return 1;
 }
@@ -162,7 +179,7 @@ int recipe_equal (const recipe *a, const recipe *b)
   for (i = 0; i < CURVE_COUNT; i++)
     if (!curve_equal (&a->curve[i], &b->curve[i]))
       return 0;
-  if (!recipe_spots_equal (a, b) || !recipe_masks_equal (a, b) || !recipe_strokes_equal (a, b))
+  if (!recipe_spots_equal (a, b) || !recipe_masks_equal (a, b) || !recipe_strokes_equal (a, b) || !layer_equal (&a->layer, &b->layer))
     return 0;
   return recipe_lens_equal (&a->lens, &b->lens);
 }
@@ -582,6 +599,29 @@ int recipe_parse (recipe *r, const char *text)
           recipe_mask_add (r, &mk);
           continue;
         }
+      if (strcmp (tok, "layer") == 0)
+        {
+          recipe_layer L = { 1, 0, 0 };
+          int k;
+          while ((tok = strtok_r (NULL, " \t\r", &save)) != NULL)
+            {
+              char *eq = strchr (tok, '=');
+              if (!eq)
+                continue;
+              *eq = '\0';
+              if (!strcmp (tok, "id")) L.id = strtoll (eq + 1, NULL, 10);
+              else if (!strcmp (tok, "off")) L.off = strtol (eq + 1, NULL, 10) != 0;
+              else if (!strcmp (tok, "opacity"))
+                recipe_set (r, P_LAYER_OPACITY, strtof (eq + 1, NULL));
+              else if (!strcmp (tok, "mode"))
+                for (k = 0; k < BLEND_MODES; k++)
+                  if (!strcmp (eq + 1, recipe_blend_keys[k]))
+                    recipe_set (r, P_LAYER_MODE, (float) k);
+            }
+          if (L.id > 0)
+            r->layer = L;
+          continue;
+        }
       if (strcmp (tok, "spot") == 0)
         {
           recipe_spot sp = { 0.5f, 0.5f, 0.01f, 0.5f, 0.5f, 0, 0.3f, 0, 0 };
@@ -721,7 +761,8 @@ void recipe_copy_look (recipe *dst, const recipe *src)
 {
   int i;
   for (i = 0; i < P_FIRST_GEOMETRY; i++)
-    dst->v[i] = src->v[i];
+    if (i != P_LAYER_MODE && i != P_LAYER_OPACITY)   /* the layer's blend is the photo's own, with its layer */
+      dst->v[i] = src->v[i];
   for (i = 0; i < CURVE_COUNT; i++)
     dst->curve[i] = src->curve[i];
 }
@@ -1067,6 +1108,8 @@ int recipe_format (const recipe *r, char *out, size_t n)
   for (g = 0; g < recipe_ngroups; g++)
     {
       int first = recipe_groups[g].first, last = recipe_groups[g].last, any = 0;
+      if (first == P_LAYER_MODE)
+        continue;                      /* in the layer's own line, at the end */
       if (recipe_groups[g].curves)
         {
           int c, i, started = 0;
@@ -1195,6 +1238,16 @@ int recipe_format (const recipe *r, char *out, size_t n)
           return -1;
         out[used++] = '\n';
         out[used] = '\0';
+      }
+    if (r->layer.on)
+      {
+        int m = (int) r->v[P_LAYER_MODE];
+        int k = snprintf (out + used, n - used, "layer id=%lld mode=%s opacity=%.0f%s\n", r->layer.id,
+                          recipe_blend_keys[m >= 0 && m < BLEND_MODES ? m : 0],
+                          (double) r->v[P_LAYER_OPACITY], r->layer.off ? " off=1" : "");
+        if (k < 0 || used + (size_t) k >= n)
+          return -1;
+        used += (size_t) k;
       }
   }
   return (int) used;

@@ -48,6 +48,7 @@
 #include "rawjob.h"
 #include "lens.h"
 #include "mt.h"
+#include "layer.h"
 
 #define PROXY_SIDE 1600
 #define BAND_ROWS 32
@@ -88,7 +89,8 @@ enum { HIT_NONE, HIT_SLIDER, HIT_LINK, HIT_UNDO, HIT_REDO, HIT_RESET_ALL, HIT_TO
 #define LABEL_X0 250                   /* the panel's colour label dots: the first's centre */
 #define LABEL_DX 24
 enum { TOOL_AUTO, TOOL_CROP, TOOL_GRID, TOOL_PRESETS, TOOL_RETOUCH, TOOL_BRUSH, TOOL_COUNT };
-enum { LINK_RESET, LINK_PICK, LINK_AUTO_WB, LINK_LEFT, LINK_RIGHT, LINK_AUTO_NR, LINK_AUTO_LENS, LINK_LENS_MENU };
+enum { LINK_RESET, LINK_PICK, LINK_AUTO_WB, LINK_LEFT, LINK_RIGHT, LINK_AUTO_NR, LINK_AUTO_LENS, LINK_LENS_MENU, LINK_LAYER_HIDE,
+       LINK_LAYER_REMOVE };
 /* Crop drags: which edges move (or all of it). */
 enum { E_L = 1, E_R = 2, E_T = 4, E_B = 8, E_MOVE = 16, E_NEW = 32 };
 #define DRAG_CROP (-2)
@@ -146,6 +148,21 @@ static int rt_sel_auto;
 static int rt_hover, rt_hx, rt_hy, rt_hr;  /* the brush under the pointer: centre (work area), radius */
 static void rt_brush_follow (void);                /* and its source was found for it (found again when it is resized) */
 static uint16_t *src_orig;
+/* The layer (layer.h): its canvas at src's and half's sizes, made in the
+   background (lay_job), and the same through the geometry (lgeo, lgeo_half;
+   the canvases themselves when the geometry is plain). */
+static layer_job *lay_job;
+static layer_canvas lay_full, lay_half;
+static long long lay_made_id;          /* the photo the canvases are of */
+static uint16_t *lgeo, *lgeo_half;
+static int lgeo_own, lgeo_ok;
+static char lay_err[160];              /* why the layer couldn't be made ("" if it could) */
+static int photo_fw, photo_fh;         /* the photo upright, full size */
+static void lay_forget (void);
+/* ...and at full size, for 100% and the loupe (made once the full size is read). */
+static layer_job *zlay_job;
+static layer_canvas zlay;
+static long long zlay_id;
 static void below_forget (void);
 static recipe applied;                 /* the spots and strokes src has */
 static int applied_n = -1;             /* -1: not yet looked */
@@ -539,6 +556,10 @@ static void free_zoom (void)
   lplan_ok = 0;
   thumbgen_free (zgen);
   zgen = NULL;
+  layer_free (zlay_job);
+  zlay_job = NULL;
+  layer_canvas_free (&zlay);
+  zlay_id = 0;
   free (zfull.rgb);
   zfull.rgb = NULL;
   free (zfull16);
@@ -576,6 +597,7 @@ static void free_photo (void)
   free_zoom ();
   thumbgen_free (tg);
   tg = NULL;
+  lay_forget ();
   free_geo ();
   free (src); free (half);
   src = half = NULL;
@@ -627,6 +649,8 @@ static int group_shown (int g)
 {
   if (recipe_groups[g].first == P_FITS_AMOUNT && !photo_is_fits)
     return 0;
+  if (recipe_groups[g].first == P_LAYER_MODE && !current.layer.on)
+    return 0;                          /* only with a layer (Layer photos, in the Browser) */
   return recipe_groups[g].panel && !(retouching && brushing);
 }
 
@@ -678,7 +702,8 @@ static int param_hidden (int p)
   if (p == P_LENS_VIG)
     return !current.lens.on || !current.lens.vig;
   return recipe_params[p].hidden || (p == P_NOISE_RAW && !raw_nr_photo ())
-         || (p >= P_FITS_AMOUNT && p <= P_FITS_PROTECT && !photo_is_fits);
+         || (p >= P_FITS_AMOUNT && p <= P_FITS_PROTECT && !photo_is_fits)
+         || ((p == P_LAYER_MODE || p == P_LAYER_OPACITY) && !current.layer.on);
 }
 
 /* The FITS picture's stretch has changed since it was read. */
@@ -696,7 +721,11 @@ static int stretch_default (void)
 
 /* Lens Correction: two lines (the lens, and what it's for) above its sliders. */
 #define LENS_INFO_H 92
-static int group_pre (int g) { return recipe_groups[g].first == P_LENS_DIST ? LENS_INFO_H : 0; }
+#define LAYER_INFO_H 52                /* Layer: the photo over this one */
+static int group_pre (int g)
+{
+  return recipe_groups[g].first == P_LENS_DIST ? LENS_INFO_H : recipe_groups[g].first == P_LAYER_MODE ? LAYER_INFO_H : 0;
+}
 
 static int group_rows (int g)
 {
@@ -945,6 +974,11 @@ static int group_links (int g, int ids[3], const char *names[3])
       ids[n] = LINK_LENS_MENU; names[n++] = "Lens";
       ids[n] = LINK_AUTO_LENS; names[n++] = "Auto";
     }
+  else if (recipe_groups[g].first == P_LAYER_MODE)
+    {
+      ids[n] = LINK_LAYER_REMOVE; names[n++] = "Remove";
+      ids[n] = LINK_LAYER_HIDE; names[n++] = current.layer.off ? "Show" : "Hide";
+    }
   else if (recipe_groups[g].first == P_ROTATE)
     {
       ids[n] = LINK_RIGHT; names[n++] = "+90\xB0";
@@ -1105,7 +1139,7 @@ static int hit (int wx, int wy, int *what, int panel)
         }
     }
   for (g = 0; g < recipe_ngroups; g++)
-    if (group_pre (g) && group_shown (g) && !(g < MAX_GROUPS && folded[g]) && lens_camera_link ())
+    if (recipe_groups[g].first == P_LENS_DIST && group_shown (g) && !(g < MAX_GROUPS && folded[g]) && lens_camera_link ())
       {
         int y = group_top (g) - GROUP_H - 44, x1 = PANEL_W - PAD, x0 = x1 - draw_text_width ("Camera");
         if (wy <= y && wy > y - 44 && wx >= x0 - 12 && wx <= x1 + 4)
@@ -1394,6 +1428,7 @@ static int geometry_apply (void)
   geo = geo_half = NULL;
   geo_own = 0;
   geo_pending = 0;
+  lgeo_ok = 0;
   if (plan_identity (&plan_full))
     {
       geo = src; geo_half = half;
@@ -1539,6 +1574,256 @@ static void finish_pixels (uint32_t *px, int w, int h, int with_shade)
   mt_bands (finish_band, &f, 0, h, 16);
 }
 
+/* --- the layer */
+static void lgeo_free (void)
+{
+  if (lgeo_own)
+    {
+      free (lgeo);
+      free (lgeo_half);
+    }
+  lgeo = lgeo_half = NULL;
+  lgeo_own = lgeo_ok = 0;
+}
+
+static void lay_forget (void)
+{
+  layer_free (lay_job);
+  lay_job = NULL;
+  lgeo_free ();
+  layer_canvas_free (&lay_full);
+  layer_canvas_free (&lay_half);
+  lay_made_id = 0;
+  lay_err[0] = 0;
+}
+
+/* The layer is to be shown (not while showing the photo before its edits). */
+static int lay_wanted (void)
+{
+  return !before && recipe_layer_shown (&current);
+}
+
+/* Shown now: wanted, and made. */
+static int lay_shown (void)
+{
+  return lay_wanted () && lay_full.px && lay_half.px && lay_made_id == current.layer.id;
+}
+
+/* Starts making the layer if it's wanted and not made (or of another
+   photo); the canvases filled for a new blend. */
+static void lay_sync (void)
+{
+  if (!src || !lay_wanted ())
+    return;
+  if (lay_made_id != current.layer.id && !lay_job)
+    {
+      lgeo_free ();
+      layer_canvas_free (&lay_full);
+      layer_canvas_free (&lay_half);
+      lay_err[0] = 0;
+      lay_made_id = 0;
+      if (!(lay_job = layer_start (&current, photo_fw, photo_fh, sw, sh, lay_err, sizeof lay_err)))
+        lay_made_id = current.layer.id;   /* (not tried again until it changes) */
+      return;
+    }
+  if (lay_full.px && lay_full.fill != (int) current.v[P_LAYER_MODE]
+      && layer_fill_value (lay_full.fill) != layer_fill_value ((int) current.v[P_LAYER_MODE]))
+    {
+      layer_canvas_fill (&lay_full, (int) current.v[P_LAYER_MODE]);
+      layer_canvas_fill (&lay_half, (int) current.v[P_LAYER_MODE]);
+      lgeo_ok = 0;
+    }
+  lay_full.fill = lay_half.fill = (int) current.v[P_LAYER_MODE];
+}
+
+static void lgeo_full_band (void *ctx, int y0, int y1, int slot)
+{
+  (void) ctx; (void) slot;
+  geom_rows (&plan_full, lay_full.px, lgeo, y0, y1);
+}
+
+static void lgeo_half_band (void *ctx, int y0, int y1, int slot)
+{
+  (void) ctx; (void) slot;
+  geom_rows (&plan_half, lay_half.px, lgeo_half, y0, y1);
+}
+
+/* The canvases through the geometry, if they aren't. */
+static int lay_geo (void)
+{
+  if (lgeo_ok)
+    return 0;
+  if (lgeo_own)
+    {
+      free (lgeo);
+      free (lgeo_half);
+    }
+  lgeo = lgeo_half = NULL;
+  lgeo_own = 0;
+  if (plan_identity (&plan_full))
+    {
+      lgeo = lay_full.px;
+      lgeo_half = lay_half.px;
+    }
+  else
+    {
+      lgeo = malloc ((size_t) gw * gh * 6);
+      lgeo_half = malloc ((size_t) ghw * ghh * 6);
+      lgeo_own = 1;
+      if (!lgeo || !lgeo_half)
+        {
+          lgeo_free ();
+          snprintf (lay_err, sizeof lay_err, "Not enough memory to show the layer");
+          return -1;
+        }
+      mt_bands (lgeo_half_band, NULL, 0, ghh, 8);
+      mt_bands (lgeo_full_band, NULL, 0, gh, 8);
+    }
+  lgeo_ok = 1;
+  return 0;
+}
+
+/* Blending a finished picture with the layer, a band at a time; its
+   histogram counted again from what's shown. */
+typedef struct { uint32_t *px; const uint16_t *lin; int w; } lay_blend_job;
+
+static void lay_blend_band (void *ctx, int y0, int y1, int slot)
+{
+  lay_blend_job *j = ctx;
+  size_t o = (size_t) y0 * j->w, n = (size_t) (y1 - y0) * j->w, i;
+  dev_hist *h = &band_hist[slot];
+  layer_blend32 (j->px + o, j->lin + o * 3, n, (int) current.v[P_LAYER_MODE], current.v[P_LAYER_OPACITY]);
+  for (i = o; i < o + n; i++)
+    {
+      unsigned r = j->px[i] & 255, g = (j->px[i] >> 8) & 255, b = (j->px[i] >> 16) & 255;
+      h->c[HIST_R][r]++;
+      h->c[HIST_G][g]++;
+      h->c[HIST_B][b]++;
+      h->c[HIST_LUM][(r * 54 + g * 183 + b * 19) >> 8]++;
+    }
+}
+
+/* 1 if blended (and to then the histogram is to): the picture w x h,
+   half or full size. */
+static int lay_blend (uint32_t *px, int w, int h, int is_half, dev_hist *to)
+{
+  lay_blend_job j;
+  if (!lay_shown () || crop_mode || lay_geo ())
+    return 0;
+  j.px = px;
+  j.lin = is_half ? lgeo_half : lgeo;
+  j.w = w;
+  hist_bands_clear ();
+  mt_bands (lay_blend_band, &j, 0, h, 8);
+  memset (to, 0, sizeof *to);
+  hist_bands_add (to);
+  return 1;
+}
+
+/* Called on null events: the layer made a little at a time. */
+static void refresh (int full);
+static void lay_idle (unsigned deadline)
+{
+  int r;
+  if (!lay_job)
+    return;
+  do
+    r = layer_step (lay_job, 32);
+  while (r == 0 && (int) (app_now () - deadline) < 0);
+  if (r == 0)
+    return;
+  if (r < 0)
+    snprintf (lay_err, sizeof lay_err, "%s", layer_error (lay_job));
+  else if (layer_take (lay_job, &lay_full) || layer_canvas_scale (&lay_full, hw, hh, &lay_half))
+    {
+      layer_canvas_free (&lay_full);
+      snprintf (lay_err, sizeof lay_err, "Not enough memory to show the layer");
+    }
+  layer_free (lay_job);
+  lay_job = NULL;
+  lay_made_id = current.layer.id;
+  lgeo_ok = 0;
+  force_panel ();
+  refresh (1);
+}
+
+static const char *lay_mode_name (int m)
+{
+  static const char *const names[BLEND_MODES] = { "Screen", "Add", "Lighten", "Subtract", "Multiply", "Divide" };
+  return m >= 0 && m < BLEND_MODES ? names[m] : "";
+}
+
+/* The Layer group's line: which photo is over this one, or why not. */
+static void lay_line (char *b, size_t n)
+{
+  cat_details d;
+  const char *name = "a photo no longer in the library";
+  if (current.layer.on && cat_get_details (lib_cat (app_library ()), current.layer.id, &d) == 0)
+    name = d.name[0] ? d.name : fsys_leaf (d.path);
+  if (lay_err[0])
+    snprintf (b, n, "%s", lay_err);
+  else if (lay_job)
+    snprintf (b, n, "Making the layer: %s...", name);
+  else
+    snprintf (b, n, "Over it: %s%s", name, current.layer.off ? " (hidden)" : "");
+}
+
+/* The full-size layer: shown (made, of this photo, filled for the blend). */
+static int zlay_shown (void)
+{
+  if (!lay_wanted () || !zlay.px || zlay_id != current.layer.id || crop_mode)
+    return 0;
+  if (layer_fill_value (zlay.fill) != layer_fill_value ((int) current.v[P_LAYER_MODE]))
+    layer_canvas_fill (&zlay, (int) current.v[P_LAYER_MODE]);
+  zlay.fill = (int) current.v[P_LAYER_MODE];
+  return 1;
+}
+
+/* Starts it once the full size is there, if it's wanted and not made. */
+static void zlay_sync (void)
+{
+  char e[160];
+  if (!ZFULL || zgen || zlay_job || !lay_wanted () || zlay_id == current.layer.id)
+    return;
+  layer_canvas_free (&zlay);
+  zlay_id = current.layer.id;          /* (not tried again until it changes) */
+  zlay_job = layer_start (&current, photo_fw, photo_fh, zfull.w, zfull.h, e, sizeof e);
+}
+
+static void zlay_idle (unsigned deadline)
+{
+  int r;
+  do
+    r = layer_step (zlay_job, 32);
+  while (r == 0 && (int) (app_now () - deadline) < 0);
+  if (r == 0)
+    return;
+  if (r < 0 || layer_take (zlay_job, &zlay))
+    layer_canvas_free (&zlay);
+  layer_free (zlay_job);
+  zlay_job = NULL;
+  if (zoom == 2 && zspr.area)
+    zy = 0;                            /* drawn again, with it */
+  loupe_dirty = 1;
+  lplan_ok = 0;
+  force_image ();
+}
+
+/* The 100% view's picture blended with it, a band of rows at a time. */
+static void zoom_lay_band (void *ctx, int y0, int y1, int slot)
+{
+  uint16_t *buf = zlin + (size_t) slot * zspr.w * BAND_ROWS * 3;
+  int y, n;
+  (void) ctx;
+  for (y = y0; y < y1; y += n)
+    {
+      n = y1 - y < BAND_ROWS ? y1 - y : BAND_ROWS;
+      geom_region16 (&zplan, zlay.px, buf, zrx, zry + y, zspr.w, n);
+      layer_blend32 (zspr.pixels + (size_t) y * zspr.w, buf, (size_t) zspr.w * n, (int) current.v[P_LAYER_MODE],
+                     current.v[P_LAYER_OPACITY]);
+    }
+}
+
 /* The half-size copy, all at once (it is a quarter of the pixels). */
 static void render_half (void)
 {
@@ -1550,6 +1835,7 @@ static void render_half (void)
   mt_bands (half_dev_band, NULL, 0, ghh, 8);
   hist_bands_add (&hist);
   sharpen_pixels (half_spr.pixels, ghw, ghh, longer_side (hw, hh));
+  lay_blend (half_spr.pixels, ghw, ghh, 1, &hist);
   finish_pixels (half_spr.pixels, ghw, ghh, 1);   /* shading; the monitor's profile, soft-proofing */
   show_half = 1;
   draw_forget ((unsigned *) half_spr.area + 4);
@@ -1585,6 +1871,7 @@ static void render_full_until (unsigned deadline)
   if (full_y >= gh)
     {
       sharpen_pixels (full_spr.pixels, gw, gh, longer_side (sw, sh));
+      lay_blend (full_spr.pixels, gw, gh, 0, &hist_acc);
       finish_pixels (full_spr.pixels, gw, gh, 0);
       draw_forget ((unsigned *) full_spr.area + 4);   /* new pixels: smooth them again */
       full_y = -1;
@@ -1747,6 +2034,8 @@ static void zoom_render_until (unsigned deadline)
     {
       zy = -1;
       sharpen_pixels (zspr.pixels, zspr.w, zspr.h, longer_side (zfull.w, zfull.h));
+      if (zlay_shown ())
+        mt_bands (zoom_lay_band, NULL, 0, zspr.h, 8);
       finish_pixels (zspr.pixels, zspr.w, zspr.h, 0);
     }
   force_image ();
@@ -1856,6 +2145,12 @@ static void zoom_idle (unsigned deadline)
           zplan.ow = zplan.oh = 0;
           zoom_layout (1);
         }
+      return;
+    }
+  zlay_sync ();
+  if (zlay_job)
+    {
+      zlay_idle (deadline);
       return;
     }
   if (zoom == 2 && zy >= 0)
@@ -2015,6 +2310,11 @@ static void loupe_render (void)
       develop_region (dev, lplan.ow, lplan.oh, x0, y0);
       develop_rows (dev, loupe_lin, w, 0, h, loupe_px, NULL);
       sharpen_pixels (loupe_px, w, h, photo_long);
+      if (zlay_shown ())
+        {
+          geom_region16 (&lplan, zlay.px, loupe_lin, x0, y0, w, h);
+          layer_blend32 (loupe_px, loupe_lin, (size_t) w * h, (int) current.v[P_LAYER_MODE], current.v[P_LAYER_OPACITY]);
+        }
       cms_display32 (loupe_px, (size_t) w * h);
     }
   /* Each photo pixel becomes loupe_mag x loupe_mag screen pixels. */
@@ -2166,6 +2466,7 @@ static void refresh (int full)
       force_image ();
       return;
     }
+  lay_sync ();
   prepare ();
   render_half ();
   if (full)
@@ -2441,6 +2742,7 @@ static int proxy_rest (void)
   geo_key_valid = 0;
   if (geometry_changed () && geometry_apply ())
     return -1;
+  lay_sync ();
   prepare ();
   render_half ();                      /* something better than the thumbnail, straight away */
   restart_full ();
@@ -2589,7 +2891,9 @@ void viewer_show (int i)
       snprintf (err, sizeof err, "This photo is no longer in the library.");
     }
   else if (snprintf (photo_path, sizeof photo_path, "%s", d.path), photo_orientation = d.orientation,
-           photo_long = d.width > d.height ? d.width : d.height, !(tg = open_proxy (&d, e, sizeof e)))
+           photo_long = d.width > d.height ? d.width : d.height,
+           photo_fw = d.orientation >= 5 ? d.height : d.width, photo_fh = d.orientation >= 5 ? d.width : d.height,
+           !(tg = open_proxy (&d, e, sizeof e)))
     {
       fsys_entry fe;
       state = V_FAILED;
@@ -2977,7 +3281,8 @@ static int info_wanted (void)
 int viewer_busy (void)
 {
   return is_open && (dragging != -1 || info_gen || info_wanted () || (state == V_LOADING && tg) || full_y >= 0 || zgen || (zoom == 2 && zy >= 0)
-                     || (loupe_on && !loupe_pinned && ZFULL) || retouching);
+                     || (loupe_on && !loupe_pinned && ZFULL) || retouching || lay_job
+                     || (zlay_job && (zoom || loupe_on)));
 }
 
 static void crop_follow (double fx, double fy);
@@ -3079,7 +3384,7 @@ void viewer_idle (void)
      read ahead for a raw only once the picture on screen is finished. The
      rest goes on meanwhile (the loupe follows the pointer, showing the
      picture on screen enlarged until the full size comes). */
-  if (zgen || (zoom == 2 && zy >= 0))
+  if (zgen || (zoom == 2 && zy >= 0) || (zlay_job && (zoom || loupe_on)) || (ZFULL && (zoom || loupe_on) && lay_wanted () && zlay_id != current.layer.id))
     {
       int wanted = zoom || loupe_on;
       if (wanted || (full_y < 0 && state == V_READY))
@@ -3145,6 +3450,8 @@ void viewer_idle (void)
         }
       return;
     }
+  if (lay_job && state == V_READY)
+    lay_idle (deadline);
   if (full_y >= 0)
     render_full_until (deadline);
 }
@@ -3182,6 +3489,61 @@ static void changed_everything (void)
   before = 0;
   refresh (1);
   force_panel ();
+}
+
+/* The layer: another photo in the library over this one (id 0: none). */
+void viewer_set_layer (long long id)
+{
+  if (state == V_CLOSED)
+    return;
+  if (id > 0 && id == item.id)
+    {
+      app_report ("A photo can't be a layer over itself. Choose another one.");
+      return;
+    }
+  if (id > 0)
+    {
+      if (!current.layer.on)
+        {
+          current.v[P_LAYER_MODE] = BLEND_SCREEN;   /* stars over a starless picture: the usual */
+          current.v[P_LAYER_OPACITY] = 100;
+        }
+      current.layer.on = 1;
+      current.layer.off = 0;
+      current.layer.id = id;
+    }
+  else
+    {
+      memset (&current.layer, 0, sizeof current.layer);
+      current.v[P_LAYER_MODE] = recipe_params[P_LAYER_MODE].def;
+      current.v[P_LAYER_OPACITY] = recipe_params[P_LAYER_OPACITY].def;
+      lay_forget ();
+    }
+  commit ();
+  changed_everything ();
+  fit_panel ();
+}
+
+unsigned viewer_zoom_pixel (int x, int y)
+{
+  if (zoom != 2 || zy >= 0 || zlay_job || !zspr.area || x < zrx || y < zry || x >= zrx + zspr.w || y >= zry + zspr.h)
+    return 0xFFFFFFFFu;
+  return zspr.pixels[(size_t) (y - zry) * zspr.w + (x - zrx)] & 0xFFFFFFu;
+}
+
+unsigned viewer_full_pixel (int x, int y)
+{
+  if (state != V_READY || full_y >= 0 || !full_spr.area || x < 0 || y < 0 || x >= gw || y >= gh)
+    return 0xFFFFFFFFu;
+  return full_spr.pixels[(size_t) y * gw + x] & 0xFFFFFFu;
+}
+
+long long viewer_layer_id (void) { return state != V_CLOSED && current.layer.on ? current.layer.id : 0; }
+const char *viewer_layer_line (void)
+{
+  static char b[200];
+  lay_line (b, sizeof b);
+  return b;
 }
 
 /* Soft-proofing: the photo as the printer's profile (Choices > Colour)
@@ -3696,6 +4058,14 @@ static void link_click (int g, int id, int mx, int my)
     case LINK_LENS_MENU: if (src) menus_open_lens_menu (mx, my, 0); break;
     case LINK_LEFT: viewer_rotate (0); break;
     case LINK_RIGHT: viewer_rotate (1); break;
+    case LINK_LAYER_HIDE:
+      current.layer.off = !current.layer.off;
+      commit ();
+      changed_everything ();
+      break;
+    case LINK_LAYER_REMOVE:
+      viewer_set_layer (0);
+      break;
     }
 }
 
@@ -4268,6 +4638,10 @@ static void draw_slider (int p, int ox, int oy)
       int k = (int) current.v[p];
       snprintf (value, sizeof value, "%s", levels[k < 0 ? 0 : k > 2 ? 2 : k]);
     }
+  if (p == P_LAYER_MODE)
+    snprintf (value, sizeof value, "%s", lay_mode_name ((int) current.v[p]));
+  if (p == P_LAYER_OPACITY)
+    snprintf (value, sizeof value, "%.0f%%", (double) current.v[p]);
   draw_text (ox + PANEL_W - PAD - draw_text_width (value), mid - 9, value, COL_TEXT, COL_PANEL);
 }
 
@@ -4593,7 +4967,14 @@ static void draw_panel (int ox, int oy)
             }
           draw_text (ox + x0, top - 36, names[k], src ? (col == COL_STAR_OFF ? COL_QUIET : col) : COL_QUIET, COL_HEADER);
         }
-      if (group_pre (g) && !(g < MAX_GROUPS && folded[g]))
+      if (recipe_groups[g].first == P_LAYER_MODE && !(g < MAX_GROUPS && folded[g]))
+        {
+          char a[200];
+          lay_line (a, sizeof a);
+          fit_text (a, PANEL_W - 2 * PAD - 8);
+          draw_text (px + PAD + 8, top - GROUP_H - 36, a, lay_err[0] || current.layer.off ? COL_QUIET : COL_TEXT, COL_PANEL);
+        }
+      else if (group_pre (g) && !(g < MAX_GROUPS && folded[g]))
         {
           char a[160], bl[160];
           int y = top - GROUP_H - 36, camw = lens_camera_link () ? draw_text_width ("Camera") + 24 : 0;

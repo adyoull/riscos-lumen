@@ -8,7 +8,7 @@
 #include "mt.h"
 #include "simd.h"
 
-#define KMAX 32                        /* kernel half-width limit */
+#define KMAX 40                        /* kernel half-width limit (radius 12: 3 sigma) */
 #define WSHIFT 10                      /* the kernel's weights sum to 1 << WSHIFT */
 
 double sharpen_sigma (const recipe *r, double scale)

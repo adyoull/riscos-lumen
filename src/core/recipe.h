@@ -59,6 +59,7 @@ enum
   P_GLOW_AMOUNT, P_GLOW_SPREAD, P_GLOW_HIGH, P_GLOW_WARM,   /* glow: light from the bright parts spread round them */
   P_TEXTURE, P_CLARITY, P_DEHAZE,      /* presence: fine detail, mid-sized local contrast, haze (retouch.c) */
   P_DEFRINGE,                          /* purple and green fringes at hard edges taken out (retouch.c) */
+  P_LAYER_MODE, P_LAYER_OPACITY,       /* the layer's blend (BLEND_*) and opacity (recipe_layer) */
   P_ROTATE, P_FLIP,                    /* geometry: quarter turns, then mirrored (left to right) if P_FLIP */
   P_ANGLE, P_PERSP_V, P_PERSP_H,       /* straighten, perspective */
   P_CROP_X0, P_CROP_Y0, P_CROP_X1, P_CROP_Y1, /* crop, as fractions of the straightened picture */
@@ -195,10 +196,25 @@ typedef struct
   char type;                           /* 'r' rectilinear, 'f' fisheye... (lensdb.py) */
 } recipe_lens;
 
+/* A layer: another photo in the library laid over this one, live, as
+   Combine does (combine.h) but kept in the recipe and shown as it's
+   edited. The other photo is used as Lumen shows it (its own recipe), at
+   the same scale as this one, centred on this photo upright (before its
+   geometry, so a crop or a turn takes the layer with it), and blended
+   with this photo's finished picture (after all its adjustments) by mode
+   (BLEND_*, v[P_LAYER_MODE]), opacity 0-100 (v[P_LAYER_OPACITY]). Text
+   form, one line (the two parameters written in it, not as a group's):
+     layer id=1234 mode=screen opacity=100       (off=1: there, not shown)
+   id is the other version's in the library (catalog.h). */
+enum { BLEND_SCREEN, BLEND_ADD, BLEND_LIGHTEN, BLEND_SUBTRACT, BLEND_MULTIPLY, BLEND_DIVIDE, BLEND_MODES };
+extern const char *const recipe_blend_keys[BLEND_MODES];   /* "screen", "add"... */
+typedef struct { int on, off; long long id; } recipe_layer;
+
 typedef struct
 {
   float v[P_COUNT];
   recipe_lens lens;
+  recipe_layer layer;
   recipe_curve curve[CURVE_COUNT];
   int nspots, nspoints;
   recipe_spot spot[RECIPE_SPOTS];
@@ -272,6 +288,8 @@ void recipe_stroke_remove (recipe *r, int i);
 int recipe_strokes_equal (const recipe *a, const recipe *b);
 /* Lens profiles: the same? (Only what changes the picture, and the name.) */
 int recipe_lens_equal (const recipe_lens *a, const recipe_lens *b);
+/* The layer is there and shown (on, not switched off, opacity above 0). */
+int recipe_layer_shown (const recipe *r);
 /* Formats only the look (no geometry lines): what a preset stores. */
 int recipe_format_look (const recipe *r, char *out, size_t n);
 

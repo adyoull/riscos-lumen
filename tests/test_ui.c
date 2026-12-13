@@ -2998,14 +2998,15 @@ int main (int argc, char **argv)
     browser_focus_on (0);
     click (16 + 352 + 60, -16 - 60, Button_Adjust);      /* add the second photo (Large thumbnails) */
     click (5, -5, Button_Menu);
-    CHECK (strstr (item_text (submenu (menu_open, 1), 20), "Remove from library") != NULL && strstr (item_text (submenu (menu_open, 1), 16), "Print") != NULL
+    CHECK (strstr (item_text (submenu (menu_open, 1), 21), "Remove from library") != NULL && strstr (item_text (submenu (menu_open, 1), 16), "Print") != NULL
            && strstr (item_text (submenu (menu_open, 1), 18), "Stack frames") != NULL
            && strstr (item_text (submenu (menu_open, 1), 19), "Combine photos") != NULL
            && !(item (submenu (menu_open, 1), 19)[2] & (1 << 22))
+           && strstr (item_text (submenu (menu_open, 1), 20), "Layer photos") != NULL && !(item (submenu (menu_open, 1), 20)[2] & (1 << 22))
            && strstr (item_text (submenu (menu_open, 1), 15), "Export as library") != NULL, "Selection > Export as library..., Print..., Remove from library");
     CHECK (!strcmp (item_text (submenu (menu_open, 1), 2), "Flag / unflag \x8BP"), "Selection > Flag / unflag, Shift-P shown");
     asked[0] = '\0';
-    choose (1, 20, -1);
+    choose (1, 21, -1);
     CHECK (strstr (asked, "these 2 photos") != NULL, "it asks about the two");
     CHECK (browser_count () == before - 3 && viewer_item () == 0, "both gone, and the Viewer let its photo go");
 
@@ -3699,7 +3700,7 @@ int main (int argc, char **argv)
     CHECK (browser_count () == 4, "stack: four lights imported");
     browser_select_all (1);
     click (5, -5, Button_Menu);
-    CHECK (strstr (item_text (submenu (menu_open, 1), 18), "Stack frames") != NULL && !(item (submenu (menu_open, 1), 20)[2] & (1 << 22)),
+    CHECK (strstr (item_text (submenu (menu_open, 1), 18), "Stack frames") != NULL && !(item (submenu (menu_open, 1), 21)[2] & (1 << 22)),
            "Selection > Stack frames..., there to choose");
     choose (1, 18, -1);
     CHECK (strstr (stackbox_line (0), "Lights: 4 FITS frames, Light1") != NULL, "Stack frames: the four lights");
@@ -3783,6 +3784,69 @@ int main (int argc, char **argv)
       browser_set_source (&src);
     }
     CHECK (browser_count () == 2, "combine: two pictures imported");
+    /* Layer photos: Stars (clicked last) over Nebula, live in the Viewer. */
+    {
+      cat_item it;
+      int stars = -1, nebula = -1, i;
+      unsigned before_px, px;
+      for (i = 0; i < 2; i++)
+        if (browser_item (i, &it))
+          {
+            cat_details d;
+            cat_get_details (lib_cat (app_library ()), it.id, &d);
+            if (strstr (d.path, "Stars"))
+              stars = i;
+            else
+              nebula = i;
+          }
+      browser_focus_on (nebula);
+      viewer_open (nebula);
+      nulls_until_idle ();
+      before_px = viewer_full_pixel (32, 24);
+      mainwin_set_mode (LAYOUT_BROWSER);
+      browser_focus_on (stars);
+      browser_select_all (1);
+      click (5, -5, Button_Menu);
+      CHECK (strstr (item_text (submenu (menu_open, 1), 20), "Layer photos") != NULL && !(item (submenu (menu_open, 1), 20)[2] & (1 << 22)),
+             "Selection > Layer photos, for two");
+      choose (1, 20, -1);
+      nulls_until_idle ();
+      browser_item (stars, &it);
+      px = viewer_full_pixel (32, 24);
+      CHECK (mainwin_mode () == LAYOUT_VIEWER && viewer_layer_id () == it.id && strstr (viewer_layer_line (), "Over it: ")
+             && strstr (viewer_layer_line (), "Stars"), "Layer photos: Nebula in the Viewer, Stars over it");
+      CHECK (before_px != 0xFFFFFFFFu && px != 0xFFFFFFFFu && (px & 255) > (before_px & 255) + 60
+             && (viewer_full_pixel (5, 5) & 255) < (before_px & 255) + 6, "the star shows through, Screen; the sky as it was");
+      CHECK (viewer_row_top (P_LAYER_MODE) && viewer_row_top (P_LAYER_OPACITY), "its Layer group: Blend and Opacity");
+      viewer_toggle_zoom ();
+      nulls_until_idle ();
+      px = viewer_zoom_pixel (32, 24);
+      CHECK (viewer_zoomed () == 2 && px != 0xFFFFFFFFu && (px & 255) > (before_px & 255) + 60
+             && (viewer_zoom_pixel (5, 5) & 255) < (before_px & 255) + 6, "at 100% too");
+      viewer_toggle_zoom ();
+      nulls_until_idle ();
+      {
+        recipe r = *viewer_recipe ();
+        char text[RECIPE_TEXT_MAX];
+        browser_item (nebula, &it);
+        cat_get_recipe (lib_cat (app_library ()), it.id, text, sizeof text);
+        CHECK (strstr (text, "layer id=") && strstr (text, "mode=screen opacity=100") && r.layer.on, "kept in the photo's recipe");
+        {
+          char tp[1100], e[200];
+          rgb_image t;
+          nulls_until_idle ();
+          lib_thumb_path (app_library (), it.id, tp, sizeof tp);
+          CHECK (img_load_jpeg (tp, &t, e, sizeof e) == 0 && t.w == 64 && t.rgb[(24 * 64 + 32) * 3] > 90 + 30 && t.rgb[(5 * 64 + 5) * 3] < 100,
+                 "its thumbnail has the layer too");
+          free (t.rgb);
+        }
+      }
+      viewer_set_layer (0);
+      nulls_until_idle ();
+      CHECK (viewer_layer_id () == 0 && !viewer_row_top (P_LAYER_MODE) && viewer_full_pixel (32, 24) == before_px, "Remove: the photo as it was");
+      mainwin_set_mode (LAYOUT_BROWSER);
+      browser_select_all (1);
+    }
     browser_select_all (1);
     click (5, -5, Button_Menu);
     CHECK (strstr (item_text (submenu (menu_open, 1), 19), "Combine photos") != NULL && !(item (submenu (menu_open, 1), 19)[2] & (1 << 22)),

@@ -8,6 +8,7 @@
 #include <string.h>
 #include <png.h>
 #include "combine.h"
+#include "layer.h"
 #include "export.h"
 #include "fsys.h"
 
@@ -52,32 +53,7 @@ void combine_blend (unsigned char *base, const unsigned char *over, size_t n, in
 {
   size_t i;
   for (i = 0; i < n * 3; i++)
-    {
-      unsigned a = base[i], b = over[i], v;
-      switch (mode)
-        {
-        case BLEND_ADD:
-          v = a + b > 255 ? 255 : a + b;
-          break;
-        case BLEND_LIGHTEN:
-          v = a > b ? a : b;
-          break;
-        case BLEND_SUBTRACT:
-          v = a > b ? a - b : 0;
-          break;
-        case BLEND_MULTIPLY:
-          v = (a * b + 127) / 255;
-          break;
-        case BLEND_DIVIDE:
-          v = b == 0 ? (a ? 255 : 0) : (a * 255 + b / 2) / b;
-          v = v > 255 ? 255 : v;
-          break;
-        default:
-          v = 255 - ((255 - a) * (255 - b) + 127) / 255;
-          break;
-        }
-      base[i] = (unsigned char) v;
-    }
+    base[i] = (unsigned char) layer_blend_value (base[i], over[i], mode, 255);   /* as a live layer (layer.h) */
 }
 
 static void png_fail (png_structp p, png_const_charp msg)

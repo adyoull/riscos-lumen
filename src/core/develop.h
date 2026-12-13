@@ -137,5 +137,8 @@ void develop_rgb8 (const develop *d, rgb_image *img);
 /* The whole recipe, geometry included, on an 8-bit sRGB image; may change
    its size (img->rgb is replaced). 0 on success. */
 int develop_image (const recipe *r, rgb_image *img);
+/* The same with the recipe's layer blended in from lc (a canvas the size
+   of img, as layer.h makes; NULL for none). */
+int develop_image_layer (const recipe *r, rgb_image *img, const void *lc);
 
 #endif

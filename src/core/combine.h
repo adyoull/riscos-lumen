@@ -32,7 +32,6 @@
 #include <stddef.h>
 #include "recipe.h"
 
-enum { BLEND_SCREEN, BLEND_ADD, BLEND_LIGHTEN, BLEND_SUBTRACT, BLEND_MULTIPLY, BLEND_DIVIDE, BLEND_MODES };
 
 /* A photo to combine: its file, stored size, orientation (EXIF) and
    adjustments, as the library has them. */

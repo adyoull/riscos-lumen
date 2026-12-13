@@ -1,5 +1,23 @@
 # Lumen changelog
 
+## 0.0.47 (not released yet)
+
+- A live layer (Selection > Layer photos): another photo in the library
+  laid over the one in the Viewer as it's edited, as Combine does once:
+  the one clicked last goes on top. The Viewer's new Layer group names it
+  and has Blend (Screen, Add, Lighten, Subtract, Multiply, Divide) and
+  Opacity, with Hide/Show and Remove. Each photo keeps its own
+  adjustments; the layer is laid over the finished picture (in sRGB, as
+  a paint program does), centred on the photo before its geometry, so a
+  crop or a turn takes it along. It's kept in the recipe ("layer id=
+  mode= opacity="), and the Viewer, 100%, the loupe, exports, prints and
+  thumbnails all have it. layer.c; export's EXPORT_MEMORY.
+- Combine photos: Subtract, Multiply and Divide too.
+- FITS Stretch: Protect (0-100, 0 as before) bends the stretch over above
+  the sky towards an arcsinh curve that puts the sky in the same place,
+  so a bright nebula core (NGC 1333's, M42's) isn't squeezed up to
+  white. The guide says what to try for a blown core.
+
 ## 0.0.46 (11 Dec 2026)
 
 - Built with UnixLib 5.0.3.13-rc69 (was rc31): LumenRaw 1.7 and

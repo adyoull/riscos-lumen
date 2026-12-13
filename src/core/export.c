@@ -26,6 +26,7 @@
 #include "tiffmeta.h"
 #include "sprite.h"
 #include "fits.h"
+#include "layer.h"
 
 #define BAND 16                        /* rows rendered at a time */
 
@@ -85,6 +86,12 @@ struct exporter
   sprite_writer *sw;
   fits_writer *fw;                     /* FITS: 32-bit floating point */
   float *rowf;
+  uint16_t *mem;                       /* EXPORT_MEMORY: the picture, 16-bit sRGB */
+  /* A layer (layer.h): made first, then blended into each band at the end. */
+  layer_job *lj;
+  layer_canvas lc;
+  int lw, lh;                          /* the size it was started for */
+  uint16_t *llin;                      /* a band's rows of it, after geometry */
   /* EXIF */
   unsigned char *src_tiff;             /* the original's, copied; NULL if none */
   size_t src_tiff_len;
@@ -272,7 +279,8 @@ exporter *export_start (const char *src, int src_w, int src_h, int orientation,
     decode_side = 1 << 30;
   rawjob_set_raw_noise ((int) r->v[P_NOISE_RAW]);   /* a raw photo's own noise reduction, in the plug-in */
   thumbgen_set_fits_stretch (r->v[P_FITS_AMOUNT], r->v[P_FITS_BLACK], r->v[P_FITS_PROTECT]);   /* a FITS picture's stretch */
-  e->out16 = (e->o.bits16 && (e->o.format == EXPORT_TIFF || e->o.format == EXPORT_PNG)) || e->o.format == EXPORT_FITS;
+  e->out16 = (e->o.bits16 && (e->o.format == EXPORT_TIFF || e->o.format == EXPORT_PNG)) || e->o.format == EXPORT_FITS
+             || e->o.format == EXPORT_MEMORY;
   e->tg = thumbgen_start_ex (src, NULL, decode_side, orientation, THUMBGEN_DEEP | (mt_workers () ? THUMBGEN_PRELOAD : 0),
                              err, errlen);
   thumbgen_set_fits_stretch (100, 0, 0);
@@ -284,7 +292,34 @@ exporter *export_start (const char *src, int src_w, int src_h, int orientation,
       return NULL;
     }
   develop_prepare (e->dev, r);
-  read_source_exif (e, src);
+  /* A layer: started now (here on the main thread, where a plug-in can be
+     asked), at the size the photo will be decoded at, near enough; made
+     to fit exactly when it's taken. */
+  if (recipe_layer_shown (r) && e->o.format != EXPORT_MEMORY)
+    {
+      int cw = full_w, ch = full_h;
+      if (cw > 0 && ch > 0 && decode_side < (1 << 30))
+        {
+          double sc = (double) decode_side / longer (src_w, src_h);
+          if (sc < 1)
+            {
+              cw = (int) floor (full_w * sc + 0.5);
+              ch = (int) floor (full_h * sc + 0.5);
+            }
+        }
+      if (cw > 0 && ch > 0)
+        {
+          e->lw = cw;
+          e->lh = ch;
+          if (!(e->lj = layer_start (r, full_w, full_h, cw, ch, err, errlen)))
+            {
+              export_free (e);
+              return NULL;
+            }
+        }
+    }
+  if (e->o.format != EXPORT_MEMORY)
+    read_source_exif (e, src);
   return e;
 }
 
@@ -348,6 +383,15 @@ static int open_output_ (exporter *e, out_scratch *z)
 {
   unsigned char *exif = z->exif;
   size_t exif_len;
+  if (e->o.format == EXPORT_MEMORY)
+    {
+      if (!(e->mem = malloc ((size_t) e->g.ow * e->g.oh * 3 * sizeof *e->mem)))
+        {
+          snprintf (e->err, sizeof e->err, "Not enough memory");
+          return -1;
+        }
+      return 0;
+    }
   if (e->o.format == EXPORT_FITS)
     {
       /* RGB, floating point, the values as seen (sRGB, 0-1): what Siril
@@ -577,6 +621,12 @@ static int write_rows16 (exporter *e, int y0, int y1, const uint16_t *band)
   int x;
   for (y = y0; y < y1; y++)
     {
+      if (e->o.format == EXPORT_MEMORY)
+        {
+          memcpy (e->mem + (size_t) y * e->g.ow * 3, band + (size_t) (y - y0) * e->g.ow * 3,
+                  (size_t) e->g.ow * 3 * sizeof *e->mem);
+          continue;
+        }
       memcpy (e->row16, band + (size_t) (y - y0) * e->g.ow * 3, (size_t) e->g.ow * 3 * sizeof *e->row16);
       colour_row16_from_srgb (e->o.colour, e->row16, e->g.ow);
       if (e->o.format == EXPORT_FITS)
@@ -618,6 +668,8 @@ static int write_rows16 (exporter *e, int y0, int y1, const uint16_t *band)
 static int finish_output (exporter *e)
 {
   int bad = 0;
+  if (e->o.format == EXPORT_MEMORY)
+    return 0;
   if (e->o.format == EXPORT_FITS)
     {
       fits_writer *fw = e->fw;
@@ -702,10 +754,39 @@ static void export_band (void *ctx, int y0, int y1, int slot)
     develop_rows (e->dev, e->lin, e->g.ow, y0, y1, e->px, NULL);
 }
 
+/* The layer, once made: the canvas the size the photo was decoded at. */
+static int take_layer (exporter *e)
+{
+  layer_canvas c;
+  if (layer_take (e->lj, &c))
+    {
+      snprintf (e->err, sizeof e->err, "Not enough memory for the layer");
+      return -1;
+    }
+  layer_free (e->lj);
+  e->lj = NULL;
+  e->lc = c;
+  return 0;
+}
+
 int export_step (exporter *e, int rows)
 {
   if (e->done)
     return e->done;
+  if (e->lj)
+    {
+      int r = layer_step (e->lj, rows);
+      if (r < 0)
+        {
+          snprintf (e->err, sizeof e->err, "%s", layer_error (e->lj));
+          return e->done = -1;
+        }
+      if (r == 0)
+        return 0;
+      if (take_layer (e))
+        return e->done = -1;
+      return 0;
+    }
   if (e->tg)
     {
       int r = thumbgen_step (e->tg, rows);
@@ -745,6 +826,18 @@ int export_step (exporter *e, int rows)
         int ow, oh, fw, fh;
         export_plan_opts (e->img.w, e->img.h, &e->r, &e->o, &ow, &oh);
         geom_plan_make (&e->g, &e->r, e->img.w, e->img.h, 1, ow, oh);
+        /* The layer the size the photo came (decoding can round). */
+        if (e->lc.px && (e->lc.w != e->img.w || e->lc.h != e->img.h))
+          {
+            layer_canvas c;
+            if (layer_canvas_scale (&e->lc, e->img.w, e->img.h, &c))
+              {
+                snprintf (e->err, sizeof e->err, "Not enough memory for the layer");
+                return e->done = -1;
+              }
+            layer_canvas_free (&e->lc);
+            e->lc = c;
+          }
         /* Highlights & Shadows: the lightness map of the whole picture. */
         if (develop_needs_mask (e->dev))
           {
@@ -803,6 +896,11 @@ int export_step (exporter *e, int rows)
       /* With band helpers (mt_bands), a band for each to work on at once. */
       e->band *= mt_band_slots ();
       e->lin = malloc ((size_t) e->g.ow * (e->band + 2 * e->margin) * 6);
+      if (e->lc.px && !(e->llin = malloc ((size_t) e->g.ow * e->band * 6)))
+        {
+          snprintf (e->err, sizeof e->err, "Not enough memory for the layer");
+          return e->done = -1;
+        }
       if (e->out16)
         {
           e->px16 = malloc ((size_t) e->g.ow * (e->band + 2 * e->margin) * 6);
@@ -846,6 +944,12 @@ int export_step (exporter *e, int rows)
               snprintf (e->err, sizeof e->err, "Not enough memory");
               return e->done = -1;
             }
+          if (e->lc.px)
+            {
+              geom_region16 (&e->g, e->lc.px, e->llin, 0, e->y, e->g.ow, y1 - e->y);
+              layer_blend48 (e->px16 + (size_t) (e->y - a) * e->g.ow * 3, e->llin, (size_t) e->g.ow * (y1 - e->y),
+                             (int) e->r.v[P_LAYER_MODE], e->r.v[P_LAYER_OPACITY]);
+            }
           if (write_rows16 (e, e->y, y1, e->px16 + (size_t) (e->y - a) * e->g.ow * 3))
             return e->done = -1;
           rows -= y1 - e->y;
@@ -861,6 +965,12 @@ int export_step (exporter *e, int rows)
         sharpen32 (e->px, e->g.ow, b - a, e->sharp, e->sigma);
       if (e->osharp > 0)
         sharpen32 (e->px, e->g.ow, b - a, e->osharp, e->osigma);
+      if (e->lc.px)
+        {
+          geom_region16 (&e->g, e->lc.px, e->llin, 0, e->y, e->g.ow, y1 - e->y);
+          layer_blend32 (e->px + (size_t) (e->y - a) * e->g.ow, e->llin, (size_t) e->g.ow * (y1 - e->y),
+                         (int) e->r.v[P_LAYER_MODE], e->r.v[P_LAYER_OPACITY]);
+        }
       if (write_rows (e, e->y, y1, e->px + (size_t) (e->y - a) * e->g.ow))
         return e->done = -1;
       rows -= y1 - e->y;
@@ -1002,7 +1112,7 @@ void export_bg_free (export_bg *b)
 
 int export_on_main (const exporter *e)
 {
-  return e->tg && thumbgen_on_main (e->tg);
+  return (e->tg && thumbgen_on_main (e->tg)) || (e->lj && layer_on_main (e->lj));
 }
 
 int export_phase (const exporter *e)
@@ -1023,10 +1133,26 @@ void export_size (const exporter *e, int *w, int *h)
   *h = e->g.oh;
 }
 
+uint16_t *export_take_memory (exporter *e, int *w, int *h)
+{
+  uint16_t *m;
+  if (!e || e->done != 1 || !e->mem)
+    return NULL;
+  m = e->mem;
+  e->mem = NULL;
+  *w = e->g.ow;
+  *h = e->g.oh;
+  return m;
+}
+
 void export_free (exporter *e)
 {
   if (!e)
     return;
+  free (e->mem);
+  layer_free (e->lj);
+  layer_canvas_free (&e->lc);
+  free (e->llin);
   thumbgen_free (e->tg);
   if (e->jc_live)
     {

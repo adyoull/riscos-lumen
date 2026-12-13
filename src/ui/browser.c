@@ -856,6 +856,33 @@ void browser_compare (void)
   viewer_compare_pair (i, i + 1 < n ? i + 1 : i - 1);
 }
 
+/* Layer photos: the two selected, the one clicked last laid over the
+   other, which opens in the Viewer with it (its Layer group). */
+void browser_layer (void)
+{
+  int i, a = -1, b = -1, k = 0, under, over;
+  cat_item it;
+  for (i = 0; i < n; i++)
+    if (sel[i])
+      {
+        if (k == 0) a = i;
+        else if (k == 1) b = i;
+        k++;
+      }
+  if (k != 2)
+    {
+      app_report ("Select two photos: the one to lay over the other last.");
+      return;
+    }
+  over = focus == a ? a : b;
+  under = over == a ? b : a;
+  if (!browser_item (over, &it))
+    return;
+  browser_focus_on (under);
+  viewer_open (under);
+  viewer_set_layer (it.id);
+}
+
 /* --- versions and stacks */
 
 /* For the tests: cell i's stack badge in screen coordinates, as last drawn. 1 if it has one. */

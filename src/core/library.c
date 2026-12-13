@@ -11,6 +11,7 @@
 #include "exif.h"
 #include "fsys.h"
 #include "library.h"
+#include "layer.h"
 #include "libxfer.h"
 #include "xmp.h"
 #include "thumbgen.h"
@@ -20,6 +21,7 @@
 #include "sprite.h"
 #include "fits.h"
 #include "mt.h"
+#include "export.h"
 
 #define HEAD_BYTES (128 * 1024)       /* enough for EXIF in nearly every camera's files */
 #define PROBE_BYTES 4200              /* enough to tell what a file is (plug-ins' signatures are in the first 4 KB) */
@@ -105,6 +107,24 @@ static int slot_has (const library *l, cat_id v);
 static int slots_used (const library *l);
 static int slots_wanted (const library *l);
 
+/* A layer's photo (layer.h): its file, size and recipe from the catalogue. */
+static int resolve_layer (void *ctx, long long id, layer_source *src)
+{
+  library *l = ctx;
+  cat_details d;
+  static char text[RECIPE_TEXT_MAX];
+  if (cat_get_details (l->db, id, &d) || !d.path[0])
+    return -1;
+  snprintf (src->path, sizeof src->path, "%s", d.path);
+  src->w = d.width;
+  src->h = d.height;
+  src->orientation = d.orientation > 0 ? d.orientation : 1;
+  text[0] = 0;
+  cat_get_recipe (l->db, id, text, sizeof text);
+  recipe_parse (&src->r, text);
+  return 0;
+}
+
 int lib_open (library **out, const char *root, char *err, size_t errlen)
 {
   library *l = calloc (1, sizeof *l);
@@ -158,6 +178,7 @@ int lib_open (library **out, const char *root, char *err, size_t errlen)
     l->geo_more = cat_geo_unread (l->db, &o) == 1;
   }
   *out = l;
+  layer_set_resolver (resolve_layer, l);   /* layers are this library's photos */
   return 0;
 }
 
@@ -321,6 +342,8 @@ void lib_close (library *l)
 {
   if (!l)
     return;
+  if (layer_resolver_ctx () == l)
+    layer_set_resolver (NULL, NULL);
   while (l->roots)
     {
       root_req *r = l->roots;
@@ -952,6 +975,8 @@ static int import_step (library *l)
 
 /* --- thumbnails ---------------------------------------------------------- */
 
+static int thumb_layer_canvas (const char *recipe_text, const recipe *r, const rgb_image *img, layer_canvas *c);
+
 /* A thumbnail read: with a recipe, its pixels developed, then saved.
    r is thumbgen_step's answer; 1 if made, -1 if not (err says why). On
    whichever thread read it. */
@@ -974,8 +999,15 @@ static int thumb_finish_ (thumbgen *tg, int r, const char *recipe_text, const ch
           r = 0;
           if (recipe_text[0])
             {
+              layer_canvas lc;
               recipe_parse (&rc, recipe_text);
-              r = develop_image (&rc, &img);
+              if (recipe_layer_shown (&rc) && thumb_layer_canvas (recipe_text, &rc, &img, &lc) == 0)
+                {
+                  r = develop_image_layer (&rc, &img, &lc);
+                  layer_canvas_free (&lc);
+                }
+              else
+                r = develop_image (&rc, &img);
             }
           if (r == 0)
             r = (jpg ? img_encode_jpeg (&img, 85, jpg, jlen, e, sizeof e) : img_save_jpeg (&img, dst, 85, e, sizeof e)) == 0 ? 1
@@ -995,6 +1027,65 @@ static int thumb_finish (thumbgen *tg, int r, const char *recipe_text, const cha
 
 /* A thumbgen started for version v: NULL with l->err set if it can't
    be (marked failed). */
+/* A thumbnail with a layer (layer.h): the layer's photo's own thumbnail
+   laid over it, at the same scale. Said in a line added to the recipe
+   text the thumbnail is finished with (thumb_finish_, maybe on a worker,
+   where the catalogue can't be asked):
+     layerthumb bw=4032 bh=3024 lw=4032 lh=3024 path=<its thumbnail>
+   bw x bh this photo upright at full size, lw x lh the layer's photo as
+   shown (its crop and all) at full size. */
+static void thumb_layer_line (library *l, cat_id v, char *recipe_text, size_t rn)
+{
+  static recipe r;
+  static layer_source ls;
+  cat_details d;
+  char path[1100];
+  fsys_entry fe;
+  size_t used;
+  int lw, lh, uw, uh;
+  if (!strstr (recipe_text, "layer "))
+    return;
+  recipe_parse (&r, recipe_text);
+  if (!recipe_layer_shown (&r) || cat_get_details (l->db, v, &d) || resolve_layer (l, r.layer.id, &ls))
+    return;
+  lib_thumb_path (l, r.layer.id, path, sizeof path);
+  if (fsys_stat (path, &fe) != 0)
+    return;                            /* none yet: without it until this one is made again */
+  uw = ls.orientation >= 5 ? ls.h : ls.w;
+  uh = ls.orientation >= 5 ? ls.w : ls.h;
+  export_plan_size (uw, uh, &ls.r, 0, &lw, &lh);
+  used = strlen (recipe_text);
+  if (used && recipe_text[used - 1] != '\n' && used + 1 < rn)
+    recipe_text[used++] = '\n', recipe_text[used] = 0;
+  snprintf (recipe_text + used, rn - used, "layerthumb bw=%d bh=%d lw=%d lh=%d path=%s\n",
+            d.orientation >= 5 ? d.height : d.width, d.orientation >= 5 ? d.width : d.height, lw, lh, path);
+}
+
+/* The layer's canvas for a thumbnail img (upright, before geometry), from
+   the layerthumb line; 0, or -1 if there's none. */
+static int thumb_layer_canvas (const char *recipe_text, const recipe *r, const rgb_image *img, layer_canvas *c)
+{
+  const char *ln = strstr (recipe_text, "layerthumb ");
+  int bw = 0, bh = 0, lw = 0, lh = 0, tw, th, ok;
+  char path[1100], e[200];
+  const char *pp;
+  rgb_image t;
+  double sc;
+  if (!ln || sscanf (ln, "layerthumb bw=%d bh=%d lw=%d lh=%d", &bw, &bh, &lw, &lh) != 4 || bw <= 0 || bh <= 0
+      || !(pp = strstr (ln, " path=")))
+    return -1;
+  snprintf (path, sizeof path, "%s", pp + 6);
+  path[strcspn (path, "\n")] = 0;
+  if (img_load_jpeg (path, &t, e, sizeof e))
+    return -1;
+  sc = bw >= bh ? (double) img->w / bw : (double) img->h / bh;
+  tw = (int) (lw * sc + 0.5);
+  th = (int) (lh * sc + 0.5);
+  ok = layer_canvas_from_rgb8 (t.rgb, t.w, t.h, tw > 0 ? tw : 1, th > 0 ? th : 1, img->w, img->h, (int) r->v[P_LAYER_MODE], c);
+  free (t.rgb);
+  return ok;
+}
+
 static thumbgen *thumb_begin (library *l, cat_id v, const char *src, int orient, const char *recipe_text,
                               char *dst, size_t dn, int in_memory)
 {
@@ -1093,6 +1184,7 @@ static int thumb_step_main (library *l, lib_thumb_fn *done, void *ctx)
           l->thumbs_pending = 0;
           return -1;
         }
+      thumb_layer_line (l, v, l->tg_recipe, sizeof l->tg_recipe);
       l->tg = thumb_begin (l, v, src, orient, l->tg_recipe, l->tg_dst, sizeof l->tg_dst, 0);
       l->tg_version = v;
       return 0;
@@ -1231,6 +1323,7 @@ static int thumb_step_mt (library *l, lib_thumb_fn *done, void *ctx)
         }
       s->v = v;
       s->wanted = wanted;
+      thumb_layer_line (l, v, s->recipe, sizeof s->recipe);
       if (!(s->tg = thumb_begin (l, v, src, orient, s->recipe, s->dst, sizeof s->dst, 1)))
         {
           free (s);

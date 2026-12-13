@@ -7,6 +7,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include "develop.h"
+#include "layer.h"
 #include "retouch.h"
 #include "geometry.h"
 #include "simd.h"
@@ -1190,6 +1191,13 @@ void develop_rows16 (const develop *d, const uint16_t *src, int w, int y0, int y
 
 int develop_image (const recipe *r, rgb_image *img)
 {
+  return develop_image_layer (r, img, NULL);
+}
+
+int develop_image_layer (const recipe *r, rgb_image *img, const void *lcv)
+{
+  const layer_canvas *lc = lcv && ((const layer_canvas *) lcv)->px && ((const layer_canvas *) lcv)->w == img->w
+                           && ((const layer_canvas *) lcv)->h == img->h && recipe_layer_shown (r) ? lcv : NULL;
   develop *d = malloc (sizeof *d);
   geom_plan g;
   uint16_t *lin = NULL, *out = NULL;
@@ -1201,7 +1209,7 @@ int develop_image (const recipe *r, rgb_image *img)
     return -1;
   retouch_rgb8 (img->rgb, img->w, img->h, r);   /* spots first, on the photo upright */
   develop_prepare (d, r);
-  if (!geometry && !develop_needs_mask (d))
+  if (!geometry && !develop_needs_mask (d) && !lc)
     {
       develop_rgb8 (d, img);
       free (d);
@@ -1238,6 +1246,13 @@ int develop_image (const recipe *r, rgb_image *img)
     geom_rows (&g, lin, out, 0, oh);
   develop_region (d, ow, oh, 0, 0);    /* the vignette's frame: the whole picture */
   develop_rows (d, out, ow, 0, oh, px, NULL);
+  if (lc)
+    {
+      /* The layer through the same geometry (lin, done with, holds it). */
+      if (geometry)
+        geom_rows (&g, lc->px, lin, 0, oh);
+      layer_blend32 (px, geometry ? lin : lc->px, n, (int) r->v[P_LAYER_MODE], r->v[P_LAYER_OPACITY]);
+    }
   for (i = 0; i < n; i++)
     {
       rgb[3 * i] = (unsigned char) (px[i] & 255);

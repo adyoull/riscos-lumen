@@ -15,11 +15,14 @@
 #ifndef LUMEN_EXPORT_H
 #define LUMEN_EXPORT_H
 #include <stddef.h>
+#include <stdint.h>
 #include "recipe.h"
 #include "exif.h"
 
 /* A Sprite is a 32-bit RISC OS sprite (sprite.h): sRGB, no metadata. */
-enum { EXPORT_JPEG, EXPORT_PNG, EXPORT_TIFF, EXPORT_SPRITE, EXPORT_FITS };
+enum { EXPORT_JPEG, EXPORT_PNG, EXPORT_TIFF, EXPORT_SPRITE, EXPORT_FITS, EXPORT_MEMORY };
+/* EXPORT_MEMORY: no file (dst unused); the picture is kept, 16-bit sRGB
+   as seen (3 a pixel), for export_take_memory: a layer (layer.h). */
 
 /* Sharpening for the output, after any in the recipe: none, then for
    screens (low), for most uses (standard) and for print (high). */
@@ -82,6 +85,9 @@ enum { EXPORT_PLUGIN, EXPORT_READING, EXPORT_WORKING };
 int export_phase (const exporter *e);
 const char *export_error (const exporter *e);
 void export_size (const exporter *e, int *w, int *h);  /* once decoding is done */
+/* EXPORT_MEMORY, once written: the picture (the caller frees it) and its
+   size; NULL if there's none. */
+uint16_t *export_take_memory (exporter *e, int *w, int *h);
 /* Frees it; if it hadn't finished, its partial file is removed. */
 void export_free (exporter *e);
 
