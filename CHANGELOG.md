@@ -1,6 +1,6 @@
 # Lumen changelog
 
-## 0.0.47 (not released yet)
+## 0.0.47 (13 Dec 2026)
 
 - A live overlay (Selection > Overlay photo): another photo in the
   library laid over the one in the Viewer as it's edited, as Combine does
