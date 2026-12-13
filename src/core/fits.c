@@ -1027,6 +1027,7 @@ static double curve (const chan_curve *k, double v)
 #define CORE_WHITE 100.0                /* MADNs above the sky where Core's curve reaches white, at the least, */
 #define CORE_RANGE 6.0                  /* and times this at 100 */
 #define CORE_MAP 192                     /* its brightness map's longer side, in cells */
+#define CORE_BLUR 60                     /* the map blurred over its longer side / this (in cells) */
 
 int fits_core16 (const fits_stats *st, const fits_look *lk, int w, int h, const uint16_t *lin16, const float *linf,
                  uint16_t *out)
@@ -1072,9 +1073,10 @@ int fits_core16 (const fits_stats *st, const fits_look *lk, int w, int h, const 
         int cw = (x + 1) * cell > w ? w - x * cell : cell, ch = (y + 1) * cell > h ? h - y * cell : cell;
         map[y * mw + x] /= 65535.0f * cw * ch;
       }
-  /* ...blurred over a couple of percent of the picture (three box passes
-     each way, near a Gaussian)... */
-  r = (mw > mh ? mw : mh) / 200 + 1;
+  /* ...blurred over a few percent of the picture (three box passes each
+     way, near a Gaussian): wide enough that Core fades in gently round a
+     core, rather than as a ring... */
+  r = (mw > mh ? mw : mh) / CORE_BLUR + 1;
   for (pass = 0; pass < 6; pass++)
     {
       int horiz = pass % 2 == 0;
@@ -1122,7 +1124,8 @@ int fits_core16 (const fits_stats *st, const fits_look *lk, int w, int h, const 
             {
               int ch = c < st->nch ? c : 0;
               size_t i = ((size_t) y * w + x) * 3 + c;
-              double v = lin16 ? lin16[i] / 65535.0 : linf[i], a = curve (&cc[ch], v);
+              double v = lin16 ? lin16[i] / 65535.0 : linf[i], a;
+              a = curve (&cc[ch], v);
               double o = p[c] / 65535.0 * (1 - wt) + a * wt;
               p[c] = (uint16_t) (o <= 0 ? 0 : o >= 1 ? 65535 : o * 65535 + 0.5);
             }
