@@ -3259,18 +3259,39 @@ static void test_fits (void)
       fits_stretch_lut16 (&st, &lk, lnk);
       CHECK (lnk[2][faint] == lnk[0][faint] && lnk[1][core] == lnk[2][core] && abs (lnk[0][sky] - prot[0][sky]) < 300,
              "fits stretch: Linked: every colour stretched alike from its sky");
+      /* Core: a bright patch on a dark sky held down, the sky as it was. */
+      {
+        enum { CW = 96, CH = 64 };
+        static uint16_t lin[CW * CH * 3], o0[CW * CH * 3], o1[CW * CH * 3];
+        int x, y, i;
+        lk = fits_look_default ();
+        for (y = 0; y < CH; y++)
+          for (x = 0; x < CW; x++)
+            for (c = 0; c < 3; c++)
+              lin[(y * CW + x) * 3 + c] = (uint16_t) ((x - 48) * (x - 48) + (y - 32) * (y - 32) < 100 ? core : sky);
+        for (i = 0; i < CW * CH * 3; i++)
+          o0[i] = mtf[i % 3][lin[i]];
+        memcpy (o1, o0, sizeof o1);
+        lk.core = 0.7;
+        CHECK (fits_core16 (&st, &lk, CW, CH, lin, NULL, o1) == 0 && o1[(32 * CW + 48) * 3] < o0[(32 * CW + 48) * 3] - 8000
+               && o1[(5 * CW + 5) * 3] == o0[(5 * CW + 5) * 3] && o1[(32 * CW + 48) * 3 + 2] == o1[(32 * CW + 48) * 3],
+               "fits stretch: Core: a bright core held down (its colours alike), the sky away from it as it was");
+        lk.core = 0;
+        memcpy (o1, o0, sizeof o1);
+        CHECK (fits_core16 (&st, &lk, CW, CH, lin, NULL, o1) == 0 && !memcmp (o1, o0, sizeof o1), "fits stretch: Core 0: nothing");
+      }
     }
     p (path2, "Fits/moon.fits"); write_fits (path2, 16, 64, 48, 1, td, moon_fn, NULL, 0, 0);
     fits_decode (path2, 1 << 30, &b, err, sizeof err);
     moon_full = b.rgb ? b.rgb[(24 * 64 + 32) * 3] : -1;
     sky_full = b.rgb ? b.rgb[(2 * 64 + 2) * 3] : -1;
     free (b.rgb);
-    { fits_look lk_ = { 10 / 100.0, 0 / 100.0, 0, 0 }; thumbgen_set_fits_look (&lk_); }
+    { fits_look lk_ = { 10 / 100.0, 0 / 100.0, 0, 0, 0 }; thumbgen_set_fits_look (&lk_); }
     fits_decode (path2, 1 << 30, &b, err, sizeof err);
     moon_less = b.rgb ? b.rgb[(24 * 64 + 32) * 3] : -1;
     sky_less = b.rgb ? b.rgb[(2 * 64 + 2) * 3] : -1;
     free (b.rgb);
-    { fits_look lk_ = { 100 / 100.0, 100 / 100.0, 0, 0 }; thumbgen_set_fits_look (&lk_); }
+    { fits_look lk_ = { 100 / 100.0, 100 / 100.0, 0, 0, 0 }; thumbgen_set_fits_look (&lk_); }
     fits_decode (path2, 1 << 30, &b, err, sizeof err);
     sky_dark = b.rgb ? b.rgb[(2 * 64 + 2) * 3] : -1;
     free (b.rgb);
@@ -3324,7 +3345,7 @@ static void test_fits (void)
       fits_linear fl = { 0, 0, 0, NULL, { 0, { 0 }, { 0 } } };
       rgb_image direct = { 0, 0, NULL }, again = { 0, 0, NULL }, first = { 0, 0, NULL };
       int r2;
-      { fits_look lk_ = { 40 / 100.0, 30 / 100.0, 0, 0 }; thumbgen_set_fits_look (&lk_); }
+      { fits_look lk_ = { 40 / 100.0, 30 / 100.0, 0, 0, 0 }; thumbgen_set_fits_look (&lk_); }
       tg2 = thumbgen_start (path2, NULL, 300, 6, err, sizeof err);
       thumbgen_set_fits_look (NULL);
       while (tg2 && (r2 = thumbgen_step (tg2, 64)) == 0)
@@ -3338,7 +3359,7 @@ static void test_fits (void)
       CHECK (tg2 && thumbgen_take (tg2, &first) == 0 && thumbgen_take_fits (tg2, &fl) == 0 && fl.px && fl.w == 300
              && fl.h == 90, "fits: the linear picture handed over with the stretched one");
       thumbgen_free (tg2);
-      CHECK (fl.px && thumbgen_fits_render (&fl, &(fits_look) { 0.4, 0.3, 0, 0 }, &again) == 0 && direct.rgb && again.w == direct.w
+      CHECK (fl.px && thumbgen_fits_render (&fl, &(fits_look) { 0.4, 0.3, 0, 0, 0 }, &again) == 0 && direct.rgb && again.w == direct.w
              && again.h == direct.h && direct.w == 90 && !memcmp (again.rgb, direct.rgb, (size_t) direct.w * direct.h * 3),
              "fits: stretched again from what was read, turned, the same as read with that stretch");
       CHECK (first.rgb && again.rgb && memcmp (again.rgb, first.rgb, (size_t) first.w * first.h * 3),

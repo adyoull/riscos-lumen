@@ -1,4 +1,4 @@
-Lumen 0.0.47 (13 Dec 2026, test build 1)
+Lumen 0.0.47 (13 Dec 2026, test build 2)
 ========================================
 Copyright (c) 2026 Andrew Youll. Released under the MIT licence: see
 !Lumen.Licences.Lumen.
@@ -69,7 +69,9 @@ have the layer too.
 
 FITS Stretch: Protect above 0 is an arcsinh stretch that keeps a bright
 nebula core from going white (about 50 for a DWARF's); Linked stretches
-every colour alike (a DWARF's nebulae otherwise come out green).
+every colour alike (a DWARF's nebulae otherwise come out green); Core
+leaves the rest as it is and stretches only the bright parts apart, so
+a blown nebula core comes back.
 
 The library lives in <Choices$Write>.Lumen.Library (normally inside
 !Boot.Choices). To keep it elsewhere, set Lumen$Library before running

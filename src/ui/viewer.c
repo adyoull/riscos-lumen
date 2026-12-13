@@ -223,9 +223,9 @@ static int photo_raw;                  /* a camera raw file: its full size is re
 static cat_id photo_original;          /* its original (for its preview, library.h) */
 static int photo_is_raw;               /* the original is read by a plug-in (a camera raw or HEIF photo) */
 static int photo_is_fits;              /* a FITS picture: the Stretch group */
-#define FITS_NP (P_FITS_LINKED - P_FITS_AMOUNT + 1)
+#define FITS_NP (P_FITS_CORE - P_FITS_AMOUNT + 1)
 static float loaded_fits[FITS_NP] = { 100 };   /* the Stretch group it was read with */
-static int is_fits_param (int p) { return p >= P_FITS_AMOUNT && p <= P_FITS_LINKED; }
+static int is_fits_param (int p) { return p >= P_FITS_AMOUNT && p <= P_FITS_CORE; }
 /* The Stretch group's values it was read with, as a recipe's. */
 static fits_look loaded_look (void)
 {
@@ -4654,7 +4654,7 @@ static void draw_slider (int p, int ox, int oy)
   draw_rect (kx - 7, mid - 15, kx + 7, mid + 15, p == dragging ? COL_ACCENT : COL_KNOB);
   snprintf (value, sizeof value, "%s%.*f", current.v[p] > 0 && d->min < 0 ? "+" : "",
             d->decimals, (double) current.v[p]);
-  if ((p >= P_LENS_DIST && p <= P_LENS_VIG) || p == P_FITS_AMOUNT || p == P_FITS_PROTECT)
+  if ((p >= P_LENS_DIST && p <= P_LENS_VIG) || p == P_FITS_AMOUNT || p == P_FITS_PROTECT || p == P_FITS_CORE)
     snprintf (value, sizeof value, "%.0f%%", (double) current.v[p]);
   if (p == P_NOISE_RAW)
     {

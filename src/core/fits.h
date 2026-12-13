@@ -96,8 +96,18 @@ void fits_reader_stats (const fits_reader *r, fits_stats *st);
    above 0 an arcsinh stretch whose white is further above the sky the
    higher it is (stretch_setup in fits.c), keeping bright cores; linked:
    one noise level for all the colours, so each is stretched alike. */
-typedef struct { double amount, black, protect; int linked; } fits_look;
-fits_look fits_look_default (void);   /* 1, 0, 0, 0: the full auto-stretch */
+typedef struct { double amount, black, protect; int linked; double core; } fits_look;
+fits_look fits_look_default (void);   /* 1, 0, 0, 0, 0: the full auto-stretch */
+/* Core (lk->core 0-1, 0 none): the bright parts of a picture stretched
+   by an arcsinh curve of their own (colours linked, white 100 MADNs above
+   the sky, up to 600 at 1), so a bright nebula core keeps its shape and
+   colour, the rest as the look stretches it. Where is bright is judged from the
+   picture as stretched, blurred (a couple of percent of its longer side),
+   so it's a part of the picture, not a level, that changes. out (w x h,
+   16-bit as seen) holds the picture stretched by lk; its linear values
+   are lin16 (0-65535) or linf (0-1). 0, or -1 (no memory: out unchanged). */
+int fits_core16 (const fits_stats *st, const fits_look *lk, int w, int h, const uint16_t *lin16, const float *linf,
+                 uint16_t *out);
 /* The stretch as a table from 0-65535 linear values to 8-bit ones for
    each colour. 1 if it is stretched, 0 if shown as it is (already bright). */
 int fits_stretch_lut (const fits_stats *st, const fits_look *lk, unsigned char lut[3][65536]);

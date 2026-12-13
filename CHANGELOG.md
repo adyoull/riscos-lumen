@@ -23,6 +23,11 @@
   green). On a DWARF's NGC 1333, its starless FITS with Linked, Protect
   50, Saturation and Clarity, and its stars-only JPEG laid over it with
   Add, came within a few levels of a PhotoDesk version.
+- FITS Stretch: Core (0-100, 0 none): the picture's bright parts (found
+  from it as stretched, blurred) stretched by an arcsinh curve of their
+  own, colours linked, blended into the rest, so a look you like keeps
+  everywhere else and only a blown nebula core comes back, with its
+  colour. fits_core16.
 - Sharpen's Radius goes to 12 (was 3): at 6 to 10 it is the unsharp mask
   astrophotographers use for local contrast.
 

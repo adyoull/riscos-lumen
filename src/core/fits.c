@@ -954,7 +954,7 @@ static int measure (fits_reader *r, char *err, size_t en)
 
 fits_look fits_look_default (void)
 {
-  fits_look k = { 1, 0, 0, 0 };
+  fits_look k = { 1, 0, 0, 0, 0 };
   return k;
 }
 
@@ -965,7 +965,7 @@ static int stretch_setup (const fits_stats *st, const fits_look *lk, chan_curve 
 {
   int c, stretch = 1, n = st->nch < 3 ? st->nch : 3;
   double mean_mad = 0, amount = lk->amount < 0 ? 0 : lk->amount > 1 ? 1 : lk->amount;
-  double protect = lk->protect < 0 ? 0 : lk->protect > 1 ? 1 : lk->protect;
+  double protect = lk->protect < 0 ? 0 : lk->protect > 2 ? 2 : lk->protect;   /* (above 1: Core's own, fits_core16) */
   double black = lk->black < -1 ? -1 : lk->black > 1 ? 1 : lk->black;
   memset (cc, 0, 3 * sizeof *cc);
   for (c = 0; c < 3; c++)
@@ -1022,6 +1022,115 @@ static double curve (const chan_curve *k, double v)
   if (v >= 1)
     return 1;
   return fits_mtf (k->m, v);
+}
+
+#define CORE_WHITE 100.0                /* MADNs above the sky where Core's curve reaches white, at the least, */
+#define CORE_RANGE 6.0                  /* and times this at 100 */
+#define CORE_MAP 192                     /* its brightness map's longer side, in cells */
+
+int fits_core16 (const fits_stats *st, const fits_look *lk, int w, int h, const uint16_t *lin16, const float *linf,
+                 uint16_t *out)
+{
+  fits_look ck = *lk;
+  chan_curve cc[3];
+  float *map, *tmp;
+  int mw, mh, cell, x, y, c, r, pass;
+  double core = lk->core < 0 ? 0 : lk->core > 1 ? 1 : lk->core;
+  if (core <= 0 || w <= 0 || h <= 0)
+    return 0;
+  /* Core's own curve: the arcsinh stretch, white CORE_WHITE MADNs up. */
+  ck.amount = 1;
+  ck.linked = 1;                       /* its colours alike: a blue core stays blue */
+  ck.protect = log10 (CORE_WHITE * pow (CORE_RANGE, core) / 30.0);   /* (stretch_setup: white 30 x 10^protect) */
+  if (!stretch_setup (st, &ck, cc))
+    return 0;                          /* shown as it is: nothing to do */
+  cell = ((w > h ? w : h) + CORE_MAP - 1) / CORE_MAP;
+  if (cell < 1)
+    cell = 1;
+  mw = (w + cell - 1) / cell;
+  mh = (h + cell - 1) / cell;
+  map = calloc ((size_t) mw * mh, sizeof *map);
+  tmp = malloc ((size_t) mw * mh * sizeof *tmp);
+  if (!map || !tmp)
+    {
+      free (map);
+      free (tmp);
+      return -1;
+    }
+  /* The brightness (as stretched, the brightest colour) of each cell... */
+  for (y = 0; y < h; y++)
+    for (x = 0; x < w; x++)
+      {
+        const uint16_t *p = out + ((size_t) y * w + x) * 3;
+        unsigned m = p[0] > p[1] ? p[0] : p[1];
+        m = m > p[2] ? m : p[2];
+        map[(y / cell) * mw + x / cell] += m;
+      }
+  for (y = 0; y < mh; y++)
+    for (x = 0; x < mw; x++)
+      {
+        int cw = (x + 1) * cell > w ? w - x * cell : cell, ch = (y + 1) * cell > h ? h - y * cell : cell;
+        map[y * mw + x] /= 65535.0f * cw * ch;
+      }
+  /* ...blurred over a couple of percent of the picture (three box passes
+     each way, near a Gaussian)... */
+  r = (mw > mh ? mw : mh) / 200 + 1;
+  for (pass = 0; pass < 6; pass++)
+    {
+      int horiz = pass % 2 == 0;
+      for (y = 0; y < mh; y++)
+        for (x = 0; x < mw; x++)
+          {
+            double s = 0;
+            int k, n = 0;
+            for (k = -r; k <= r; k++)
+              {
+                int xx = horiz ? x + k : x, yy = horiz ? y : y + k;
+                if (xx < 0 || yy < 0 || xx >= mw || yy >= mh)
+                  continue;
+                s += map[yy * mw + xx];
+                n++;
+              }
+            tmp[y * mw + x] = (float) (s / n);
+          }
+      memcpy (map, tmp, (size_t) mw * mh * sizeof *map);
+    }
+  /* ...made the weight: none below half way up, all of Core near white. */
+  for (x = 0; x < mw * mh; x++)
+    {
+      double t = (map[x] - 0.35) / 0.3;
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      map[x] = (float) (t * t * (3 - 2 * t));
+    }
+  /* Each pixel: its weight from the map (bilinear), the two curves mixed. */
+  for (y = 0; y < h; y++)
+    {
+      double fy = (y + 0.5) / cell - 0.5;
+      int y0 = fy < 0 ? 0 : (int) fy, y1 = y0 + 1 < mh ? y0 + 1 : y0;
+      double ay = fy - y0 < 0 ? 0 : fy - y0;
+      for (x = 0; x < w; x++)
+        {
+          double fx = (x + 0.5) / cell - 0.5, wt;
+          int x0 = fx < 0 ? 0 : (int) fx, x1 = x0 + 1 < mw ? x0 + 1 : x0;
+          double ax = fx - x0 < 0 ? 0 : fx - x0;
+          uint16_t *p = out + ((size_t) y * w + x) * 3;
+          wt = (map[y0 * mw + x0] * (1 - ax) + map[y0 * mw + x1] * ax) * (1 - ay)
+             + (map[y1 * mw + x0] * (1 - ax) + map[y1 * mw + x1] * ax) * ay;
+          if (wt <= 1e-4)
+            continue;
+          for (c = 0; c < 3; c++)
+            {
+              int ch = c < st->nch ? c : 0;
+              size_t i = ((size_t) y * w + x) * 3 + c;
+              double v = lin16 ? lin16[i] / 65535.0 : linf[i], a = curve (&cc[ch], v);
+              double o = p[c] / 65535.0 * (1 - wt) + a * wt;
+              p[c] = (uint16_t) (o <= 0 ? 0 : o >= 1 ? 65535 : o * 65535 + 0.5);
+            }
+        }
+    }
+  free (map);
+  free (tmp);
+  return 0;
 }
 
 int fits_stretch_lut (const fits_stats *st, const fits_look *lk, unsigned char lut[3][65536])
