@@ -101,7 +101,8 @@ fits_look fits_look_default (void);   /* 1, 0, 0, 0, 0: the full auto-stretch */
 /* Core (lk->core 0-1, 0 none): the bright parts of a picture stretched
    by an arcsinh curve of their own (colours linked, white 100 MADNs above
    the sky, up to 600 at 1), so a bright nebula core keeps its shape and
-   colour, the rest as the look stretches it. Where is bright is judged from the
+   colour, the rest as the look stretches it; there its detail is brought
+   out too (an unsharp mask of its lightness). Where is bright is judged from the
    picture as stretched, blurred (a couple of percent of its longer side),
    so it's a part of the picture, not a level, that changes. out (w x h,
    16-bit as seen) holds the picture stretched by lk; its linear values

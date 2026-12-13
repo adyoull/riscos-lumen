@@ -27,7 +27,8 @@
   from it as stretched, blurred) stretched by an arcsinh curve of their
   own, colours linked, blended into the rest, so a look you like keeps
   everywhere else and only a blown nebula core comes back, with its
-  colour. fits_core16.
+  colour, and its detail brought out (an unsharp mask of about half a
+  percent of the picture, there only). fits_core16.
 - Sharpen's Radius goes to 12 (was 3): at 6 to 10 it is the unsharp mask
   astrophotographers use for local contrast.
 

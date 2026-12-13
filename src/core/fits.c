@@ -1027,6 +1027,7 @@ static double curve (const chan_curve *k, double v)
 #define CORE_WHITE 100.0                /* MADNs above the sky where Core's curve reaches white, at the least, */
 #define CORE_RANGE 6.0                  /* and times this at 100 */
 #define CORE_MAP 192                     /* its brightness map's longer side, in cells */
+#define CORE_DETAIL 2.5                 /* its local contrast at Core 100 */
 #define CORE_BLUR 60                     /* the map blurred over its longer side / this (in cells) */
 
 int fits_core16 (const fits_stats *st, const fits_look *lk, int w, int h, const uint16_t *lin16, const float *linf,
@@ -1034,7 +1035,7 @@ int fits_core16 (const fits_stats *st, const fits_look *lk, int w, int h, const 
 {
   fits_look ck = *lk;
   chan_curve cc[3];
-  float *map, *tmp;
+  float *map, *tmp, *wmap;
   int mw, mh, cell, x, y, c, r, pass;
   double core = lk->core < 0 ? 0 : lk->core > 1 ? 1 : lk->core;
   if (core <= 0 || w <= 0 || h <= 0)
@@ -1052,10 +1053,12 @@ int fits_core16 (const fits_stats *st, const fits_look *lk, int w, int h, const 
   mh = (h + cell - 1) / cell;
   map = calloc ((size_t) mw * mh, sizeof *map);
   tmp = malloc ((size_t) mw * mh * sizeof *tmp);
+  wmap = calloc ((size_t) w * h, sizeof *wmap);   /* (NULL: no detail step, the rest still done) */
   if (!map || !tmp)
     {
       free (map);
       free (tmp);
+      free (wmap);
       return -1;
     }
   /* The brightness (as stretched, the brightest colour) of each cell... */
@@ -1120,19 +1123,72 @@ int fits_core16 (const fits_stats *st, const fits_look *lk, int w, int h, const 
              + (map[y1 * mw + x0] * (1 - ax) + map[y1 * mw + x1] * ax) * ay;
           if (wt <= 1e-4)
             continue;
+          if (wmap)
+            wmap[(size_t) y * w + x] = (float) wt;
           for (c = 0; c < 3; c++)
             {
               int ch = c < st->nch ? c : 0;
               size_t i = ((size_t) y * w + x) * 3 + c;
-              double v = lin16 ? lin16[i] / 65535.0 : linf[i], a;
+              double v = lin16 ? lin16[i] / 65535.0 : linf[i], a, o;
               a = curve (&cc[ch], v);
-              double o = p[c] / 65535.0 * (1 - wt) + a * wt;
+              o = p[c] / 65535.0 * (1 - wt) + a * wt;
               p[c] = (uint16_t) (o <= 0 ? 0 : o >= 1 ? 65535 : o * 65535 + 0.5);
             }
         }
     }
   free (map);
   free (tmp);
+  /* Then its detail brought out, where Core is: an unsharp mask of its
+     lightness, radius about half a percent of the picture (as an
+     astrophotographer's local contrast), as strong as Core is there. */
+  if (wmap)
+    {
+      size_t n = (size_t) w * h, i;
+      float *yl = malloc (n * sizeof *yl), *bl = malloc (n * sizeof *bl), *t2 = malloc ((size_t) (w > h ? w : h) * sizeof *t2);
+      int rr = (w > h ? w : h) / 200 + 1;
+      if (yl && bl && t2)
+        {
+          for (i = 0; i < n; i++)
+            yl[i] = (float) ((out[3 * i] * 0.2126 + out[3 * i + 1] * 0.7152 + out[3 * i + 2] * 0.0722) / 65535.0);
+          memcpy (bl, yl, n * sizeof *bl);
+          for (pass = 0; pass < 6; pass++)
+            {
+              int horiz = pass % 2 == 0, len = horiz ? w : h, lines = horiz ? h : w, l, j;
+              for (l = 0; l < lines; l++)
+                {
+                  double acc = 0;
+                  int cnt = 0;
+                  size_t step = horiz ? 1 : (size_t) w, base = horiz ? (size_t) l * w : (size_t) l;
+                  for (j = 0; j < rr && j < len; j++)
+                    acc += bl[base + j * step], cnt++;
+                  for (j = 0; j < len; j++)
+                    {
+                      if (j + rr < len)
+                        acc += bl[base + (j + rr) * step], cnt++;
+                      if (j - rr - 1 >= 0)
+                        acc -= bl[base + (j - rr - 1) * step], cnt--;
+                      t2[j] = (float) (acc / cnt);
+                    }
+                  for (j = 0; j < len; j++)
+                    bl[base + j * step] = t2[j];
+                }
+            }
+          for (i = 0; i < n; i++)
+            if (wmap[i] > 0)
+              {
+                double d = (yl[i] - bl[i]) * CORE_DETAIL * core * wmap[i] * 65535;
+                for (c = 0; c < 3; c++)
+                  {
+                    double o = out[3 * i + c] + d;
+                    out[3 * i + c] = (uint16_t) (o <= 0 ? 0 : o >= 65535 ? 65535 : o + 0.5);
+                  }
+              }
+        }
+      free (yl);
+      free (bl);
+      free (t2);
+      free (wmap);
+    }
   return 0;
 }
 
