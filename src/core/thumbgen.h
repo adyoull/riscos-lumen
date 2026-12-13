@@ -63,10 +63,12 @@ int thumbgen_raw_developed (const thumbgen *t);
 /* The thumbnail's size, once finished (after orientation). */
 void thumbgen_size (const thumbgen *t, int *w, int *h);
 void thumbgen_free (thumbgen *t);
-/* A FITS picture's stretch for the screen (recipe P_FITS_AMOUNT 0-100,
-   P_FITS_BLACK -100 to 100, P_FITS_PROTECT 0-100): set it just before
-   thumbgen_start, and back to 100, 0, 0 after. */
-void thumbgen_set_fits_stretch (float amount, float black, float protect);
+/* A FITS picture's stretch for the screen (a recipe's Stretch group,
+   thumbgen_fits_look): set it just before thumbgen_start, and back to
+   NULL after. */
+void thumbgen_set_fits_look (const fits_look *lk);   /* NULL: back to the full auto-stretch */
+/* A recipe's Stretch group as a fits_look (NULL: the default). */
+fits_look thumbgen_fits_look (const void *recipe);
 /* A camera raw file waiting for the plug-in: its job goes first. */
 void thumbgen_hurry (thumbgen *t);
 /* A camera raw file whose plug-in job hasn't finished yet (waiting or
@@ -119,10 +121,10 @@ typedef struct
 int thumbgen_take_fits (thumbgen *t, fits_linear *fl);
 /* fl stretched (amount 0-100, black -100 to 100) and turned, as
    thumbgen_take would have given it read so: img->rgb to free. 0, or -1. */
-int thumbgen_fits_render (const fits_linear *fl, float amount, float black, float protect, rgb_image *img);
+int thumbgen_fits_render (const fits_linear *fl, const fits_look *lk, rgb_image *img);
 void fits_linear_free (fits_linear *fl);
 /* thumbgen_fits_render at 16 bits (as seen, 0-65535). */
-int thumbgen_fits_render16 (const fits_linear *fl, float amount, float black, float protect, rgb16_image *img);
+int thumbgen_fits_render16 (const fits_linear *fl, const fits_look *lk, rgb16_image *img);
 
 /* Loads a (small) JPEG whole, e.g. a thumbnail for display. 0 on success;
    free img->rgb when done. */

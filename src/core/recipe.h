@@ -43,6 +43,7 @@ enum
 {
   P_FITS_AMOUNT, P_FITS_BLACK,         /* a FITS picture's stretch for the screen: how much, the black point (thumbgen) */
   P_FITS_PROTECT,                      /* ...and how far its bright parts are kept from white (fits_stretch_lut) */
+  P_FITS_LINKED,                       /* ...its colours stretched alike (fits_look) */
   P_TEMP, P_TINT,                      /* white balance */
   P_EV,                                /* exposure */
   P_HIGHLIGHTS, P_SHADOWS,             /* highlights & shadows (local, see develop.h) */

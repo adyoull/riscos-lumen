@@ -3232,21 +3232,49 @@ static void test_fits (void)
            "fits stretch: none: no midtones lift, only the black point");
     CHECK (fits_stretch_params_ex (0.015, 0.001, 1, 1, &c0a, &ma) == 0 && c0a > c0b
            && fits_mtf (ma, (0.015 - c0a) / (1 - c0a)) < 0.25 * 0.4, "fits stretch: the black point higher: a darker sky");
+    /* Protect (an arcsinh stretch) and Linked, from a DWARF-like sky: on an
+       offset of 0.30, its noise 3 steps of 65535 (blue's 4.5). */
+    {
+      fits_stats st;
+      fits_look lk = fits_look_default ();
+      static uint16_t mtf[3][65536], prot[3][65536], lnk[3][65536];
+      int sky = (int) (0.30 * 65535), core = sky + 450, faint = sky + 60, c;
+      memset (&st, 0, sizeof st);
+      st.nch = 3;
+      for (c = 0; c < 3; c++)
+        st.med[c] = sky / 65535.0, st.mad[c] = (c == 2 ? 3.0 : 2.0) / 65535.0;
+      fits_stretch_lut16 (&st, &lk, mtf);
+      lk.protect = 1;
+      fits_stretch_lut16 (&st, &lk, prot);
+      CHECK (prot[0][sky] > 0.2 * 65535 && prot[0][sky] < 0.3 * 65535 && mtf[0][core] > 62000 && prot[0][core] < 58000
+             && prot[0][core] > prot[0][faint] + 10000 && prot[0][faint] > prot[0][sky] + 4000 && prot[0][sky - 20] > 0,
+             "fits stretch: Protect: the sky a quarter up, a bright core kept off white and apart from the faint detail, no clip below the sky");
+      lk.protect = 0.5;
+      fits_stretch_lut16 (&st, &lk, lnk);
+      CHECK (lnk[0][core] > prot[0][core], "fits stretch: less Protect, white nearer the sky");
+      CHECK (lnk[2][faint] < lnk[0][faint] - 2000, "fits stretch: apart, the noisier blue lifted less");
+      memcpy (prot, lnk, sizeof prot);
+      lk.protect = 0.5;
+      lk.linked = 1;
+      fits_stretch_lut16 (&st, &lk, lnk);
+      CHECK (lnk[2][faint] == lnk[0][faint] && lnk[1][core] == lnk[2][core] && abs (lnk[0][sky] - prot[0][sky]) < 300,
+             "fits stretch: Linked: every colour stretched alike from its sky");
+    }
     p (path2, "Fits/moon.fits"); write_fits (path2, 16, 64, 48, 1, td, moon_fn, NULL, 0, 0);
     fits_decode (path2, 1 << 30, &b, err, sizeof err);
     moon_full = b.rgb ? b.rgb[(24 * 64 + 32) * 3] : -1;
     sky_full = b.rgb ? b.rgb[(2 * 64 + 2) * 3] : -1;
     free (b.rgb);
-    thumbgen_set_fits_stretch (10, 0, 0);
+    { fits_look lk_ = { 10 / 100.0, 0 / 100.0, 0, 0 }; thumbgen_set_fits_look (&lk_); }
     fits_decode (path2, 1 << 30, &b, err, sizeof err);
     moon_less = b.rgb ? b.rgb[(24 * 64 + 32) * 3] : -1;
     sky_less = b.rgb ? b.rgb[(2 * 64 + 2) * 3] : -1;
     free (b.rgb);
-    thumbgen_set_fits_stretch (100, 100, 0);
+    { fits_look lk_ = { 100 / 100.0, 100 / 100.0, 0, 0 }; thumbgen_set_fits_look (&lk_); }
     fits_decode (path2, 1 << 30, &b, err, sizeof err);
     sky_dark = b.rgb ? b.rgb[(2 * 64 + 2) * 3] : -1;
     free (b.rgb);
-    thumbgen_set_fits_stretch (100, 0, 0);
+    thumbgen_set_fits_look (NULL);
     CHECK (moon_full >= 250 && moon_less < 235 && moon_less > sky_less + 100,
            "fits stretch: the Moon blown out by the auto-stretch, not with less (Amount 10)");
     CHECK (sky_less < sky_full && sky_dark < sky_full, "fits stretch: less, or the black point higher: a darker sky");
@@ -3296,9 +3324,9 @@ static void test_fits (void)
       fits_linear fl = { 0, 0, 0, NULL, { 0, { 0 }, { 0 } } };
       rgb_image direct = { 0, 0, NULL }, again = { 0, 0, NULL }, first = { 0, 0, NULL };
       int r2;
-      thumbgen_set_fits_stretch (40, 30, 0);
+      { fits_look lk_ = { 40 / 100.0, 30 / 100.0, 0, 0 }; thumbgen_set_fits_look (&lk_); }
       tg2 = thumbgen_start (path2, NULL, 300, 6, err, sizeof err);
-      thumbgen_set_fits_stretch (100, 0, 0);
+      thumbgen_set_fits_look (NULL);
       while (tg2 && (r2 = thumbgen_step (tg2, 64)) == 0)
         ;
       if (tg2)
@@ -3310,7 +3338,7 @@ static void test_fits (void)
       CHECK (tg2 && thumbgen_take (tg2, &first) == 0 && thumbgen_take_fits (tg2, &fl) == 0 && fl.px && fl.w == 300
              && fl.h == 90, "fits: the linear picture handed over with the stretched one");
       thumbgen_free (tg2);
-      CHECK (fl.px && thumbgen_fits_render (&fl, 40, 30, 0, &again) == 0 && direct.rgb && again.w == direct.w
+      CHECK (fl.px && thumbgen_fits_render (&fl, &(fits_look) { 0.4, 0.3, 0, 0 }, &again) == 0 && direct.rgb && again.w == direct.w
              && again.h == direct.h && direct.w == 90 && !memcmp (again.rgb, direct.rgb, (size_t) direct.w * direct.h * 3),
              "fits: stretched again from what was read, turned, the same as read with that stretch");
       CHECK (first.rgb && again.rgb && memcmp (again.rgb, first.rgb, (size_t) first.w * first.h * 3),

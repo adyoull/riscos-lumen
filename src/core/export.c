@@ -278,12 +278,15 @@ exporter *export_start (const char *src, int src_w, int src_h, int orientation,
   if (decode_side < 1)
     decode_side = 1 << 30;
   rawjob_set_raw_noise ((int) r->v[P_NOISE_RAW]);   /* a raw photo's own noise reduction, in the plug-in */
-  thumbgen_set_fits_stretch (r->v[P_FITS_AMOUNT], r->v[P_FITS_BLACK], r->v[P_FITS_PROTECT]);   /* a FITS picture's stretch */
+  {
+    fits_look lk = thumbgen_fits_look (r);
+    thumbgen_set_fits_look (&lk);       /* a FITS picture's stretch */
+  }
   e->out16 = (e->o.bits16 && (e->o.format == EXPORT_TIFF || e->o.format == EXPORT_PNG)) || e->o.format == EXPORT_FITS
              || e->o.format == EXPORT_MEMORY;
   e->tg = thumbgen_start_ex (src, NULL, decode_side, orientation, THUMBGEN_DEEP | (mt_workers () ? THUMBGEN_PRELOAD : 0),
                              err, errlen);
-  thumbgen_set_fits_stretch (100, 0, 0);
+  thumbgen_set_fits_look (NULL);
   rawjob_set_raw_noise (0);
   if (!e->tg)
     {
@@ -826,6 +829,11 @@ int export_step (exporter *e, int rows)
         int ow, oh, fw, fh;
         export_plan_opts (e->img.w, e->img.h, &e->r, &e->o, &ow, &oh);
         geom_plan_make (&e->g, &e->r, e->img.w, e->img.h, 1, ow, oh);
+        /* A layer not started (the photo's size wasn't known): made now,
+           at the size it came. */
+        if (recipe_layer_shown (&e->r) && !e->lc.px && e->o.format != EXPORT_MEMORY
+            && layer_make (&e->r, e->full_w, e->full_h, e->img.w, e->img.h, &e->lc, e->err, sizeof e->err))
+          return e->done = -1;
         /* The layer the size the photo came (decoding can round). */
         if (e->lc.px && (e->lc.w != e->img.w || e->lc.h != e->img.h))
           {

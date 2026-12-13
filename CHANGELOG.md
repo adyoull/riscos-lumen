@@ -13,10 +13,18 @@
   mode= opacity="), and the Viewer, 100%, the loupe, exports, prints and
   thumbnails all have it. layer.c; export's EXPORT_MEMORY.
 - Combine photos: Subtract, Multiply and Divide too.
-- FITS Stretch: Protect (0-100, 0 as before) bends the stretch over above
-  the sky towards an arcsinh curve that puts the sky in the same place,
-  so a bright nebula core (NGC 1333's, M42's) isn't squeezed up to
-  white. The guide says what to try for a blown core.
+- FITS Stretch: Protect (0-100; 0 the auto-stretch as before): above 0
+  an arcsinh stretch, nearly straight just above the sky and bending over
+  gently, white reached 30 to 300 times the sky's noise above it, so a
+  bright nebula core (NGC 1333's, M42's) keeps its shape instead of being
+  squeezed up to a white glow; no clip below the sky. And Linked (Off/On):
+  every colour stretched alike from its own sky, rather than each by its
+  own noise, so a noisier blue isn't paled (a DWARF's nebulae came out
+  green). On a DWARF's NGC 1333, its starless FITS with Linked, Protect
+  50, Saturation and Clarity, and its stars-only JPEG laid over it with
+  Add, came within a few levels of a PhotoDesk version.
+- Sharpen's Radius goes to 12 (was 3): at 6 to 10 it is the unsharp mask
+  astrophotographers use for local contrast.
 
 ## 0.0.46 (11 Dec 2026)
 

@@ -223,7 +223,25 @@ static int photo_raw;                  /* a camera raw file: its full size is re
 static cat_id photo_original;          /* its original (for its preview, library.h) */
 static int photo_is_raw;               /* the original is read by a plug-in (a camera raw or HEIF photo) */
 static int photo_is_fits;              /* a FITS picture: the Stretch group */
-static float loaded_amount = 100, loaded_black, loaded_protect;   /* the stretch it was read with */
+#define FITS_NP (P_FITS_LINKED - P_FITS_AMOUNT + 1)
+static float loaded_fits[FITS_NP] = { 100 };   /* the Stretch group it was read with */
+static int is_fits_param (int p) { return p >= P_FITS_AMOUNT && p <= P_FITS_LINKED; }
+/* The Stretch group's values it was read with, as a recipe's. */
+static fits_look loaded_look (void)
+{
+  recipe r;
+  int k;
+  recipe_default (&r);
+  for (k = 0; k < FITS_NP; k++)
+    r.v[P_FITS_AMOUNT + k] = loaded_fits[k];
+  return thumbgen_fits_look (&r);
+}
+static void load_fits_params (int fits)
+{
+  int k;
+  for (k = 0; k < FITS_NP; k++)
+    loaded_fits[k] = fits ? current.v[P_FITS_AMOUNT + k] : recipe_params[P_FITS_AMOUNT + k].def;
+}
 /* A FITS picture as read, before its stretch: the stretch changed is made
    from this, not by reading the file again. */
 static fits_linear vfits;
@@ -436,9 +454,12 @@ static thumbgen *start_full (char *e, size_t en)
   thumbgen *t;
   rawjob_set_raw_noise (loaded_noise);
   rawjob_set_raw_quality (1);
-  thumbgen_set_fits_stretch (loaded_amount, loaded_black, loaded_protect);
+  {
+    fits_look lk = loaded_look ();
+    thumbgen_set_fits_look (&lk);
+  }
   t = thumbgen_start_ex (photo_path, NULL, 1 << 30, photo_orientation, THUMBGEN_DEEP, e, en);
-  thumbgen_set_fits_stretch (100, 0, 0);
+  thumbgen_set_fits_look (NULL);
   rawjob_set_raw_quality (0);
   rawjob_set_raw_noise (0);
   return t;
@@ -702,21 +723,27 @@ static int param_hidden (int p)
   if (p == P_LENS_VIG)
     return !current.lens.on || !current.lens.vig;
   return recipe_params[p].hidden || (p == P_NOISE_RAW && !raw_nr_photo ())
-         || (p >= P_FITS_AMOUNT && p <= P_FITS_PROTECT && !photo_is_fits)
+         || (is_fits_param (p) && !photo_is_fits)
          || ((p == P_LAYER_MODE || p == P_LAYER_OPACITY) && !current.layer.on);
 }
 
 /* The FITS picture's stretch has changed since it was read. */
 static int stretch_changed (void)
 {
-  return photo_is_fits && (current.v[P_FITS_AMOUNT] != loaded_amount || current.v[P_FITS_BLACK] != loaded_black
-                          || current.v[P_FITS_PROTECT] != loaded_protect);
+  int k;
+  for (k = 0; photo_is_fits && k < FITS_NP; k++)
+    if (current.v[P_FITS_AMOUNT + k] != loaded_fits[k])
+      return 1;
+  return 0;
 }
 
 static int stretch_default (void)
 {
-  return !photo_is_fits || (loaded_amount == recipe_params[P_FITS_AMOUNT].def && loaded_black == recipe_params[P_FITS_BLACK].def
-                            && loaded_protect == recipe_params[P_FITS_PROTECT].def);
+  int k;
+  for (k = 0; photo_is_fits && k < FITS_NP; k++)
+    if (loaded_fits[k] != recipe_params[P_FITS_AMOUNT + k].def)
+      return 0;
+  return 1;
 }
 
 /* Lens Correction: two lines (the lens, and what it's for) above its sliders. */
@@ -2449,7 +2476,7 @@ static void refresh (int full)
       return;
     }
   /* A FITS picture's stretch changed: read again, stretched so. */
-  if (stretch_changed () && dragging != P_FITS_AMOUNT && dragging != P_FITS_BLACK && dragging != P_FITS_PROTECT)
+  if (stretch_changed () && !is_fits_param (dragging))
     {
       redevelop ();
       return;
@@ -2773,16 +2800,15 @@ static thumbgen *open_proxy (const cat_details *d, char *e, size_t en)
   photo_is_raw = cat_origin_of (lib_cat (app_library ()), d->original, &o) == 1 && img_is_plugin_format (o.format);
   photo_kind = photo_is_raw ? rawjob_kind_for (o.format, o.path, NULL, 0) : 0;
   photo_is_fits = o.format == IMG_FITS;
-  loaded_amount = photo_is_fits ? current.v[P_FITS_AMOUNT] : 100;
-  loaded_black = photo_is_fits ? current.v[P_FITS_BLACK] : 0;
-  loaded_protect = photo_is_fits ? current.v[P_FITS_PROTECT] : 0;
+  load_fits_params (photo_is_fits);
   from_kept = 0;
   if (!stretch_default ())
     {
       /* Read with its own stretch (previews have the usual one). */
-      thumbgen_set_fits_stretch (loaded_amount, loaded_black, loaded_protect);
+      fits_look lk = loaded_look ();
+      thumbgen_set_fits_look (&lk);
       t = thumbgen_start_ex (d->path, NULL, PROXY_SIDE, d->orientation, THUMBGEN_DEEP, e, en);
-      thumbgen_set_fits_stretch (100, 0, 0);
+      thumbgen_set_fits_look (NULL);
       thumbgen_hurry (t);
       return t;
     }
@@ -2824,13 +2850,11 @@ static thumbgen *open_proxy (const cat_details *d, char *e, size_t en)
 static int restretch (void)
 {
   rgb16_image img;
+  fits_look lk;
   if (!photo_is_fits || !vfits.px
-      || thumbgen_fits_render16 (&vfits, current.v[P_FITS_AMOUNT], current.v[P_FITS_BLACK], current.v[P_FITS_PROTECT], &img))
+      || (load_fits_params (1), lk = loaded_look (), thumbgen_fits_render16 (&vfits, &lk, &img)))
     return -1;
   free_photo ();
-  loaded_amount = current.v[P_FITS_AMOUNT];
-  loaded_black = current.v[P_FITS_BLACK];
-  loaded_protect = current.v[P_FITS_PROTECT];
   err[0] = '\0';
   state = V_LOADING;
   if (proxy_from_image16 (&img, 0))
@@ -4396,7 +4420,7 @@ void viewer_drag_end (void)
         force_image ();                /* the straightening grid goes */
       if (!crop_mode || p < P_FIRST_GEOMETRY)
         commit ();
-      if (p == P_NOISE_RAW || p == P_FITS_AMOUNT || p == P_FITS_BLACK || p == P_FITS_PROTECT)
+      if (p == P_NOISE_RAW || is_fits_param (p))
         {
           refresh (1);                 /* developed (or read) again with it */
           return;
@@ -4640,6 +4664,8 @@ static void draw_slider (int p, int ox, int oy)
     }
   if (p == P_LAYER_MODE)
     snprintf (value, sizeof value, "%s", lay_mode_name ((int) current.v[p]));
+  if (p == P_FITS_LINKED)
+    snprintf (value, sizeof value, "%s", current.v[p] >= 0.5f ? "On" : "Off");
   if (p == P_LAYER_OPACITY)
     snprintf (value, sizeof value, "%.0f%%", (double) current.v[p]);
   draw_text (ox + PANEL_W - PAD - draw_text_width (value), mid - 9, value, COL_TEXT, COL_PANEL);
