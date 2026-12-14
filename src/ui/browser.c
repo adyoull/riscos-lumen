@@ -457,17 +457,18 @@ static void draw_name (const char *name, int x0, int x1, int y, unsigned fg, uns
   draw_name_label (name, 0, x0, x1, y, fg, bg);
 }
 
-/* The file's type as a small icon (as Thump shows it), its bottom left
-   at (x, y), work area: the Wimp's "small_xxx" sprite, or "file_xxx" at
+/* The file's type as a small icon (as Thump shows it), on a white square
+   to be seen on any photo, its bottom left at (x, y) on the screen (ox, oy:
+   the work area's origin there, as Wimp_PlotIcon wants work area): the Wimp's "small_xxx" sprite, or "file_xxx" at
    half size; nothing if the Wimp has neither. Which it has is found once
-   a type. */
-static void draw_type_icon (int type, int x, int y)
+   a type. Returns 0 (and draws nothing) if there's no icon for it. */
+static int draw_type_icon (int type, int x, int y, int ox, int oy)
 {
   static int known[16], how[16], nknown;
   char name[16];
   int k, h = -1, ib[8];
   if (type < 0 || type > 0xFFF)
-    return;
+    return 0;
   for (k = 0; k < nknown; k++)
     if (known[k] == type)
       h = how[k];
@@ -487,13 +488,17 @@ static void draw_type_icon (int type, int x, int y)
         }
     }
   if (!h)
-    return;
+    return 0;
+  draw_rect (x - 3, y - 3, x + 39, y + 39, 0xFFFFFF00u);
+  x -= ox;
+  y -= oy;
   snprintf (name, sizeof name, h == 1 ? "small_%03x" : "file_%03x", type);
   /* sprite, h- and v-centred, indirected; half size for file_xxx */
   ib[0] = x; ib[1] = y; ib[2] = x + 36; ib[3] = y + 36;
   ib[4] = (int) (0x0000011Au | (h == 2 ? 0x800u : 0));
   ib[5] = (int) name; ib[6] = 1; ib[7] = (int) strlen (name);
   _swix (Wimp_PlotIcon, _IN (1), ib);
+  return 1;
 }
 
 static void draw_cell (int i, int ox, int oy)
@@ -545,9 +550,7 @@ static void draw_cell (int i, int ox, int oy)
     }
   if (!it->missing && app_prefs ()->thumb_types)
     {
-      /* its type, on the bottom left, on a white square to be seen on any photo */
-      draw_rect (pic[0] + 6, pic[1] + 6, pic[0] + 48, pic[1] + 48, 0xFFFFFF00u);
-      draw_type_icon (it->filetype, pic[0] + 9 - ox, pic[1] + 9 - oy);
+      draw_type_icon (it->filetype, pic[0] + 9, pic[1] + 9, ox, oy);   /* its type, bottom left */
     }
   if (it->missing)                     /* its file can't be found: on the bottom left */
     {
