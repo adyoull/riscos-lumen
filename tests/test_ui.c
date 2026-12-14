@@ -197,6 +197,29 @@ static const _kernel_oserror *wimp (int swi, int r[10])
       memcpy (&win_icon[1], &r[2], 4 * sizeof (int));
       return NULL;
     case Wimp_CreateWindow:
+      /* Every icon's validation string well formed: an odd run of
+         backslashes at its end escapes the terminator ("Wimp may have gone
+         wrong" when typing, as Combine's name once did). */
+      {
+        int k2;
+        for (k2 = 0; k2 < b[21]; k2++)
+          {
+            unsigned fl = (unsigned) b[22 + 8 * k2 + 4];
+            const char *v = (const char *) b[22 + 8 * k2 + 6];
+            if ((fl & 0x100) && (fl & 1) && v && v != (const char *) -1)
+              {
+                size_t n = strlen (v), bs = 0;
+                while (bs < n && v[n - 1 - bs] == '\\')
+                  bs++;
+                if (bs % 2)
+                  {
+                    char what[120];
+                    snprintf (what, sizeof what, "window %d icon %d: validation \"%s\" ends with a lone backslash", nwindows + 1, k2, v);
+                    CHECK (0, what);
+                  }
+              }
+          }
+      }
       if (nwindows++ == 0)
         {
           memcpy (browser_block, b, sizeof browser_block);
@@ -3561,7 +3584,25 @@ int main (int argc, char **argv)
       app_set_prefs (&pp);
       CHECK (!cms_display_active () && !cms_has_proof (), "Colour: both taken away again");
     }
+    /* The tabs' names are the Wimp's icons (so they suit any window
+       background): the one in front unfilled, those behind filled. */
+    choicewin_show_tab (1);
+    CHECK (!(choice_icon_flags[33] & 0x20) && (choice_icon_flags[32] & 0x20) && (choice_icon_flags[34] & 0x20),
+           "Choices: Export in front, unfilled; Library and Previews behind, filled");
+    CHECK ((choice_icon_flags[46] & 0x20) && !(choice_icon_flags[35] & 0x20),
+           "Choices: the Colour tab (icon 46) behind; the scratch label (icon 35) not taken for a tab");
+    CHECK (choice_icon_y0[35] < -1000, "Choices: the scratch label stays hidden off the Export tab");
+    /* Clicking the Colour tab's own icon shows it (0.0.47 took icon
+       C_TAB_LIB + 3, the scratch label, for it). */
+    memset (b, 0, sizeof b);
+    b[2] = Button_Select; b[3] = CHOICEW; b[4] = 46;
+    app_event (Mouse_Click, b, 0);
+    CHECK (choicewin_tab () == 3 && !(choice_icon_flags[46] & 0x20), "Choices: a click on the Colour tab shows it");
     choicewin_show_tab (0);
+    b[4] = 35;
+    app_event (Mouse_Click, b, 0);
+    CHECK (choicewin_tab () == 0, "Choices: a click on the scratch label's place isn't a tab");
+    CHECK (!(choice_icon_flags[32] & 0x20) && (choice_icon_flags[33] & 0x20), "Choices: Library back in front");
   }
   /* Libraries: export the whole library, a project; import; check. */
   {
@@ -3841,8 +3882,32 @@ int main (int argc, char **argv)
           free (t.rgb);
         }
       }
-      viewer_set_layer (0);
-      nulls_until_idle ();
+      /* Its header's Hide, Show and Remove, clicked (their ids above 8 once
+         ran into the next group's: Remove picked white). */
+      {
+        int lb[4], bb[6];
+#define LX(x) (iopened[1] - iopened[5] + (x))
+#define LY(y) (iopened[4] - iopened[6] + (y))
+        mainwin_set_tab (TAB_ADJUST);
+        nulls_until_idle ();
+        CHECK (viewer_link_box (P_LAYER_MODE, "Hide", lb), "the Overlay group's Hide");
+        memset (bb, 0, sizeof bb);
+        bb[0] = LX ((lb[0] + lb[2]) / 2); bb[1] = LY ((lb[1] + lb[3]) / 2); bb[2] = Button_Select; bb[3] = INSP; bb[4] = -1;
+        app_event (Mouse_Click, bb, 0);
+        nulls_until_idle ();
+        CHECK (viewer_recipe ()->layer.off && viewer_layer_id () != 0 && viewer_full_pixel (32, 24) == before_px
+               && viewer_link_box (P_LAYER_MODE, "Show", lb), "Hide: the photo as it was, the overlay kept, Show offered");
+        bb[0] = LX ((lb[0] + lb[2]) / 2); bb[1] = LY ((lb[1] + lb[3]) / 2);
+        app_event (Mouse_Click, bb, 0);
+        nulls_until_idle ();
+        CHECK (!viewer_recipe ()->layer.off && (viewer_full_pixel (32, 24) & 255) > (before_px & 255) + 60, "Show: the overlay back");
+        CHECK (viewer_link_box (P_LAYER_MODE, "Remove", lb), "the Overlay group's Remove");
+        bb[0] = LX ((lb[0] + lb[2]) / 2); bb[1] = LY ((lb[1] + lb[3]) / 2);
+        app_event (Mouse_Click, bb, 0);
+        nulls_until_idle ();
+#undef LX
+#undef LY
+      }
       CHECK (viewer_layer_id () == 0 && !viewer_row_top (P_LAYER_MODE) && viewer_full_pixel (32, 24) == before_px, "Remove: the photo as it was");
       mainwin_set_mode (LAYOUT_BROWSER);
       browser_select_all (1);

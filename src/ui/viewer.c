@@ -90,7 +90,9 @@ enum { HIT_NONE, HIT_SLIDER, HIT_LINK, HIT_UNDO, HIT_REDO, HIT_RESET_ALL, HIT_TO
 #define LABEL_DX 24
 enum { TOOL_AUTO, TOOL_CROP, TOOL_GRID, TOOL_PRESETS, TOOL_RETOUCH, TOOL_BRUSH, TOOL_COUNT };
 enum { LINK_RESET, LINK_PICK, LINK_AUTO_WB, LINK_LEFT, LINK_RIGHT, LINK_AUTO_NR, LINK_AUTO_LENS, LINK_LENS_MENU, LINK_LAYER_HIDE,
-       LINK_LAYER_REMOVE };
+       LINK_LAYER_REMOVE, LINK_COUNT };
+#define LINK_SLOTS 16                  /* a hit's what: group * LINK_SLOTS + link */
+typedef char link_slots_ok[LINK_COUNT <= LINK_SLOTS ? 1 : -1];
 /* Crop drags: which edges move (or all of it). */
 enum { E_L = 1, E_R = 2, E_T = 4, E_B = 8, E_MOVE = 16, E_NEW = 32 };
 #define DRAG_CROP (-2)
@@ -1194,7 +1196,7 @@ static int hit (int wx, int wy, int *what, int panel)
           link_x (g, k, &x0, &x1);
           if (wx >= x0 - LINK_GAP / 2 && wx <= x1 + LINK_GAP / 2)
             {
-              *what = g * 8 + ids[k];
+              *what = g * LINK_SLOTS + ids[k];
               return HIT_LINK;
             }
         }
@@ -4293,7 +4295,7 @@ static void click_in (int *b, int w, int panel)
   else if (h == HIT_CURVE)
     curve_click (b, st, wx, wy);
   else if (h == HIT_LINK && b[2] == Button_Select)
-    link_click (what / 8, what % 8, b[0], b[1]);
+    link_click (what / LINK_SLOTS, what % LINK_SLOTS, b[0], b[1]);
   else if (h == HIT_LENS_CAMERA && b[2] == Button_Select && src)
     menus_open_lens_menu (b[0], b[1], 1);
   else if (h == HIT_GROUP && what < MAX_GROUPS && b[2] == Button_Select)
@@ -6752,6 +6754,28 @@ int viewer_proxy_size (int *w, int *h)
 int viewer_curve_rect (int r[4]) { return curve_graph (r); }
 int viewer_hsl_swatch (int k, int r[4]) { return hsl_swatch (k, r); }
 int viewer_row_top (int p) { return row_top (p); }
+/* tests: a group's header link, by the group's first parameter and the
+   link's text: its box in the panel (x0, y0, x1, y1); 0 if not there. */
+int viewer_link_box (int first, const char *name, int *box)
+{
+  int g;
+  for (g = 0; g < recipe_ngroups; g++)
+    if (recipe_groups[g].first == first && group_shown (g))
+      {
+        int ids[3], n, k, top = group_top (g);
+        const char *names[3];
+        n = group_links (g, ids, names);
+        for (k = 0; k < n; k++)
+          if (!strcmp (names[k], name))
+            {
+              int x0, x1;
+              link_x (g, k, &x0, &x1);
+              box[0] = x0; box[1] = top - GROUP_H; box[2] = x1; box[3] = top;
+              return 1;
+            }
+      }
+  return 0;
+}
 
 /* For the tests: the middle of a bottom button (0 Undo, 1 Redo, 2 Reset all), work area. */
 void viewer_button_centre (int k, int *x, int *y)

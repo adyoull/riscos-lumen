@@ -58,7 +58,9 @@ static void icon_at (int *ic, int x0, int y0, int x1, int y1, unsigned flags, co
 
 int combinebox_create (void)
 {
-  static const char v_name[] = "Pptr_write;A~ .:*#$&@^%\\", v_ok[] = "R6,3", v_cancel[] = "R5,3", v_radio[] = "Sradiooff,radioon";
+  /* The name: no spaces or RISC OS special characters; a backslash in a
+     validation string escapes the next character, so it is doubled. */
+  static const char v_name[] = "Pptr_write;A~ .:*#$&@^%\\\\", v_ok[] = "R6,3", v_cancel[] = "R5,3", v_radio[] = "Sradiooff,radioon";
   static const char title[] = "Combine photos";
   int b[22 + 8 * B_COUNT], *ic = &b[22], k, y;
   memset (b, 0, sizeof b);

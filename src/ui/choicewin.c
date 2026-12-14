@@ -59,7 +59,12 @@ enum { CT_LIBRARY, CT_EXPORT, CT_CACHE, CT_COLOUR, TABS };
 #define T_WRITE   0x0700F135u          /* writable, white */
 #define T_RADIO   0x1700B113u          /* text+sprite, vcentred, indirected, radio */
 #define T_BUTTON  0x1700313Du
-#define T_TAB     0x00003000u          /* only somewhere to click: choicewin_redraw draws the tabs */
+/* A tab: its name, drawn by the Wimp so it suits any desktop's window
+   background (textured or not); the tabs behind are filled in grey
+   (Wimp colour 2) and stand a little lower. choicewin_redraw draws only
+   the outlines. */
+#define T_TAB     0x27003119u          /* text, centred, indirected, click; black on grey */
+#define T_TAB_FILL 0x20u
 #define PAGE_TOP  (-76)                /* the tabs stand on the page, which runs down to here: */
 #define PAGE_BOTTOM (-H + 104)
 #define AWAY      4000                 /* how far below a hidden icon goes */
@@ -89,6 +94,29 @@ static void place (int i, int t, int x0, int y0, int x1, int y1, unsigned flags,
   if (t != CT_ALWAYS && t != tab)
     y0 -= AWAY, y1 -= AWAY;
   icon_at (icons + 8 * i, x0, y0, x1, y1, flags, text, valid, size);
+}
+
+/* Tab k's icon. (Colour came later, so its icon isn't next to the others:
+   C_TAB_LIB + 3 is the scratch label, which 0.0.46 and 0.0.47 drew the
+   Colour tab's outline round, top left on the Library tab.) */
+static const int tab_icon[TABS] = { C_TAB_LIB, C_TAB_EXPORT, C_TAB_CACHE, C_TAB_COLOUR };
+
+static int tab_of_icon (int i)
+{
+  int k;
+  for (k = 0; k < TABS; k++)
+    if (tab_icon[k] == i)
+      return k;
+  return -1;
+}
+
+/* Tab k's icon: in front, its whole place, unfilled (the page's own
+   background); behind, a little narrower and lower, filled grey. */
+static void tab_box (int k, int front, int box[4])
+{
+  const int *r = home[tab_icon[k]];
+  box[0] = r[0] + (front ? 0 : 2); box[1] = r[1];
+  box[2] = r[2] - (front ? 0 : 2); box[3] = r[3] - (front ? 0 : 8);
 }
 
 #define LABEL(i, t, y, s) place ((i), (t), 16, (y) - 44, 220, (y), T_LABEL, (char *) (s), NULL, (int) sizeof (s))
@@ -131,7 +159,7 @@ int choicewin_create (void)
   b[16] = 1;
   memcpy (&b[18], "Choices", 8);        /* the title: 12 bytes at most, not indirected */
   b[21] = C_COUNT;
-  /* The tabs. */
+  /* The tabs (tab_icons then sets which is in front). */
   place (C_TAB_LIB, CT_ALWAYS, 24, PAGE_TOP, 224, -18, T_TAB, t_tab_lib, v_tab, (int) sizeof t_tab_lib);
   place (C_TAB_EXPORT, CT_ALWAYS, 224, PAGE_TOP, 424, -18, T_TAB, t_tab_export, v_tab, (int) sizeof t_tab_export);
   place (C_TAB_CACHE, CT_ALWAYS, 424, PAGE_TOP, 754, -18, T_TAB, t_tab_cache, v_tab, (int) sizeof t_tab_cache);
@@ -153,13 +181,14 @@ int choicewin_create (void)
   place (C_MINUTES_LABEL, CT_LIBRARY, 760, -526, 960, -482, T_NOTE, t_minutes, NULL, (int) sizeof t_minutes);
   /* Export: what the Export box starts with. */
   LABEL (C_EXPORT_LABEL, CT_EXPORT, -110, t_export);
-  place (C_JPEG, CT_EXPORT, 240, -154, 362, -110, T_RADIO | (1u << 16), t_jpeg, v_radio, (int) sizeof t_jpeg);
-  place (C_PNG, CT_EXPORT, 370, -154, 480, -110, T_RADIO | (1u << 16), t_png, v_radio, (int) sizeof t_png);
-  place (C_TIFF, CT_EXPORT, 488, -154, 604, -110, T_RADIO | (1u << 16), t_tiff, v_radio, (int) sizeof t_tiff);
-  place (C_SPRITE, CT_EXPORT, 612, -154, 744, -110, T_RADIO | (1u << 16), t_sprite, v_radio, (int) sizeof t_sprite);
-  place (C_FITS, CT_EXPORT, 752, -154, 864, -110, T_RADIO | (1u << 16), t_fits, v_radio, (int) sizeof t_fits);
-  place (C_QUALITY_LABEL, CT_EXPORT, 870, -154, 970, -110, T_LABEL, t_quality, NULL, (int) sizeof t_quality);
-  place (C_QUALITY, CT_EXPORT, 980, -158, 1080, -106, T_WRITE, quality_text, v_num, (int) sizeof quality_text);
+  place (C_JPEG, CT_EXPORT, 240, -154, 390, -110, T_RADIO | (1u << 16), t_jpeg, v_radio, (int) sizeof t_jpeg);
+  place (C_PNG, CT_EXPORT, 400, -154, 530, -110, T_RADIO | (1u << 16), t_png, v_radio, (int) sizeof t_png);
+  place (C_TIFF, CT_EXPORT, 540, -154, 670, -110, T_RADIO | (1u << 16), t_tiff, v_radio, (int) sizeof t_tiff);
+  place (C_SPRITE, CT_EXPORT, 680, -154, 830, -110, T_RADIO | (1u << 16), t_sprite, v_radio, (int) sizeof t_sprite);
+  place (C_FITS, CT_EXPORT, 840, -154, 970, -110, T_RADIO | (1u << 16), t_fits, v_radio, (int) sizeof t_fits);
+  /* Quality on the Size row: the five formats fill theirs. */
+  place (C_QUALITY_LABEL, CT_EXPORT, 850, -224, 960, -180, T_LABEL, t_quality, NULL, (int) sizeof t_quality);
+  place (C_QUALITY, CT_EXPORT, 970, -228, 1070, -176, T_WRITE, quality_text, v_num, (int) sizeof quality_text);
   LABEL (C_SIZE_LABEL, CT_EXPORT, -180, t_size);
   place (C_FULL, CT_EXPORT, 240, -224, 370, -180, T_RADIO | (2u << 16), t_full, v_radio, (int) sizeof t_full);
   place (C_3840, CT_EXPORT, 390, -224, 520, -180, T_RADIO | (2u << 16), t_3840, v_radio, (int) sizeof t_3840);
@@ -194,6 +223,15 @@ int choicewin_create (void)
   place (C_GAMUT, CT_COLOUR, 240, -474, W - 24, -430, T_RADIO, t_gamut, v_option, (int) sizeof t_gamut);
   place (C_CANCEL, CT_ALWAYS, W - 384, -H + 24, W - 220, -H + 80, T_BUTTON, t_cancel, v_cancel, (int) sizeof t_cancel);
   place (C_SAVE, CT_ALWAYS, W - 200, -H + 20, W - 24, -H + 84, T_BUTTON, t_savebtn, v_save, (int) sizeof t_savebtn);
+  {
+    int k;
+    for (k = 0; k < TABS; k++)
+      {
+        int *ic = icons + 8 * tab_icon[k];
+        tab_box (k, k == tab, ic);
+        ic[4] = (int) (k == tab ? T_TAB & ~T_TAB_FILL : T_TAB);
+      }
+  }
   if (_swix (Wimp_CreateWindow, _IN (1) | _OUT (0), b, &win))
     return -1;
   return 0;
@@ -238,8 +276,8 @@ static void describe (const char *path, char *note, size_t n, int printer)
 {
   char desc[100], space[16];
   if (!path[0])
-    snprintf (note, n, "%s", printer ? "Empty: none (no soft-proofing). Drag your printer's or paper's profile here."
-                                     : "Empty: sRGB, as RISC OS shows. Drag your monitor's profile here.");
+    snprintf (note, n, "%s", printer ? "Empty: no soft-proofing. Drag a printer or paper profile here."
+                                     : "Empty: sRGB, as RISC OS shows. Drag a monitor profile here.");
   else if (cms_profile_describe (path, desc, sizeof desc, space, sizeof space) == 0)
     snprintf (note, n, "%s (%s)", desc[0] ? desc : "A profile without a name", space);
   else
@@ -299,28 +337,22 @@ static void show (const prefs *p)
    tab part of the page (open at its foot, on the window's own grey), the
    others behind it, a little lower and darker. */
 #define COL_LINE 0x80808000u
-#define COL_BEHIND 0xC4C4C400u
-#define COL_TAB_TEXT 0x1A1A1A00u
-#define COL_PAGE 0xDDDDDD00u
 static void draw_tabs (int ox, int oy)
 {
-  static const char *const names[TABS] = { "Library", "Export", "Previews and scratch", "Colour" };
   int k;
   for (k = 0; k < TABS; k++)
     {
-      const int *r = home[C_TAB_LIB + k];
+      const int *r = home[tab_icon[k]];
       int x0 = ox + r[0], x1 = ox + r[2], y0 = oy + PAGE_TOP, y1 = oy + r[3];
       if (k == tab)
         continue;
       y1 -= 8;
-      draw_rect (x0 + 2, y0, x1 - 2, y1, COL_BEHIND);
       draw_line (x0 + 2, y0, x0 + 2, y1, COL_LINE);
       draw_line (x1 - 2, y0, x1 - 2, y1, COL_LINE);
       draw_line (x0 + 2, y1, x1 - 2, y1, COL_LINE);
-      draw_text (x0 + (r[2] - r[0] - draw_text_width (names[k])) / 2, y0 + 14, names[k], COL_TAB_TEXT, COL_BEHIND);
     }
   {
-    const int *r = home[C_TAB_LIB + tab];
+    const int *r = home[tab_icon[tab]];
     int x0 = ox + r[0], x1 = ox + r[2], y0 = oy + PAGE_TOP, y1 = oy + r[3];
     /* the page: round its edge, but not across the chosen tab's foot */
     draw_line (ox + 12, y0, x0, y0, COL_LINE);
@@ -331,7 +363,6 @@ static void draw_tabs (int ox, int oy)
     draw_line (x0, y0, x0, y1, COL_LINE);
     draw_line (x1, y0, x1, y1, COL_LINE);
     draw_line (x0, y1, x1, y1, COL_LINE);
-    draw_text (x0 + (r[2] - r[0] - draw_text_width (names[tab])) / 2, y0 + 18, names[tab], COL_TAB_TEXT, COL_PAGE);
   }
 }
 
@@ -366,6 +397,14 @@ void choicewin_show_tab (int t)
         int away = tab_of[i] == tab ? 0 : AWAY;
         _swix (Wimp_ResizeIcon, _INR (0, 5), win, i, home[i][0], home[i][1] - away, home[i][2], home[i][3] - away);
       }
+  for (i = 0; i < TABS; i++)
+    {
+      int box[4], st[4];
+      tab_box (i, i == tab, box);
+      _swix (Wimp_ResizeIcon, _INR (0, 5), win, tab_icon[i], box[0], box[1], box[2], box[3]);
+      st[0] = win; st[1] = tab_icon[i]; st[2] = i == tab ? 0 : (int) T_TAB_FILL; st[3] = (int) T_TAB_FILL;
+      _swix (Wimp_SetIconState, _IN (1), st);
+    }
   if (tab == CT_CACHE)
     show_fits ();
   if (tab == CT_COLOUR)
@@ -471,8 +510,8 @@ void choicewin_click (int *b)
     return;
   if (b[4] == C_SAVE)
     save ();
-  else if (b[4] >= C_TAB_LIB && b[4] < C_TAB_LIB + TABS)
-    choicewin_show_tab (b[4] - C_TAB_LIB);
+  else if (tab_of_icon (b[4]) >= 0)
+    choicewin_show_tab (tab_of_icon (b[4]));
   else if (b[4] == C_PV_DISCARD)
     app_discard_previews ();
   else if (b[4] == C_SCRATCH_DISCARD)
