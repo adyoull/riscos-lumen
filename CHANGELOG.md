@@ -1,6 +1,6 @@
 # Lumen changelog
 
-## 0.0.48 (not released yet; test build 1, 14 Dec 2026)
+## 0.0.48 (14 Dec 2026)
 
 From Chris Terran's notes on 0.0.47:
 
@@ -26,7 +26,8 @@ From Chris Terran's notes on 0.0.47:
 - Thumbnails show their file's type as a small icon on the bottom left
   (the Wimp's small_xxx, or file_xxx at half size), so long names cut
   short can still be told apart; Thumbnail size > File type icons turns
-  them off (kept in Choices).
+  them off (kept in Choices). A type the desktop has no icon for (FITS,
+  on some machines) gets none.
 - Choices > Library: Skip folders, directories not looked in when
   importing or looking through watched folders (by name, any case;
   "Thumbnail" to begin with, a DWARF Mini's).
