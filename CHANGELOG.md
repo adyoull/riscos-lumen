@@ -1,5 +1,39 @@
 # Lumen changelog
 
+## 0.0.48 (not released yet; test build 1, 14 Dec 2026)
+
+From Chris Terran's notes on 0.0.47:
+
+- Fixed: typing in Combine photos' (and Stack frames') name field said
+  "Wimp may have gone wrong": its validation string ended in a lone
+  backslash, which escaped its end. The UI tests now check every
+  indirected icon's validation string.
+- Fixed: the Overlay group's Hide did nothing and Remove pressed White
+  balance's Pick (link ids 8 and up ran into the next group's).
+- Fixed: Choices' Library tab had a stray tab outline top left (the
+  Colour tab's, drawn round the scratch label's place), and clicking the
+  Colour tab did nothing (since 0.0.46). The tabs' names are now Wimp
+  icons, so they suit any window background; the Export tab's formats
+  and Quality, and the Colour tab's notes, no longer run into each other.
+- Copy adjustments also puts the look on the desktop's clipboard (the
+  RISC OS clipboard protocol), as text, to paste into Edit, StrongED or a
+  web page.
+- Ctrl or Shift and the scroll wheel over a slider: a step a notch, for
+  fine adjustment. The inspector asks for Scroll_Request, extended ones
+  too (window flags byte 39 bit 1: else RISC OS 5 scrolls it for the
+  wheel itself), and scrolls itself as the Wimp would; Shift's wheel
+  comes as a sideways change.
+- Thumbnails show their file's type as a small icon on the bottom left
+  (the Wimp's small_xxx, or file_xxx at half size), so long names cut
+  short can still be told apart; Thumbnail size > File type icons turns
+  them off (kept in Choices).
+- Choices > Library: Skip folders, directories not looked in when
+  importing or looking through watched folders (by name, any case;
+  "Thumbnail" to begin with, a DWARF Mini's).
+- Save boxes (Export, Export as library) drag their icon solid with
+  DragASprite when solid drags are set in Configure.
+- Guide: the order adjustments are made in (Chapter 10), and the above.
+
 ## 0.0.47 (13 Dec 2026)
 
 - A live overlay (Selection > Overlay photo): another photo in the

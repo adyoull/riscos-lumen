@@ -19,10 +19,12 @@ void prefs_default (prefs *p)
   p->export_box_h = 1080;
   snprintf (p->export_names, sizeof p->export_names, "{name}");
   p->thumb_size = 1;
+  p->thumb_types = 1;
   p->verify = 1;
   p->watch_new = 0;
   p->albums_new = 0;
   p->watch_minutes = 5;
+  snprintf (p->skip_dirs, sizeof p->skip_dirs, "Thumbnail");   /* a camera's own thumbnails (DWARF Mini) */
   p->previews = 1;                     /* raw files */
   p->open_mode = -1;                   /* File types: not chosen yet (filetypes.c decides) */
   p->open_data = -1;
@@ -65,6 +67,8 @@ int prefs_load (const char *path, prefs *p)
         snprintf (p->display_profile, sizeof p->display_profile, "%s", v);
       else if (!strcmp (line, "proof_profile"))
         snprintf (p->proof_profile, sizeof p->proof_profile, "%s", v);
+      else if (!strcmp (line, "skip_dirs"))
+        snprintf (p->skip_dirs, sizeof p->skip_dirs, "%s", v);
       else if (!strcmp (line, "export_names"))
         snprintf (p->export_names, sizeof p->export_names, "%s", v);
       else
@@ -100,6 +104,8 @@ int prefs_load (const char *path, prefs *p)
             p->sort_reverse = n != 0;
           else if (!strcmp (line, "verify"))
             p->verify = n != 0;
+          else if (!strcmp (line, "thumb_types"))
+            p->thumb_types = n != 0;
           else if (!strcmp (line, "watch_new"))
             p->watch_new = n != 0;
           else if (!strcmp (line, "albums_new"))
@@ -152,7 +158,8 @@ int prefs_save (const char *path, const prefs *p)
   fprintf (f, "export_format %d\nexport_quality %d\nexport_size %d\nthumb_size %d\nverify %d\n",
            p->export_format, p->export_quality, p->export_size, p->thumb_size, p->verify);
   fprintf (f, "watch_new %d\nalbums_new %d\nwatch_minutes %d\n", p->watch_new, p->albums_new, p->watch_minutes);
-  fprintf (f, "previews %d\n", p->previews);
+  fprintf (f, "previews %d\nthumb_types %d\n", p->previews, p->thumb_types);
+  fprintf (f, "skip_dirs %s\n", p->skip_dirs);
   if (p->scratch_dir[0])
     fprintf (f, "scratch %s\n", p->scratch_dir);
   fprintf (f, "scratch_mb %d\n", p->scratch_mb);

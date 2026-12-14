@@ -73,7 +73,11 @@ static int sent_reason, sent_block[64], sent_to;
 /* Every message sent, the last 32 (sent_log[k % 32]). */
 static int sent_log[32][64], sent_log_to[32], nsent;
 static int map_running;
-static int shift_down;                 /* the fake keyboard's Shift (OS_Byte 121) */                /* a task handle the fake Task Manager lists as RiscOSM */
+static int icon_plots;                 /* Wimp_PlotIcon calls; the last one's sprite */
+static char plotted_icon[16];
+static int solid_cmos, das_started, das_stopped;   /* solid drags configured; DragASprite calls */
+static char das_sprite[16];
+static int shift_down, ctrl_down;                 /* the fake keyboard's Shift (OS_Byte 121) */                /* a task handle the fake Task Manager lists as RiscOSM */
 static const int *menu_open;
 static char reported[256], asked[256], asked_button[32];
 static int menu_y;
@@ -107,7 +111,25 @@ static const _kernel_oserror *dynamic_areas (int n, int r[10])
 static const _kernel_oserror *os_byte (int n, int r[10])
 {
   (void) n;
-  r[1] = r[0] == 121 && r[1] == 0x80 && shift_down ? 0xFF : 0;
+  if (r[0] == 161)                     /* CMOS byte 28: bit 1, solid drags (Configure) */
+    {
+      r[2] = r[1] == 28 && solid_cmos ? 2 : 0;
+      return NULL;
+    }
+  r[1] = r[0] == 121 && ((r[1] == 0x80 && shift_down) || (r[1] == 0x81 && ctrl_down)) ? 0xFF : 0;
+  return NULL;
+}
+
+static const _kernel_oserror *das (int n, int r[10])
+{
+  if (n == DragASprite_Start)
+    {
+      CHECK (r[1] == 1 && (r[0] & 0x30) == 0, "DragASprite_Start: a Wimp sprite, kept on the screen");
+      snprintf (das_sprite, sizeof das_sprite, "%s", (const char *) r[2]);
+      das_started++;
+    }
+  else
+    das_stopped++;
   return NULL;
 }
 
@@ -451,8 +473,14 @@ static const _kernel_oserror *wimp (int swi, int r[10])
       menu_y = r[3];
       return NULL;
     case Wimp_SpriteOp:                /* 40, read sprite information: the icon is there */
-      CHECK (r[0] == 40 && (strcmp ((const char *) r[2], "!lumen") == 0 || strncmp ((const char *) r[2], "file_", 5) == 0),
+      CHECK (r[0] == 40 && (strcmp ((const char *) r[2], "!lumen") == 0 || strncmp ((const char *) r[2], "file_", 5) == 0
+                            || strncmp ((const char *) r[2], "small_", 6) == 0),
              "Wimp_SpriteOp 40 on !lumen, or a file type's icon");
+      return NULL;
+    case Wimp_PlotIcon:                /* the file type icons on thumbnails */
+      CHECK ((b[4] & 0x102) == 0x102 && b[6] == 1, "Wimp_PlotIcon: an indirected sprite from the Wimp's pool");
+      snprintf (plotted_icon, sizeof plotted_icon, "%s", (const char *) b[5]);
+      icon_plots++;
       return NULL;
     case Wimp_GetPointerInfo:
       b[0] = ptr_x; b[1] = ptr_y; b[2] = ptr_buttons; b[3] = ptr_window; b[4] = ptr_icon;
@@ -690,7 +718,7 @@ static void fakes (void)
     { Wimp_DragBox, "Wimp_DragBox", 1 }, { Wimp_SetIconState, "Wimp_SetIconState", 1 },
     { Wimp_SpriteOp, "Wimp_SpriteOp", 1 }, { Wimp_ResizeIcon, "Wimp_ResizeIcon", 1 },
     { Wimp_GetMenuState, "Wimp_GetMenuState", 1 }, { Wimp_GetIconState, "Wimp_GetIconState", 1 },
-    { Wimp_StartTask, "Wimp_StartTask", 1 } };
+    { Wimp_StartTask, "Wimp_StartTask", 1 }, { Wimp_PlotIcon, "Wimp_PlotIcon", 1 } };
   size_t i;
   fake_reset ();
   for (i = 0; i < sizeof list / sizeof list[0]; i++)
@@ -698,6 +726,8 @@ static void fakes (void)
   fake_swi (TaskManager_EnumerateTasks, "TaskManager_EnumerateTasks", tasks);
   fake_swi (0x400F1, "Wimp_TransferBlock", transfer_block);
   fake_swi (OS_Byte, "OS_Byte", os_byte);
+  fake_swi (DragASprite_Start, "DragASprite_Start", das);
+  fake_swi (DragASprite_Stop, "DragASprite_Stop", das);
   fake_swi (OS_SetVarVal, "OS_SetVarVal", setvarval);
   fake_swi (OS_DynamicArea, "OS_DynamicArea", dynamic_areas);
   fake_swi (OS_ReadDynamicArea, "OS_ReadDynamicArea", dynamic_areas);
@@ -1001,6 +1031,15 @@ int main (int argc, char **argv)
   nulls_until_idle ();
   redraw ();
   CHECK (sprite_plots == 6, "second redraw: six thumbnails");
+  icon_plots = 0;
+  redraw ();
+  CHECK (icon_plots == 6 && !strcmp (plotted_icon, "small_c85"), "each thumbnail with its file's type as a small icon (JPEG)");
+  app_set_thumb_types (0);
+  icon_plots = 0;
+  redraw ();
+  CHECK (icon_plots == 0 && !app_prefs ()->thumb_types, "File type icons off: none");
+  app_set_thumb_types (1);
+  redraw ();
   CHECK (last_scale[0] == 1 && last_plot_w == 112, "a smoothed copy 112 pixels wide: the 224-unit box at eig 1, plotted 1:1");
 
   /* Click the first photo, rate it 4, flag it. */
@@ -2070,8 +2109,43 @@ int main (int argc, char **argv)
       }
 
       /* Copy here, paste on photo 2 from the library. */
-      key (0x03);
-      CHECK (looks_clip () && strstr (looks_clip (), "exposure") != NULL, "Ctrl-C copies the look");
+      {
+        int mark = nsent, m[64], *got;
+        char cpath[800], ctext[2048];
+        FILE *cf;
+        size_t cn;
+        key (0x03);
+        CHECK (looks_clip () && strstr (looks_clip (), "exposure") != NULL, "Ctrl-C copies the look");
+        got = sent_since (mark, 15, 0);
+        CHECK (got && got[5] == 4 && looks_owns_clipboard (), "Ctrl-C: the desktop's clipboard claimed (ClaimEntity, flag 4)");
+        /* Another task (Edit) pastes: DataRequest, then our DataSave, its
+           DataSaveAck, our file and DataLoad. */
+        memset (m, 0, sizeof m);
+        m[0] = 48; m[1] = 0x777; m[2] = 0x900; m[4] = 16; m[5] = 0x1234; m[9] = 4; m[10] = 0xFFF; m[11] = -1;
+        mark = nsent;
+        app_event (User_Message_Recorded, m, 0);
+        got = sent_since (mark, 1, 0);
+        CHECK (got && got[3] == 0x900 && got[10] == 0xFFF && got[5] == 0x1234 && sent_log_to[(nsent - 1) % 32] == 0x777,
+               "clipboard: a DataRequest answered with a text DataSave to the asker");
+        snprintf (cpath, sizeof cpath, "%s/clipscrap", work);
+        memset (m, 0, sizeof m);
+        m[0] = 64; m[1] = 0x777; m[2] = 0x901; m[3] = 0x5151; m[4] = 2; m[5] = 0x1234; m[10] = 0xFFF;
+        snprintf ((char *) &m[11], 200, "%s", cpath);
+        mark = nsent;
+        app_event (User_Message, m, 0);
+        cf = fopen (cpath, "r");
+        cn = cf ? fread (ctext, 1, sizeof ctext - 1, cf) : 0;
+        if (cf)
+          fclose (cf);
+        ctext[cn] = '\0';
+        got = sent_since (mark, 3, 0);
+        CHECK (cn > 0 && !strcmp (ctext, looks_clip ()) && got && got[3] == 0x901,
+               "clipboard: the look written where DataSaveAck said, then DataLoad");
+        memset (m, 0, sizeof m);
+        m[0] = 24; m[1] = 0x777; m[4] = 15; m[5] = 4;
+        app_event (User_Message, m, 0);
+        CHECK (!looks_owns_clipboard (), "clipboard: another task's claim takes it");
+      }
       nulls_until_idle ();
 #undef PHOTO_RECT
     }
@@ -2681,6 +2755,20 @@ int main (int argc, char **argv)
       f = fopen (path, "rb");
       CHECK (f != NULL, "Message_DataSaveAck: written where the Filer said");
       if (f) fclose (f);
+      /* Solid drags set in Configure: the icon itself, with DragASprite. */
+      solid_cmos = 1;
+      caret_window = BROWSER;
+      key (0x05);
+      memset (eb, 0, sizeof eb);
+      eb[2] = 64; eb[3] = EXPORTW; eb[4] = 0;
+      k = drag_calls;
+      das_started = das_stopped = 0;
+      app_event (Mouse_Click, eb, 0);
+      CHECK (das_started == 1 && drag_calls == k && app_solid_drag () && !strcmp (das_sprite, "file_b60"),
+             "solid drags: the PNG icon dragged with DragASprite, no dotted box");
+      app_event (User_Drag_Box, eb, 0);
+      CHECK (das_stopped == 1 && sent_block[4] == 1 && sent_to == FILER, "let go: the sprite taken away, DataSave sent");
+      solid_cmos = 0;
       /* Again to the same place: asked first. No: nothing written. */
       {
         struct stat st0, st1;
@@ -3901,6 +3989,54 @@ int main (int argc, char **argv)
         app_event (Mouse_Click, bb, 0);
         nulls_until_idle ();
         CHECK (!viewer_recipe ()->layer.off && (viewer_full_pixel (32, 24) & 255) > (before_px & 255) + 60, "Show: the overlay back");
+        /* Ctrl (or Shift) and the scroll wheel over a slider: a step a notch; without
+           Shift the wheel scrolls the panel. */
+        {
+          int sx, sy, sb[10], s6;
+          float op = viewer_recipe ()->v[P_LAYER_OPACITY];
+          viewer_slider_point (P_LAYER_OPACITY, &sx, &sy);
+          memcpy (sb, iopened, 7 * sizeof (int));
+          sb[0] = INSP; sb[7] = -1; sb[8] = 0; sb[9] = -1;
+          ptr_x = LX (sx); ptr_y = LY (sy); ptr_window = INSP; ptr_icon = -1;
+          ctrl_down = 1;
+          app_event (Scroll_Request, sb, 0);
+          ctrl_down = 0;
+          CHECK (fabsf (viewer_recipe ()->v[P_LAYER_OPACITY] - (op - recipe_params[P_LAYER_OPACITY].step)) < 1e-4f,
+                 "Ctrl and the wheel down over Opacity: a step less");
+          sb[9] = 1;
+          shift_down = 1;
+          app_event (Scroll_Request, sb, 0);
+          shift_down = 0;
+          CHECK (fabsf (viewer_recipe ()->v[P_LAYER_OPACITY] - op) < 1e-4f, "and up: back");
+          sb[9] = 0; sb[8] = -8;         /* Shift and the wheel as RISC OS 5 sends it: sideways; two notches together */
+          shift_down = 1;
+          app_event (Scroll_Request, sb, 0);
+          CHECK (fabsf (viewer_recipe ()->v[P_LAYER_OPACITY] - (op - 2 * recipe_params[P_LAYER_OPACITY].step)) < 1e-4f,
+                 "sideways (Shift's wheel), left, -8: two steps less");
+          sb[8] = 8;
+          app_event (Scroll_Request, sb, 0);
+          shift_down = 0;
+          CHECK (fabsf (viewer_recipe ()->v[P_LAYER_OPACITY] - op) < 1e-4f, "right, 8: back");
+          sb[8] = 0;
+          s6 = iopened[6];
+          memcpy (sb, iopened, 7 * sizeof (int));
+          sb[0] = INSP; sb[7] = -1; sb[8] = 0; sb[9] = -1;
+          app_event (Scroll_Request, sb, 0);
+          CHECK (fabsf (viewer_recipe ()->v[P_LAYER_OPACITY] - op) < 1e-4f && iopened[6] == s6 - 40,
+                 "the arrow without Ctrl: the panel scrolls a line, the slider kept");
+          memcpy (sb, iopened, 7 * sizeof (int));
+          sb[0] = INSP; sb[9] = -4;
+          app_event (Scroll_Request, sb, 0);
+          CHECK (iopened[6] == s6 - 160, "the wheel (an extended request, -4): three lines a notch");
+          memcpy (sb, iopened, 7 * sizeof (int));
+          sb[0] = INSP; sb[9] = 4;
+          app_event (Scroll_Request, sb, 0);
+          memcpy (sb, iopened, 7 * sizeof (int));
+          sb[0] = INSP; sb[9] = 1;
+          app_event (Scroll_Request, sb, 0);
+          CHECK (iopened[6] == s6, "and back");
+          ptr_window = -1;
+        }
         CHECK (viewer_link_box (P_LAYER_MODE, "Remove", lb), "the Overlay group's Remove");
         bb[0] = LX ((lb[0] + lb[2]) / 2); bb[1] = LY ((lb[1] + lb[3]) / 2);
         app_event (Mouse_Click, bb, 0);

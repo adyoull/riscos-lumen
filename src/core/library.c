@@ -49,6 +49,7 @@ struct library
   cat_id project;
   long long batch;
   int found, added, skipped, importing, relinked;
+  char skip[160];                      /* folders not looked in, by name (lib_set_skip_dirs) */
   int watch_new, albums_new;           /* folders imported from now on are watched / get folder albums */
   /* checking that originals are still there */
   int verifying;
@@ -875,6 +876,37 @@ static void import_file (library *l, const char *path, const fsys_entry *e)
     snprintf (l->err, sizeof l->err, "%s", cat_error (l->db));
 }
 
+/* A folder inside one being imported that is left alone: its name is in
+   the list (spaces or commas between, any case), as a camera's own
+   Thumbnail folder. */
+static int skipped_dir (const library *l, const char *name)
+{
+  const char *s = l->skip;
+  size_t n = strlen (name);
+  while (*s)
+    {
+      size_t k;
+      while (*s == ' ' || *s == ',')
+        s++;
+      k = strcspn (s, " ,");
+      if (k == n && k > 0)
+        {
+          size_t i;
+          for (i = 0; i < k && tolower ((unsigned char) s[i]) == tolower ((unsigned char) name[i]); i++)
+            ;
+          if (i == k)
+            return 1;
+        }
+      s += k;
+    }
+  return 0;
+}
+
+void lib_set_skip_dirs (library *l, const char *names)
+{
+  snprintf (l->skip, sizeof l->skip, "%s", names ? names : "");
+}
+
 /* One import step: one directory entry, or opening the next directory or
    root. Returns 1 if the list changed, 0 if not, -1 when idle. */
 static int import_step (library *l)
@@ -889,7 +921,7 @@ static int import_step (library *l)
           fsys_join (full, sizeof full, l->dirpath, e.name);
           if (e.is_dir)
             {
-              if (e.name[0] != '!')    /* application directories aren't photos */
+              if (e.name[0] != '!' && !skipped_dir (l, e.name))   /* application directories aren't photos */
                 push_dir (l, full);
               return 0;
             }

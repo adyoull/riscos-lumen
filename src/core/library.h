@@ -48,6 +48,9 @@ int lib_import (library *l, const char *path);
 /* Folders imported from now on are watched, and/or get albums from the
    folders inside them (Choices). */
 void lib_set_new_folders (library *l, int watch, int folder_albums);
+/* Folders inside imported (and watched) ones not looked in, by name:
+   "Thumbnail, Cache" (spaces or commas between, any case). */
+void lib_set_skip_dirs (library *l, const char *names);
 /* Looks through the watched folders again (queued as quiet imports into
    their own projects; unchanged files aren't read). The number watched. */
 int lib_watch_start (library *l);

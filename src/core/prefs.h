@@ -21,10 +21,12 @@ typedef struct
   int slide_seconds;                   /* a slideshow's photos, each this long (1-60) */
   char export_names[128];              /* name pattern for several photos */
   int thumb_size;                      /* 0 small, 1 medium, 2 large */
+  int thumb_types;                     /* the file's type as a small icon on each thumbnail */
   int sort_order, sort_reverse;        /* the Browser's order: CAT_ORDER_* (catalog.h); turned round */
   int verify;                          /* check originals are still there at start */
   int watch_new;                       /* folders imported are watched for new photos */
   int albums_new;                      /* and get albums from the folders inside them */
+  char skip_dirs[160];                 /* folders inside imported ones not looked in, by name ("Thumbnail"), spaces or commas between */
   int watch_minutes;                   /* how often watched folders are looked through (0: only at start) */
   int previews;                        /* PREVIEWS_* (library.h): 0 off, 1 raw files, 2 all photos */
   /* File types (the icon bar menu): which double-clicks open in Lumen. */

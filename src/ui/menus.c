@@ -485,12 +485,13 @@ static menu *build_window_menu (void)
       }
   }
 
-  sizem = new_menu ("Size", 3);
+  sizem = new_menu ("Size", 4);
   if (sizem)
     {
       set_item (sizem, 0, 0, "Small", browser_size () == 0 ? MF_TICK : 0, -1, 0);
       set_item (sizem, 1, 0, "Medium", browser_size () == 1 ? MF_TICK : 0, -1, 0);
-      set_item (sizem, 2, 1, "Large", browser_size () == 2 ? MF_TICK : 0, -1, 0);
+      set_item (sizem, 2, 0, "Large", (browser_size () == 2 ? MF_TICK : 0) | MF_DOTTED, -1, 0);
+      set_item (sizem, 3, 1, "File type icons", app_prefs ()->thumb_types ? MF_TICK : 0, -1, 0);
     }
 
   /* Versions and stacks: on the selection, or the focused photo. */
@@ -1614,6 +1615,8 @@ static int window_choice (const int *c)
     case 4:                            /* Size */
       if (c[1] >= 0 && c[1] <= 2)
         browser_set_size (c[1]);
+      else if (c[1] == 3)
+        app_set_thumb_types (!app_prefs ()->thumb_types);
       break;
     case 5:                            /* Sort by */
       {
@@ -2048,7 +2051,7 @@ const char *menus_help (int window, int icon)
                          "the selected ones, or all those shown.";
           }
         return "Versions of a photo, and stacks of photos that belong together.";
-      case 4: return "Thumbnail size: Small, Medium or Large.";
+      case 4: return "Thumbnail size: Small, Medium or Large; and whether each shows its file's type as a small icon.";
       case 5:
         switch (c[1])
           {

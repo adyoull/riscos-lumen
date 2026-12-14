@@ -751,6 +751,8 @@ static void make_fixtures (void)
   p (path, "Lakes/notes.txt"); write_text (path, "not a photo");
   p (path, "Lakes/fake.jpg"); write_text (path, "not really a JPEG");
   p (path, "Lakes/!App/inside.jpg"); make_jpeg (path, 50, 50, 1, NULL);
+  p (path, "Lakes/Day1/THUMBNAIL"); mkdir (path, 0777);   /* a camera's own thumbnails: skipped by name, any case */
+  p (path, "Lakes/Day1/THUMBNAIL/catbells_thumb.jpg"); make_jpeg (path, 60, 40, 1, NULL);
   p (path, "single.jpg"); make_jpeg (path, 80, 60, 3, "2025:01:01 10:00:00");
 }
 
@@ -774,6 +776,7 @@ static void test_library (void)
 
   p (libdir, "Library");
   CHECK (lib_open (&l, libdir, err, sizeof err) == 0, "library opens (and is created)");
+  lib_set_skip_dirs (l, "Cache, Thumbnail");
   p (path, "Lakes");
   CHECK (lib_import (l, path) == 0, "a directory is queued");
   CHECK (lib_busy (l), "busy with an import");
@@ -795,6 +798,7 @@ static void test_library (void)
   cat_list (lib_cat (l), &all, &items, &n);
   CHECK (n == 5, "the browser lists 5");
   CHECK (find_item (items, n, "inside.jpg") < 0, "nothing from inside an application directory");
+  CHECK (find_item (items, n, "catbells_thumb.jpg") < 0, "nothing from a folder named in Skip folders (Thumbnail)");
   CHECK (n >= 2 && strcmp (items[0].name, "catbells.jpg") == 0 && strcmp (items[1].name, "portrait.jpg") == 0,
          "sorted by capture time");
   for (i = 0; i < n; i++)
@@ -2031,7 +2035,9 @@ static void test_prefs (void)
   CHECK (prefs_load (path, &p) == -1 && p.export_quality == 90 && p.thumb_size == 1 && p.verify == 1
          && p.library[0] == '\0' && p.export_format == 0 && p.export_size == 0, "prefs: defaults with no file");
   snprintf (p.library, sizeof p.library, "SDFS::Pi.$.My Photos.Library");
+  CHECK (!strcmp (p.skip_dirs, "Thumbnail"), "prefs: Skip folders starts with Thumbnail (a camera's own)");
   p.export_format = 1; p.export_quality = 75; p.export_size = 2048; p.thumb_size = 0; p.verify = 0;
+  p.skip_dirs[0] = '\0';              /* emptied: stays empty */
   CHECK (prefs_save (path, &p) == 0, "prefs: saved (its directory made)");
   CHECK (prefs_load (path, &q) == 0 && !memcmp (&p, &q, sizeof p), "prefs: read back the same (a space in the path too)");
   f = fopen (path, "w");

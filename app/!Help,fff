@@ -1,4 +1,4 @@
-Lumen 0.0.47 (13 Dec 2026)
+Lumen 0.0.48 (14 Dec 2026, test build 1)
 ========================================
 Copyright (c) 2026 Andrew Youll. Released under the MIT licence: see
 !Lumen.Licences.Lumen.
@@ -72,6 +72,14 @@ nebula core from going white (about 50 for a DWARF's); Linked stretches
 every colour alike (a DWARF's nebulae otherwise come out green); Core
 leaves the rest as it is and stretches only the bright parts apart, so
 a blown nebula core comes back.
+
+Copy adjustments (Ctrl-C) also puts the look on the desktop's
+clipboard as text, to paste into Edit or a web page. Ctrl (or Shift)
+and the scroll wheel over a slider move it a step a notch. Each thumbnail
+shows its file's type as a small icon (Thumbnail size > File type
+icons turns them off). Choices' Skip folders names directories not
+looked in when importing (to begin with Thumbnail, a DWARF Mini's).
+Save boxes' icons are dragged solid if Configure says so.
 
 The library lives in <Choices$Write>.Lumen.Library (normally inside
 !Boot.Choices). To keep it elsewhere, set Lumen$Library before running

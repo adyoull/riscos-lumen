@@ -128,6 +128,9 @@ void app_choices_file (char *out, size_t n, const char *leaf);
 const prefs *app_prefs (void);
 /* The Browser's order: CAT_ORDER_* and reversed (kept in Choices). */
 void app_set_order (int order, int reverse);
+void app_set_thumb_types (int on);      /* the file type icons on thumbnails, on or off (kept in Choices) */
+int app_start_save_drag (int w, const int *box, const char *sprite);   /* a save box's icon: solid (DragASprite) or a box */
+int app_solid_drag (void);              /* tests: the last one was solid */
 int app_set_prefs (const prefs *p);    /* saves and applies them; 0 on success */
 /* Lumen's plug-ins (plugins.h): the list as last read, sorted by name. */
 int app_plugins (const plugin_info **list);
@@ -297,6 +300,7 @@ int viewer_index (void);               /* the browser index shown, -1 */
 void viewer_title (char *out, size_t n);
 void viewer_panel_draw (int ox, int oy);   /* the Adjustments tab */
 void viewer_panel_click (int *block);
+int viewer_panel_wheel (const int *b);  /* Scroll_Request with Ctrl over a slider: 1 if taken */
 int viewer_panel_height (void);
 void viewer_redraw (int *block);
 void viewer_click (int *block);
@@ -322,6 +326,7 @@ int viewer_curve_rect (int r[4]);                     /* tests */
 int viewer_hsl_swatch (int k, int r[4]);              /* tests: a Colour band's swatch */
 int viewer_row_top (int p);                           /* tests: a slider's row (0: not shown) */
 int viewer_link_box (int first, const char *name, int *box);   /* tests: a group's header link */
+void viewer_slider_point (int p, int *x, int *y);               /* tests: the middle of p's slider */
 cat_id viewer_item (void);             /* the photo shown, 0 if closed */
 void viewer_reload (cat_id version);   /* its recipe changed from outside */
 void viewer_display_changed (void);    /* the monitor's profile or soft-proofing changed */
@@ -382,6 +387,7 @@ void mainwin_redraw (int *block);
 void mainwin_inspector_redraw (int *block);
 void mainwin_click (int *block);
 void mainwin_inspector_click (int *block);
+void mainwin_inspector_scroll (int *b);   /* its Scroll_Request */
 int mainwin_key (int key);
 void mainwin_mode_changed (void);
 int mainwin_mode (void);
@@ -428,6 +434,10 @@ void mainwin_set_search (const char *text);
 void looks_copy_viewer (void);         /* the viewer's look */
 void looks_copy_selection (void);      /* the first selected photo's */
 const char *looks_clip (void);         /* NULL if nothing copied */
+/* Copy adjustments also puts the look on the desktop's clipboard, as text. */
+int looks_clipboard_message (int *b);  /* Message_ClaimEntity / DataRequest */
+int looks_clipboard_save_ack (int *b); /* 1 if the DataSaveAck was the clipboard's */
+int looks_owns_clipboard (void);
 /* Gives the selected photos a look (the viewer follows if it shows one). */
 void looks_apply_selection (const char *look);
 /* Turns or flips the selected photos (or the focused one): op as

@@ -256,7 +256,7 @@ a { color:#1f5fa8; }
 <li>Open the Filer window with your photos in it.</li>
 <li>Drag a directory of photos (or one photo, or several) into Lumen's window, or onto Lumen's icon on the icon bar.</li>
 </ol>
-<p>Lumen looks through the directory, and the directories inside it, for photos. As it finds them, thumbnails appear in the Browser and the bottom bar counts them ("Importing Eventing: 5 found"). You can carry on working while it does this.</p>
+<p>Lumen looks through the directory, and the directories inside it, for photos, except directories named in Choices' <b>Skip folders</b> (to begin with, <code>Thumbnail</code>: the little copies some cameras, such as the DWARF Mini, keep beside their photos). As it finds them, thumbnails appear in the Browser and the bottom bar counts them ("Importing Eventing: 5 found"). You can carry on working while it does this.</p>
 <figure><img src="images/first-import.png" alt="Seven photos imported"><figcaption>A directory called Eventing, imported. It became a project of the same name.</figcaption></figure>
 
 <p>Each directory you import becomes a <b>project</b>, named after the directory, in the Library tab. The Browser shows the <b>Last Import</b> straight away, so you can see what came in.</p>
@@ -411,6 +411,7 @@ a { color:#1f5fa8; }
 
 <h4>Thumbnail size</h4>
 <p>Click <b>Small</b>, <b>Medium</b> or <b>Large</b> at the right of the bottom bar.</p>
+<p>Each thumbnail shows its file's type as a small icon on its bottom left (a JPEG's, a PNG's, a FITS file's), so you can tell them apart when their names are too long to show whole. <b>File type icons</b> on the Browser menu's <b>Thumbnail size</b> menu turns them off, and on again.</p>
 
 <h3 class="chapter" id="ch6"><span>6</span> Projects, albums, stacks and watched folders</h3>
 
@@ -603,6 +604,7 @@ a { color:#1f5fa8; }
 <ul>
 <li>Drag a slider's knob, or click on its track, to change it. The photo changes as you drag.</li>
 <li>Click a slider with <b>Adjust</b> to put it back to its starting value.</li>
+<li>For small changes, hold <kbd>Ctrl</kbd> (or <kbd>Shift</kbd>) and turn the scroll wheel over a slider: each notch moves it one step (up, more; down, less). Without them the wheel scrolls the panel as usual.</li>
 <li>Click a group's header bar to fold it away, and again to open it. Click it with <b>Adjust</b> to fold all the others away and keep just that one open, like a concertina (Adjust on it again opens them all). <b>Fold all</b> and <b>Open all</b>, under the tool buttons, do what they say, for the Layers list and every group.</li>
 <li>Each group has a <b>Reset</b> link, which puts back every slider in the group.</li>
 </ul>
@@ -612,6 +614,20 @@ a { color:#1f5fa8; }
 <figure><img src="images/panel-top.png" alt="The top of the Adjustments tab"><figcaption>White balance, exposure, highlights &amp; shadows, levels.</figcaption></figure>
 <figure><img src="images/panel-bottom.png" alt="The rest of the Adjustments tab"><figcaption>Further down: enhance, colour, black &amp; white and split toning.</figcaption></figure>
 </div>
+
+<h4>The order adjustments are made in</h4>
+<p>However you set them, and in whatever order, Lumen always makes the adjustments in the same order. It isn't quite the order of the groups in the panel, which are arranged to be easy to work down:</p>
+<ol>
+<li>As the photo is read: a raw file is developed by its plug-in, and a FITS picture is stretched (<b>Stretch</b>).</li>
+<li>On the photo as it came: <b>Retouch</b> spots, then Defringe, Dehaze, Clarity and Texture, and the painted <b>Layers</b>.</li>
+<li><b>Geometry</b>: lens corrections, the crop, straightening and turning.</li>
+<li>The <b>tone</b>: White Balance and Exposure (in linear light), Levels, Contrast and the curves (on the value as you see it), with <b>Highlights &amp; Shadows</b> (which look at each pixel's surroundings).</li>
+<li><b>Colour</b>: Saturation and Vibrance, then the colour bands (HSL), then <b>Black &amp; White</b>, then <b>Split Toning</b>.</li>
+<li><b>Glow</b>, then the <b>Vignette</b>, over the whole picture.</li>
+<li><b>Noise reduction</b>, then <b>Sharpen</b> (and an export's own sharpening).</li>
+<li>Last of all, an <b>Overlay</b> (<a href="#overlay">Chapter 4</a>) is laid over the finished picture.</li>
+</ol>
+<p>So turning Exposure up after Saturation, or before, gives the same picture: what counts is where each slider is, not when you moved it. Undo takes back your changes in the order you made them, though.</p>
 
 <h4>The groups</h4>
 <table>
@@ -832,6 +848,7 @@ a { color:#1f5fa8; }
 <li>Go back to the Browser, select the other photos, and press <kbd>Ctrl</kbd>+<kbd>V</kbd>.</li>
 </ol>
 <p>Every selected photo gets the same adjustments. Both are on the Selection menu, and on the Photo menu in the Viewer.</p>
+<p>Copy adjustments also puts them on the desktop's clipboard, as text: paste them into Edit, StrongED or a web page with <kbd>Ctrl</kbd>+<kbd>V</kbd> there, to say how a photo was made (on a blog post, say).</p>
 
 <h4>Versions: trying another look</h4>
 <p>Sometimes a photo deserves two looks: colour and black and white, or a wide view and a tight crop. Rather than choosing, make another <b>version</b>: press <kbd>Ctrl</kbd>+<kbd>D</kbd> (or choose <b>Versions &rarr; Duplicate version</b> on the Photo menu, or on the Browser's <b>Versions and stacks</b> menu). Lumen makes a second version of the photo with the same adjustments, and shows it, ready to change. <b>New version from original</b> makes one as it came from the camera instead.</p>
@@ -886,7 +903,7 @@ a { color:#1f5fa8; }
 <li>Select the photos in the Browser (or show one in the Viewer).</li>
 <li>Click <b>Export</b> on the toolbar, or press <kbd>Ctrl</kbd>+<kbd>E</kbd>.</li>
 <li>Choose the format, size, colour, sharpening and names in the Export box.</li>
-<li>Drag the file icon into a Filer window of a directory you can write to, to save it there.</li>
+<li>Drag the file icon into a Filer window of a directory you can write to, to save it there. (If solid drags are set in Configure, the icon itself goes with the pointer.)</li>
 </ol>
 <figure><img src="images/export-box.png" alt="The Export box"><figcaption>The Export box.</figcaption></figure>
 <table>
@@ -1063,7 +1080,7 @@ a { color:#1f5fa8; }
 <p>A ticked type the desktop has no name or icon for gets MimeMap's name for it and Lumen's file icon: a picture on a page, with Lumen's icon in the corner. Lumen keeps them in <code>Choices:Lumen.Types</code> and <code>Choices:Lumen.Sprites</code>, which !Lumen's !Boot reads each time the desktop starts.</p>
 
 <h3 class="chapter" id="ch17"><span>17</span> Choices</h3>
-<p>Choose <b>Choices...</b> from the icon bar menu. The window has three tabs: click one along the top to see its choices, or press <kbd>Tab</kbd> to go to the next (<kbd>Shift</kbd>+<kbd>Tab</kbd> the one before).</p>
+<p>Choose <b>Choices...</b> from the icon bar menu. The window has four tabs: click one along the top to see its choices, or press <kbd>Tab</kbd> to go to the next (<kbd>Shift</kbd>+<kbd>Tab</kbd> the one before).</p>
 <figure><img src="images/choices.png" alt="Lumen's Choices, its Library tab"><figcaption>Lumen's Choices: the Library tab.</figcaption></figure>
 <table>
 <tr><th>Library tab</th><th>Does</th></tr>
@@ -1071,6 +1088,7 @@ a { color:#1f5fa8; }
 <tr><td>Thumbnails</td><td>The thumbnail size Lumen starts with. Saving changes the size at once, too.</td></tr>
 <tr><td>Check the photos' files are still there when Lumen opens</td><td>Switch this off if your photos are on discs that are often away, so they aren't all marked missing (<a href="#ch8">Chapter 8</a>).</td></tr>
 <tr><td>Folders</td><td><b>Watch folders I import for new photos</b> and <b>Make albums from the folders inside them</b> do for every directory you import from now on what the project menu does for one (<a href="#ch6">Chapter 6</a>). <b>Look in watched folders every</b> so many minutes; 0 means only when Lumen starts and when its window opens.</td></tr>
+<tr><td>Skip folders</td><td>Directories with these names (spaces or commas between them; capitals don't matter) aren't looked in when you import, or when a watched folder is looked through. It starts as <code>Thumbnail</code>, for the folder of little copies a DWARF Mini keeps beside its photos. Empty it to look everywhere.</td></tr>
 </table>
 <figure><img src="images/choices-export.png" alt="Lumen's Choices, its Export tab"><figcaption>The Export tab, with Maps.</figcaption></figure>
 <table>
@@ -1232,7 +1250,7 @@ a { color:#1f5fa8; }
 <tr><td>Selection</td><td>Rating &rarr;; Colour label &rarr;; Flag / unflag; Reject; Caption and keywords...; Date and place...; Select all; Clear selection; Copy adjustments; Paste adjustments; Apply preset &rarr; (Styles &rarr;, then your presets); Rotate and flip &rarr; (Left; Right; Flip horizontally; Flip vertically); Compare; Slideshow; Export...; Export as library...; Print...; Show on map; Stack frames...; Combine photos...; Overlay photo; Remove from library...</td></tr>
 <tr><td>Album</td><td>New album from selection &rarr;; Add selection to &rarr;; Remove from this album; New smart album...</td></tr>
 <tr><td>Versions and stacks</td><td>Duplicate version; New version from original; Stack; Unstack; Make the pick; Open or close stack; Auto-stack, seconds apart &rarr;</td></tr>
-<tr><td>Thumbnail size</td><td>Small; Medium; Large</td></tr>
+<tr><td>Thumbnail size</td><td>Small; Medium; Large; File type icons</td></tr>
 <tr><td>Sort by</td><td>Date taken; Name; File date; Date imported; Rating; Reverse order</td></tr>
 <tr><td>Plug-ins</td><td>Each plug-in (ticked when on); Add plug-in...; Remove &rarr;</td></tr>
 <tr><td>Photo (Viewer)</td><td>Undo; Redo; Auto adjust; Crop; Rotate and flip &rarr; (Left; Right; Flip horizontally; Flip vertically); Presets &rarr; (Styles &rarr;; your presets; Save current as &rarr;; Delete &rarr;); Before and after; Loupe &rarr;; Copy adjustments; Paste adjustments; Colour label &rarr;; Caption and keywords...; Export...; Print...; Show on map; View &rarr; (Zoom to 100%; Loupe &rarr;; Compare with the next; Soft proof; Gamut warning; Back to the Browser); Adjust &rarr; (Pick white balance; Crop shape &rarr;; Grid &rarr;; Straighten automatically; Reset all adjustments); Versions &rarr; (Duplicate version; New version from original); Remove from library...</td></tr>

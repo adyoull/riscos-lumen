@@ -43,6 +43,8 @@ enum
   C_INTENT_LABEL, C_PERCEPTUAL, C_RELATIVE, C_GAMUT,
   /* 0.0.46: FITS exports */
   C_FITS,
+  /* 0.0.48: folders not looked in */
+  C_SKIP_LABEL, C_SKIP, C_SKIP_NOTE,
   C_COUNT
 };
 static const int size_choice[4] = { 0, 3840, 2048, 1024 };
@@ -53,7 +55,7 @@ enum { CT_LIBRARY, CT_EXPORT, CT_CACHE, CT_COLOUR, TABS };
 #define CT_ALWAYS (-1)
 
 #define W 1120
-#define H 670
+#define H 730
 #define T_LABEL   0x17000311u          /* text, vcentred, indirected, right-justified */
 #define T_NOTE    0x17000111u          /* text, vcentred, indirected */
 #define T_WRITE   0x0700F135u          /* writable, white */
@@ -70,7 +72,7 @@ enum { CT_LIBRARY, CT_EXPORT, CT_CACHE, CT_COLOUR, TABS };
 #define AWAY      4000                 /* how far below a hidden icon goes */
 
 static int win = -1, tab = CT_LIBRARY;
-static char lib_text[512], quality_text[4], minutes_text[6];
+static char lib_text[512], quality_text[4], minutes_text[6], skip_text[160];
 static char scratch_text[512], mb_text[7], fits_text[100];
 static char mon_text[512], proof_text[512], mon_note[140], proof_note[140];
 static int home[C_COUNT][4], tab_of[C_COUNT];
@@ -135,6 +137,7 @@ int choicewin_create (void)
   static char t_folders[] = "Folders", t_watch[] = "Watch folders I import for new photos";
   static char t_albums[] = "Make albums from the folders inside them", t_every[] = "Look in watched folders every";
   static char t_minutes[] = "minutes";
+  static char t_skip[] = "Skip folders", t_skip_note[] = "named so, when importing";
   static char t_previews[] = "Previews", t_pv_raw[] = "Raw files", t_pv_all[] = "All photos", t_pv_off[] = "None";
   static char t_discard[] = "Discard", t_discard2[] = "Discard";
   static char t_tab_lib[] = "Library", t_tab_export[] = "Export", t_tab_cache[] = "Previews and scratch";
@@ -179,6 +182,9 @@ int choicewin_create (void)
   place (C_EVERY, CT_LIBRARY, 240, -526, 640, -482, T_NOTE, t_every, NULL, (int) sizeof t_every);
   place (C_MINUTES, CT_LIBRARY, 650, -530, 750, -478, T_WRITE, minutes_text, v_num, (int) sizeof minutes_text);
   place (C_MINUTES_LABEL, CT_LIBRARY, 760, -526, 960, -482, T_NOTE, t_minutes, NULL, (int) sizeof t_minutes);
+  LABEL (C_SKIP_LABEL, CT_LIBRARY, -550, t_skip);
+  place (C_SKIP, CT_LIBRARY, 240, -602, 640, -550, T_WRITE, skip_text, v_write, (int) sizeof skip_text);
+  place (C_SKIP_NOTE, CT_LIBRARY, 656, -598, W - 24, -554, T_NOTE, t_skip_note, NULL, (int) sizeof t_skip_note);
   /* Export: what the Export box starts with. */
   LABEL (C_EXPORT_LABEL, CT_EXPORT, -110, t_export);
   place (C_JPEG, CT_EXPORT, 240, -154, 390, -110, T_RADIO | (1u << 16), t_jpeg, v_radio, (int) sizeof t_jpeg);
@@ -315,6 +321,8 @@ static void show (const prefs *p)
   set_on (C_WATCH_NEW, p->watch_new);
   set_on (C_ALBUMS_NEW, p->albums_new);
   snprintf (minutes_text, sizeof minutes_text, "%d", p->watch_minutes);
+  snprintf (skip_text, sizeof skip_text, "%s", p->skip_dirs);
+  set_on (C_SKIP, 0);
   set_on (C_MINUTES, 0);
   snprintf (scratch_text, sizeof scratch_text, "%s", p->scratch_dir);
   snprintf (mb_text, sizeof mb_text, "%d", p->scratch_mb);
@@ -472,6 +480,7 @@ static void save (void)
     int mins = atoi (minutes_text);
     p.watch_minutes = mins < 0 ? 0 : mins > 1440 ? 1440 : mins;
   }
+  snprintf (p.skip_dirs, sizeof p.skip_dirs, "%s", skip_text);
   {
     char *d = scratch_text;
     int mb = atoi (mb_text);

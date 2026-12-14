@@ -457,6 +457,45 @@ static void draw_name (const char *name, int x0, int x1, int y, unsigned fg, uns
   draw_name_label (name, 0, x0, x1, y, fg, bg);
 }
 
+/* The file's type as a small icon (as Thump shows it), its bottom left
+   at (x, y), work area: the Wimp's "small_xxx" sprite, or "file_xxx" at
+   half size; nothing if the Wimp has neither. Which it has is found once
+   a type. */
+static void draw_type_icon (int type, int x, int y)
+{
+  static int known[16], how[16], nknown;
+  char name[16];
+  int k, h = -1, ib[8];
+  if (type < 0 || type > 0xFFF)
+    return;
+  for (k = 0; k < nknown; k++)
+    if (known[k] == type)
+      h = how[k];
+  if (h < 0)
+    {
+      snprintf (name, sizeof name, "small_%03x", type);
+      h = _swix (Wimp_SpriteOp, _INR (0, 2), 40, 0, name) == NULL ? 1 : 0;
+      if (!h)
+        {
+          snprintf (name, sizeof name, "file_%03x", type);
+          h = _swix (Wimp_SpriteOp, _INR (0, 2), 40, 0, name) == NULL ? 2 : 0;
+        }
+      if (nknown < 16)
+        {
+          known[nknown] = type;
+          how[nknown++] = h;
+        }
+    }
+  if (!h)
+    return;
+  snprintf (name, sizeof name, h == 1 ? "small_%03x" : "file_%03x", type);
+  /* sprite, h- and v-centred, indirected; half size for file_xxx */
+  ib[0] = x; ib[1] = y; ib[2] = x + 36; ib[3] = y + 36;
+  ib[4] = (int) (0x0000011Au | (h == 2 ? 0x800u : 0));
+  ib[5] = (int) name; ib[6] = 1; ib[7] = (int) strlen (name);
+  _swix (Wimp_PlotIcon, _IN (1), ib);
+}
+
 static void draw_cell (int i, int ox, int oy)
 {
   int x0, y0, x1, y1, bx0, by0, bx1, by1, k, pic[4];
@@ -503,6 +542,12 @@ static void draw_cell (int i, int ox, int oy)
       draw_rect (pic[2] - tw - 24, pic[1] + 8, pic[2] - 8, pic[1] + 48, 0x30303000u);
       draw_rect (pic[2] - tw - 21, pic[1] + 11, pic[2] - 11, pic[1] + 45, 0xFFFFFF00u);
       draw_text (pic[2] - tw - 16, pic[1] + 18, "Edited", COL_BADGE_TEXT, 0xFFFFFF00u);
+    }
+  if (!it->missing && app_prefs ()->thumb_types)
+    {
+      /* its type, on the bottom left, on a white square to be seen on any photo */
+      draw_rect (pic[0] + 6, pic[1] + 6, pic[0] + 48, pic[1] + 48, 0xFFFFFF00u);
+      draw_type_icon (it->filetype, pic[0] + 9 - ox, pic[1] + 9 - oy);
     }
   if (it->missing)                     /* its file can't be found: on the bottom left */
     {

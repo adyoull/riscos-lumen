@@ -764,17 +764,14 @@ void exportbox_click (int *b)
     case I_FILE:
       if (b[2] == 64 || b[2] == 16)    /* a drag with Select or Adjust */
         {
-          int st[9], db[10];
+          int st[9], box[4];
           st[0] = win;
           if (_swix (Wimp_GetWindowState, _IN (1), st))
             return;
-          /* Wimp_DragBox type 5: a fixed size box (the icon), anywhere on screen. */
-          db[0] = win;
-          db[1] = 5;
-          db[2] = st[1] + BOX_W / 2 - 60; db[3] = st[4] - 128;
-          db[4] = st[1] + BOX_W / 2 + 60; db[5] = st[4] - 20;
-          db[6] = -0x10000000; db[7] = -0x10000000; db[8] = 0x10000000; db[9] = 0x10000000;
-          if (_swix (Wimp_DragBox, _IN (1), db) == NULL)
+          /* the icon: solid, or a box, as Configure says */
+          box[0] = st[1] + BOX_W / 2 - 60; box[1] = st[4] - 128;
+          box[2] = st[1] + BOX_W / 2 + 60; box[3] = st[4] - 20;
+          if (app_start_save_drag (win, box, sprite_name) == 0)
             dragging = 1;
         }
       break;

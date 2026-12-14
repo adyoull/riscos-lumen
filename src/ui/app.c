@@ -260,6 +260,47 @@ void app_keep_prefs (const prefs *p)
 static void scratch_use (void);
 
 /* The Browser's order (the main menu's Sort by): kept in Choices. */
+/* A save box's file icon dragged: the icon itself, solid, with
+   DragASprite (PRM 3-...: the Style Guide's way) when the user has asked
+   for solid drags (Configure; CMOS byte 28 bit 1) and the module is
+   there; otherwise the Wimp's dotted box (Wimp_DragBox type 5). box: the
+   icon, screen coordinates. 0 if a drag started. */
+static int solid_drag;
+int app_start_save_drag (int w, const int *box, const char *sprite)
+{
+  int cmos = 0, db[10];
+  solid_drag = 0;
+  if (!_swix (OS_Byte, _INR (0, 1) | _OUT (2), 161, 28, &cmos) && (cmos & 2)
+      && !_swix (DragASprite_Start, _INR (0, 4), 0x85 /* centred, kept on screen, a shadow */, 1 /* the Wimp's sprites */,
+                 sprite, box, 0))
+    {
+      solid_drag = 1;                  /* (it starts the Wimp's drag: User_Drag_Box comes as ever) */
+      return 0;
+    }
+  db[0] = w; db[1] = 5;                /* Wimp_DragBox 5: a fixed size box, anywhere */
+  db[2] = box[0]; db[3] = box[1]; db[4] = box[2]; db[5] = box[3];
+  db[6] = -0x10000000; db[7] = -0x10000000; db[8] = 0x10000000; db[9] = 0x10000000;
+  return _swix (Wimp_DragBox, _IN (1), db) ? -1 : 0;
+}
+
+/* User_Drag_Box: a solid drag's sprite taken away. */
+static void end_save_drag (void)
+{
+  if (solid_drag)
+    _swix (DragASprite_Stop, 0);
+  solid_drag = 0;
+}
+
+int app_solid_drag (void) { return solid_drag; }
+
+void app_set_thumb_types (int on)
+{
+  prefs p = the_prefs;
+  p.thumb_types = on != 0;
+  app_keep_prefs (&p);
+  browser_reload ();
+}
+
 void app_set_order (int order, int reverse)
 {
   prefs p = the_prefs;
@@ -321,6 +362,7 @@ int app_set_prefs (const prefs *p)
   the_prefs = *p;
   scratch_use ();
   lib_set_new_folders (lib, p->watch_new, p->albums_new);
+  lib_set_skip_dirs (lib, p->skip_dirs);
   lib_set_previews (lib, p->previews);
   browser_set_size (p->thumb_size);
   mainwin_status_changed ();
@@ -795,7 +837,7 @@ int app_init (const char *library_path, const char *start_file)
 {
   static const int messages[] = { Message_DataLoad, Message_DataOpen, 2 /* DataSaveAck */, Message_ModeChange, Message_HelpRequest,
                                   Message_TaskWindow_Output, Message_TaskWindow_Ego, Message_TaskWindow_Morio,
-                                  Message_MenusDeleted, Message_MenuWarning,
+                                  Message_MenusDeleted, Message_MenuWarning, 15 /* ClaimEntity */, 16 /* DataRequest */,
                                   GeoData_DescribeDatasets, GeoData_FetchData, GeoData_FetchFile, GeoData_DisplayInfo,
                                   GeoData_MapInfo, 0 };
   char err[300];
@@ -864,6 +906,7 @@ int app_init (const char *library_path, const char *start_file)
   exportbox_use_prefs (&the_prefs);
   lib_set_lazy_thumbs (lib, 1);        /* thumbnails for what is on screen first */
   lib_set_new_folders (lib, the_prefs.watch_new, the_prefs.albums_new);
+  lib_set_skip_dirs (lib, the_prefs.skip_dirs);
   lib_set_previews (lib, the_prefs.previews);
   colour_use ();
   app_plugins_rescan ();               /* also retries raw files imported before the plug-in was installed */
@@ -1285,6 +1328,10 @@ static int app_event_1 (int reason, int *b, int sender)
       else
         _swix (Wimp_OpenWindow, _IN (1), b);
       break;
+    case Scroll_Request:
+      if (b[0] == mainwin_inspector ())
+        mainwin_inspector_scroll (b);
+      break;
     case Close_Window_Request:
       if (b[0] == mainwin_window ())
         mainwin_close ();
@@ -1352,6 +1399,8 @@ static int app_event_1 (int reason, int *b, int sender)
         smartbox_click (b);
       break;
     case User_Drag_Box:
+      if (exportbox_dragging () || libbox_dragging ())
+        end_save_drag ();
       if (exportbox_dragging ())
         exportbox_drag_end ();
       else if (libbox_dragging ())
@@ -1405,8 +1454,12 @@ static int app_event_1 (int reason, int *b, int sender)
         case Message_HelpRequest:
           help_request (b);
           break;
+        case 15:                       /* Message_ClaimEntity */
+        case 16:                       /* Message_DataRequest: the clipboard (looks.c) */
+          looks_clipboard_message (b);
+          break;
         case 2:                        /* Message_DataSaveAck */
-          if (!libbox_save_ack (b))
+          if (!looks_clipboard_save_ack (b) && !libbox_save_ack (b))
             exportbox_save_ack (b);
           break;
         case Message_MenusDeleted:

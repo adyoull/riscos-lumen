@@ -4347,6 +4347,40 @@ static void click_in (int *b, int w, int panel)
 void viewer_click (int *b) { click_in (b, win, 0); }
 void viewer_panel_click (int *b) { click_in (b, mainwin_inspector (), 1); }
 
+/* The scroll wheel over the inspector with Ctrl or Shift held: the slider
+   under the pointer moves a step a notch (up: more), for fine adjustment.
+   1 if it did; 0 to scroll the panel as usual. b: Scroll_Request's block,
+   an extended one for the wheel (mainwin.c asks for them): 4 a notch.
+   RISC OS 5 makes Shift and the wheel a sideways scroll, so a change in x
+   is taken too, right for more. */
+int viewer_panel_wheel (const int *b)
+{
+  int st[9], ptr[5], wx, wy, what = -1, r1 = 0, n, d = b[9] ? b[9] : b[8];
+  float v;
+  if (state == V_CLOSED || !is_open || d == 0)
+    return 0;
+  if (_swix (OS_Byte, _INR (0, 1) | _OUT (1), 121, 1 ^ 0x80, &r1) || r1 != 0xFF)   /* Ctrl (internal key 1) */
+    if (_swix (OS_Byte, _INR (0, 1) | _OUT (1), 121, 0 ^ 0x80, &r1) || r1 != 0xFF)   /* Shift (0) */
+      return 0;
+  st[0] = mainwin_inspector ();
+  if (_swix (Wimp_GetPointerInfo, _IN (1), ptr) || ptr[3] != st[0] || _swix (Wimp_GetWindowState, _IN (1), st))
+    return 0;
+  wx = ptr[0] - (st[1] - st[5]);
+  wy = ptr[1] - (st[4] - st[6]);
+  if (hit (wx, wy, &what, 1) != HIT_SLIDER || what < 0 || what >= P_COUNT)
+    return 0;
+  n = d % 4 == 0 ? d / 4 : d > 0 ? 1 : -1;   /* an extended request: 4 a notch (8, two together) */
+  v = current.v[what] + n * recipe_params[what].step;
+  v = v < recipe_params[what].min ? recipe_params[what].min : v > recipe_params[what].max ? recipe_params[what].max : v;
+  recipe_set (&current, what, v);
+  before = 0;
+  if (!crop_mode || what < P_FIRST_GEOMETRY)
+    commit ();
+  refresh (1);
+  force_row (what);
+  return 1;
+}
+
 /* User_Drag_Box: the button was let go. */
 void viewer_drag_end (void)
 {
@@ -6754,6 +6788,8 @@ int viewer_proxy_size (int *w, int *h)
 int viewer_curve_rect (int r[4]) { return curve_graph (r); }
 int viewer_hsl_swatch (int k, int r[4]) { return hsl_swatch (k, r); }
 int viewer_row_top (int p) { return row_top (p); }
+/* tests: the middle of p's slider track, work area. */
+void viewer_slider_point (int p, int *x, int *y) { *x = (track_x0 () + track_x1 ()) / 2; *y = row_top (p) - ROW_H / 2; }
 /* tests: a group's header link, by the group's first parameter and the
    link's text: its box in the panel (x0, y0, x1, y1); 0 if not there. */
 int viewer_link_box (int first, const char *name, int *box)

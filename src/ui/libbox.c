@@ -376,16 +376,13 @@ static void export_click (int *b)
     case E_FILE:
       if (b[2] == 64 || b[2] == 16)    /* a drag with Select or Adjust */
         {
-          int st[9], db[10];
+          int st[9], box[4];
           st[0] = ewin;
           if (_swix (Wimp_GetWindowState, _IN (1), st))
             return;
-          db[0] = ewin;
-          db[1] = 5;                   /* Wimp_DragBox 5: a fixed size box, anywhere */
-          db[2] = st[1] + EW / 2 - 60; db[3] = st[4] - 128;
-          db[4] = st[1] + EW / 2 + 60; db[5] = st[4] - 20;
-          db[6] = -0x10000000; db[7] = -0x10000000; db[8] = 0x10000000; db[9] = 0x10000000;
-          if (_swix (Wimp_DragBox, _IN (1), db) == NULL)
+          box[0] = st[1] + EW / 2 - 60; box[1] = st[4] - 128;
+          box[2] = st[1] + EW / 2 + 60; box[3] = st[4] - 20;
+          if (app_start_save_drag (ewin, box, esprite) == 0)
             edragging = 1;
         }
       break;

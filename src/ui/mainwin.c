@@ -129,7 +129,8 @@ int mainwin_create (void)
   build_rows ();
   /* The inspector: a child with only a vertical scroll bar, its
      background the panel's grey (we draw it). */
-  window_block (b, (int) 0x90000002, 255, "", 1, 0x0);
+  window_block (b, (int) 0x90000142, 255, "", 1, 0x0);   /* + Scroll_Request (mainwin_inspector_scroll) */
+  ((unsigned char *) b)[39] = 2;       /* extended Scroll_Requests: the scroll wheel too (otherwise the Wimp scrolls it) */
   b[17] = 0;
   b[11] = -insp_extent;
   b[12] = INSP_W;
@@ -1790,6 +1791,24 @@ int mainwin_part_at (int x, int y, int icon)
           return MW_TAB + k;
       }
   return MW_NONE;
+}
+
+/* Scroll_Request on the inspector (its arrows, the scroll wheel): Ctrl
+   and the wheel over a slider move the slider (viewer_panel_wheel);
+   otherwise a line (40) or a page a step, as the Wimp would. */
+void mainwin_inspector_scroll (int *b)
+{
+  int dy = b[9];
+  if (tab == TAB_ADJUST && viewer_panel_wheel (b))
+    return;
+  if (dy == 0)
+    return;
+  /* +-1 a line, +-2 a page, +-3 auto-scrolling; extended (the wheel):
+     multiples of 4, each a notch, three lines */
+  b[6] += dy % 4 == 0 ? dy / 4 * 120 : dy == 2 || dy == -2 ? (dy > 0 ? 1 : -1) * (b[4] - b[2] - 40) : dy * 40;
+  if (b[6] > 0)
+    b[6] = 0;
+  mainwin_open_child (b);
 }
 
 void mainwin_inspector_click (int *b)
