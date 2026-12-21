@@ -1579,18 +1579,25 @@ int main (int argc, char **argv)
       cat_get_recipe (lib_cat (app_library ()), it.id, text, sizeof text);
       CHECK (strstr (text, "crop") == NULL, "nothing saved until Return");
       {
-        char cs[100];
+        char cs[40], cc[60];
         int rb[64] = { 0 };
-        viewer_crop_size_text (cs, sizeof cs);
-        CHECK (!strcmp (cs, "320 x 240 pixels, from 320, 240 to 640, 480"), "cropping: its size and corners in the photo's pixels");
+        viewer_crop_size_text (cs, sizeof cs, cc, sizeof cc);
+        CHECK (!strcmp (cs, "320 \xD7 240") && !strcmp (cc, "320, 240 to 640, 480"), "cropping: its size and corners in the photo's pixels");
         rb[0] = VIEWER;
         ntexts = 0;
         app_event (Redraw_Window_Request, rb, 0);
-        CHECK (text_drawn (cs), "and shown on the photo");
+        CHECK (text_drawn (cs) && text_drawn (cc), "and shown in a tip by the crop");
       }
       key (KEY_RETURN);
       cat_get_recipe (lib_cat (app_library ()), it.id, text, sizeof text);
       CHECK (!viewer_crop_mode () && strstr (text, "crop x0=0.5") != NULL, "Return: cropped, and saved");
+      {
+        int rb[64] = { 0 };
+        rb[0] = VIEWER;
+        ntexts = 0;
+        app_event (Redraw_Window_Request, rb, 0);
+        CHECK (!text_drawn ("320, 240 to 640, 480") && !text_drawn ("320 \xD7 240"), "the crop tool put away: no tip");
+      }
       CHECK (viewer_shown_size (&gw2, &gh2) && gw2 == 320 && gh2 == 240, "the viewer shows the crop");
 
       /* Again, but Escape: the crop stays as it was. */

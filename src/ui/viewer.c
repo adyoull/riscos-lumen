@@ -652,15 +652,16 @@ static int track_x0 (void) { return panel_x0 () + 232; }
 static int track_x1 (void) { return panel_x0 () + PANEL_W - 132; }
 
 /* Cropping: the crop's size and corners in the full-size photo's pixels
-   (Chris), as "1200 x 800 pixels, from 40, 60 to 1240, 860". */
-void viewer_crop_size_text (char *out, size_t n)
+   (Chris): "1200 \xD7 800" and "40, 60 to 1240, 860" ("" when not cropping). */
+void viewer_crop_size_text (char *size, size_t sn, char *corners, size_t cn)
 {
   geom_plan g;
-  out[0] = '\0';
+  size[0] = corners[0] = '\0';
   if (!crop_mode || photo_fw <= 0 || photo_fh <= 0)
     return;
   geom_plan_make (&g, &current, photo_fw, photo_fh, 1, 0, 0);
-  snprintf (out, n, "%d x %d pixels, from %d, %d to %d, %d", g.ow, g.oh,
+  snprintf (size, sn, "%d \xD7 %d", g.ow, g.oh);
+  snprintf (corners, cn, "%d, %d to %d, %d",
             (int) floor (current.v[P_CROP_X0] * g.cw + 0.5), (int) floor (current.v[P_CROP_Y0] * g.ch + 0.5),
             (int) floor (current.v[P_CROP_X1] * g.cw + 0.5), (int) floor (current.v[P_CROP_Y1] * g.ch + 0.5));
 }
@@ -712,6 +713,14 @@ static void pix_value (char *out, size_t n, double lin)
 #define TIP_EDGE 0x55555500u
 #define TIP_SHADOW 0x12121200u
 #define TIP_DIM 0xA8A8A800u
+/* A tip's panel, screen coordinates: shadow, edge, then the panel. */
+static void draw_tip_panel (int x0, int y0, int x1, int y1)
+{
+  draw_round_rect (x0 + 6, y0 - 6, x1 + 6, y1 - 6, 14, TIP_SHADOW);
+  draw_round_rect (x0 - 2, y0 - 2, x1 + 2, y1 + 2, 14, TIP_EDGE);
+  draw_round_rect (x0, y0, x1, y1, 12, TIP_BG);
+}
+
 static const unsigned tip_chan[3] = { 0x8C8CFF00u, 0x8CE69000u, 0xFFB46E00u };   /* red, green, blue (&BBGGRR00) */
 
 /* The widths: the labels', and a value's (the widest it can be). */
@@ -841,9 +850,7 @@ static void draw_pixel_values (int ox, int oy)
   pix_widths (&labw, &colw);
   x0 = ox + b[0];
   y0 = oy + b[3];
-  draw_round_rect (x0 + 6, oy + b[1] - 6, ox + b[2] + 6, y0 - 6, 14, TIP_SHADOW);
-  draw_round_rect (x0 - 2, oy + b[1] - 2, ox + b[2] + 2, y0 + 2, 14, TIP_EDGE);
-  draw_round_rect (x0, oy + b[1], ox + b[2], y0, 12, TIP_BG);
+  draw_tip_panel (x0, oy + b[1], ox + b[2], y0);
   /* the place */
   snprintf (t, sizeof t, "X %d   Y %d", pix_x, pix_y);
   draw_text (x0 + PIX_PAD, y0 - PIX_PAD - 22, t, TIP_DIM, TIP_BG);
@@ -7054,6 +7061,27 @@ static void draw_overlays (int ox, int oy, const int out[4])
           draw_rect (c[k][0] - 12, c[k][1] - 12, c[k][0] + 12, c[k][1] + 12, COL_FRAME);
           draw_rect (c[k][0] - 9, c[k][1] - 9, c[k][0] + 9, c[k][1] + 9, COL_CROP);
         }
+      /* Its size, in a small tip under its bottom right corner (inside
+         it when there's no room below). */
+      {
+        char sz[40], cn[60];
+        int tw, th = 2 * 12 + 2 * 34 - 6, tx1, ty1;
+        viewer_crop_size_text (sz, sizeof sz, cn, sizeof cn);
+        tw = draw_text_width (sz) > draw_text_width (cn) ? draw_text_width (sz) : draw_text_width (cn);
+        tw += 2 * 16;
+        tx1 = x1;
+        ty1 = y0 - 24;
+        if (ty1 - th < out[1] - PAD + 8)
+          {
+            ty1 = y0 + 24 + th;          /* inside, clear of the corner's handle */
+            tx1 = x1 - 24;
+          }
+        if (tx1 - tw < out[0] - PAD + 8)
+          tx1 = out[0] - PAD + 8 + tw;
+        draw_tip_panel (tx1 - tw, ty1 - th, tx1, ty1);
+        draw_text (tx1 - tw + 16, ty1 - 12 - 22, sz, COL_LIGHT, TIP_BG);
+        draw_text (tx1 - tw + 16, ty1 - 12 - 22 - 34, cn, TIP_DIM, TIP_BG);
+      }
     }
   else if (n)
     draw_grid (out[0], out[1], out[2], out[3], n, COL_GRID);
@@ -7151,15 +7179,6 @@ static void draw_image (int ox, int oy)
           int tw = draw_text_width (t);
           draw_rect (ox + r[0] + 16, oy + r[3] - 64, ox + r[0] + 56 + tw, oy + r[3] - 16, 0x00000000u);
           draw_text (ox + r[0] + 36, oy + r[3] - 50, t, COL_LIGHT, 0x00000000u);
-          if (crop_mode && !before && !picking)
-            {
-              /* The crop's size and corners, under it. */
-              char cs[100];
-              viewer_crop_size_text (cs, sizeof cs);
-              tw = draw_text_width (cs);
-              draw_rect (ox + r[0] + 16, oy + r[3] - 116, ox + r[0] + 56 + tw, oy + r[3] - 68, 0x00000000u);
-              draw_text (ox + r[0] + 36, oy + r[3] - 102, cs, COL_LIGHT, 0x00000000u);
-            }
         }
     }
   else if (state == V_FAILED)

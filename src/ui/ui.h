@@ -364,7 +364,7 @@ void viewer_rotate (int clockwise);
    right, 3 top to bottom. */
 void viewer_transform (int op);
 void viewer_crop_start (void);
-void viewer_crop_size_text (char *out, size_t n);   /* cropping: "W x H pixels, from x0, y0 to x1, y1" */
+void viewer_crop_size_text (char *size, size_t sn, char *corners, size_t cn);   /* cropping: "W \xD7 H", "x0, y0 to x1, y1" */
 /* View > Pixel values (N): a tip by the pointer with the pixel's place and
    colour, as 0-255, % or linear 0-1. */
 enum { PIX_255, PIX_PCT, PIX_LINEAR };

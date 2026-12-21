@@ -23,7 +23,8 @@ From Chris Terran's notes on 0.0.48:
 - Compare at 100%: both photos at 100% showing the same part, panning
   together (the pinned one exported into memory at full size, in the
   background); each photo named under it.
-- Cropping shows the crop's size and corners in the photo's pixels.
+- Cropping: a small tip by the crop's bottom right corner gives its size
+  and corners in the photo's pixels, only while the crop tool is on.
 - Info: click File to open the Filer window it's in.
 
 ## 0.0.48 (14 Dec 2026)
