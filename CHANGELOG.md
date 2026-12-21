@@ -1,6 +1,6 @@
 # Lumen changelog
 
-## 0.0.49 (not released yet; test build 1, 21 Dec 2026)
+## 0.0.49 (not released yet; test build 2, 21 Dec 2026)
 
 From Chris Terran's notes on 0.0.48:
 
