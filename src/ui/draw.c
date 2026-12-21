@@ -355,6 +355,49 @@ void draw_round_rect (int x0, int y0, int x1, int y1, int r, unsigned rgb)
   filled_circle (x1 - r, y1 - r, r, rgb);
 }
 
+/* A see-through panel (a tip, a note on the photo): what is on the screen
+   there mixed with dark grey, so the picture shows through, with rounded
+   corners of radius r and a lighter edge. Drawn straight into the screen
+   (the photo has been plotted there already), within the graphics window
+   the Wimp set for this rectangle; the grey is the same in every channel,
+   so the screen's colour order doesn't matter. 32 bits a pixel only:
+   elsewhere a solid panel. Coordinates: OS units, the screen's. */
+#define GLASS_GREY 0x1C
+#define GLASS_ALPHA 176                /* of 255: how much grey */
+#define GLASS_EDGE 0x6A
+#define GLASS_EDGE_ALPHA 150
+void draw_glass (int x0, int y0, int x1, int y1, int r)
+{
+  static const int vars[] = { 148, 6, 9, 128, 129, 130, 131, 12, -1 };
+  int v[8], px0, px1, py0, py1, rr, x, y;
+  if (_swix (OS_ReadVduVariables, _INR (0, 1), vars, v) || v[2] != 5 || !v[0] || v[1] <= 0)
+    {
+      draw_round_rect (x0, y0, x1, y1, r, (unsigned) GLASS_GREY * 0x01010100u);
+      return;
+    }
+  px0 = x0 >> xeig; px1 = (x1 >> xeig) - 1;
+  py0 = y0 >> yeig; py1 = (y1 >> yeig) - 1;
+  rr = r >> xeig;
+  if (rr < 1) rr = 1;
+  for (y = py0 > v[4] ? py0 : v[4]; y <= py1 && y <= v[6]; y++)
+    {
+      unsigned char *row = (unsigned char *) v[0] + (size_t) (v[7] - y) * (size_t) v[1];
+      int dy = y < py0 + rr ? py0 + rr - y : y > py1 - rr ? y - (py1 - rr) : 0;
+      for (x = px0 > v[3] ? px0 : v[3]; x <= px1 && x <= v[5]; x++)
+        {
+          int dx = x < px0 + rr ? px0 + rr - x : x > px1 - rr ? x - (px1 - rr) : 0, d2 = dx * dx + dy * dy, edge, c, a, k;
+          unsigned char *p = row + (size_t) x * 4;
+          if (d2 > rr * rr)
+            continue;                  /* outside a rounded corner */
+          edge = d2 > (rr - 1) * (rr - 1) || x == px0 || x == px1 || y == py0 || y == py1;
+          c = edge ? GLASS_EDGE : GLASS_GREY;
+          a = edge ? GLASS_EDGE_ALPHA : GLASS_ALPHA;
+          for (k = 0; k < 3; k++)
+            p[k] = (unsigned char) ((p[k] * (255 - a) + c * a + 127) / 255);
+        }
+    }
+}
+
 /* Colour labels' colours (&BBGGRR00), 0 for none. */
 const unsigned draw_label_rgb[8] = { 0, 0x3030D800u, 0x1C8CF000u, 0x20D0F000u, 0x40A83C00u, 0xD8782800u,
                                      0xB0409000u, 0x90909000u };

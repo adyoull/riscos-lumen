@@ -109,6 +109,30 @@ static const _kernel_oserror *dynamic_areas (int n, int r[10])
   return &none;
 }
 
+/* OS_ReadVduVariables: a 32bpp screen of 64 x 48 pixels when fake_screen
+   is set (draw_glass blends into it), otherwise an 8bpp one (draw_glass
+   draws a solid panel). */
+static uint32_t fake_screen[64 * 48];
+static int fake_screen_on;
+static const _kernel_oserror *os_vduvars (int n, int r[10])
+{
+  const int *in = (const int *) r[0];
+  int *out = (int *) r[1], k;
+  (void) n;
+  for (k = 0; in[k] != -1; k++)
+    switch (in[k])
+      {
+      case 148: out[k] = fake_screen_on ? (int) fake_screen : 0; break;
+      case 6: out[k] = 64 * 4; break;
+      case 9: out[k] = fake_screen_on ? 5 : 3; break;
+      case 128: case 129: out[k] = 0; break;
+      case 130: out[k] = 63; break;
+      case 131: case 12: out[k] = 47; break;
+      default: out[k] = 0;
+      }
+  return NULL;
+}
+
 static const _kernel_oserror *os_byte (int n, int r[10])
 {
   (void) n;
@@ -738,6 +762,7 @@ static void fakes (void)
   fake_swi (TaskManager_EnumerateTasks, "TaskManager_EnumerateTasks", tasks);
   fake_swi (0x400F1, "Wimp_TransferBlock", transfer_block);
   fake_swi (OS_Byte, "OS_Byte", os_byte);
+  fake_swi (OS_ReadVduVariables, "OS_ReadVduVariables", os_vduvars);
   fake_swi (DragASprite_Start, "DragASprite_Start", das);
   fake_swi (DragASprite_Stop, "DragASprite_Stop", das);
   fake_swi (OS_SetVarVal, "OS_SetVarVal", setvarval);
@@ -4497,6 +4522,26 @@ int main (int argc, char **argv)
   CHECK (app_event (User_Message, b, 0) == 1, "Message_Quit quits");
   app_quit ();
   CHECK (closedown == 1, "Wimp_CloseDown on the way out");
+  {
+    /* See-through panels: the screen under them mixed with dark grey, the
+       picture still there; outside a rounded corner left alone. */
+    int k2;
+    for (k2 = 0; k2 < 64 * 48; k2++)
+      fake_screen[k2] = 0x00FFFFFFu;
+    fake_screen[(47 - 20) * 64 + 20] = 0x000000FFu;       /* a red pixel */
+    fake_screen_on = 1;
+    draw_glass (2 << draw_xeig (), 2 << draw_yeig (), 42 << draw_xeig (), 42 << draw_yeig (), 8 << draw_xeig ());
+    fake_screen_on = 0;
+    {
+      uint32_t white = fake_screen[(47 - 20) * 64 + 21], red = fake_screen[(47 - 20) * 64 + 20];
+      CHECK ((white & 255) > 0x1C && (white & 255) < 0xC0 && (white & 255) == ((white >> 8) & 255),
+             "glass: the white under it darkened, grey");
+      CHECK ((red & 255) > (white >> 8 & 255) - 1 && (red & 255) > ((red >> 8) & 255) + 20,
+             "glass: a red pixel under it still red (the picture shows through)");
+      CHECK (fake_screen[(47 - 2) * 64 + 2] == 0x00FFFFFFu && fake_screen[(47 - 50) * 64 + 50 > 0 ? 0 : 0] == 0x00FFFFFFu,
+             "glass: outside its rounded corner, untouched");
+    }
+  }
   CHECK (reported[0] == '\0', "no errors reported");
   if (reported[0])
     fprintf (stderr, "reported: %s\n", reported);

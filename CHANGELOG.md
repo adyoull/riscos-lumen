@@ -1,6 +1,6 @@
 # Lumen changelog
 
-## 0.0.49 (not released yet; test build 2, 21 Dec 2026)
+## 0.0.49 (not released yet; test build 3, 21 Dec 2026)
 
 From Chris Terran's notes on 0.0.48:
 
@@ -26,6 +26,9 @@ From Chris Terran's notes on 0.0.48:
 - Cropping: a small tip by the crop's bottom right corner gives its size
   and corners in the photo's pixels, only while the crop tool is on.
 - Info: click File to open the Filer window it's in.
+- The tips and the notes on the photo (the crop's instructions, Before,
+  100%) are see-through: dark grey mixed into the picture behind them, in
+  32-bit colour modes (solid elsewhere).
 
 ## 0.0.48 (14 Dec 2026)
 

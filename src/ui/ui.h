@@ -149,6 +149,8 @@ int draw_yeig (void);
 void draw_rect (int x0, int y0, int x1, int y1, unsigned rgb);   /* rgb is &BBGGRR00 */
 void draw_frame (int x0, int y0, int x1, int y1, unsigned rgb);
 void draw_round_rect (int x0, int y0, int x1, int y1, int r, unsigned rgb);
+void draw_glass (int x0, int y0, int x1, int y1, int r);   /* a see-through dark panel (32bpp; else solid) */
+#define GLASS_TEXT_BG 0x26262600u     /* text on glass: the colour its edges blend to */
 void draw_star (int cx, int cy, int r, unsigned rgb);
 void draw_triangle (int x0, int y0, int x1, int y1, int x2, int y2, unsigned rgb);
 void draw_text (int x, int y, const char *s, unsigned fg, unsigned bg);

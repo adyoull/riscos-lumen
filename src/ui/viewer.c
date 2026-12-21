@@ -709,16 +709,13 @@ static void pix_value (char *out, size_t n, double lin)
 #define PIX_LINE 40
 #define PIX_PAD 16
 #define PIX_SW 28                       /* a swatch */
-#define TIP_BG 0x2B2B2B00u
+#define TIP_BG GLASS_TEXT_BG
 #define TIP_EDGE 0x55555500u
-#define TIP_SHADOW 0x12121200u
 #define TIP_DIM 0xA8A8A800u
 /* A tip's panel, screen coordinates: shadow, edge, then the panel. */
 static void draw_tip_panel (int x0, int y0, int x1, int y1)
 {
-  draw_round_rect (x0 + 6, y0 - 6, x1 + 6, y1 - 6, 14, TIP_SHADOW);
-  draw_round_rect (x0 - 2, y0 - 2, x1 + 2, y1 + 2, 14, TIP_EDGE);
-  draw_round_rect (x0, y0, x1, y1, 12, TIP_BG);
+  draw_glass (x0, y0, x1, y1, 12);     /* see-through: the photo shows behind */
 }
 
 static const unsigned tip_chan[3] = { 0x8C8CFF00u, 0x8CE69000u, 0xFFB46E00u };   /* red, green, blue (&BBGGRR00) */
@@ -7177,8 +7174,8 @@ static void draw_image (int ox, int oy)
             : zoom == 1 || (loupe_on && !ZFULL) ? "Reading the full-size photo..." : before ? "Before" : picking ? "Click something that should be grey or white"
             : "Drag the corners or edges; Return to crop, Escape to cancel";
           int tw = draw_text_width (t);
-          draw_rect (ox + r[0] + 16, oy + r[3] - 64, ox + r[0] + 56 + tw, oy + r[3] - 16, 0x00000000u);
-          draw_text (ox + r[0] + 36, oy + r[3] - 50, t, COL_LIGHT, 0x00000000u);
+          draw_glass (ox + r[0] + 16, oy + r[3] - 64, ox + r[0] + 56 + tw, oy + r[3] - 16, 10);
+          draw_text (ox + r[0] + 36, oy + r[3] - 50, t, COL_LIGHT, GLASS_TEXT_BG);
         }
     }
   else if (state == V_FAILED)
