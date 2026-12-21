@@ -148,6 +148,7 @@ int draw_xeig (void);
 int draw_yeig (void);
 void draw_rect (int x0, int y0, int x1, int y1, unsigned rgb);   /* rgb is &BBGGRR00 */
 void draw_frame (int x0, int y0, int x1, int y1, unsigned rgb);
+void draw_round_rect (int x0, int y0, int x1, int y1, int r, unsigned rgb);
 void draw_star (int cx, int cy, int r, unsigned rgb);
 void draw_triangle (int x0, int y0, int x1, int y1, int x2, int y2, unsigned rgb);
 void draw_text (int x, int y, const char *s, unsigned fg, unsigned bg);
@@ -364,10 +365,13 @@ void viewer_rotate (int clockwise);
 void viewer_transform (int op);
 void viewer_crop_start (void);
 void viewer_crop_size_text (char *out, size_t n);   /* cropping: "W x H pixels, from x0, y0 to x1, y1" */
-/* View > Pixel values: -1 off, or the values as 0-255, % or linear 0-1. */
+/* View > Pixel values (N): a tip by the pointer with the pixel's place and
+   colour, as 0-255, % or linear 0-1. */
 enum { PIX_255, PIX_PCT, PIX_LINEAR };
-void viewer_set_pixel_values (int fmt);
-int viewer_pixel_values (void);
+void viewer_toggle_pixel_values (void);
+void viewer_set_pixel_format (int fmt);
+int viewer_pixel_values (void);         /* on? */
+int viewer_pixel_format (void);
 int viewer_photo_rect (int r[4]);          /* tests */
 int viewer_compare_full_ready (void);       /* tests: Compare at 100%, the pinned photo made */
 int viewer_compare_full_at (int x, int y, unsigned *rgb);

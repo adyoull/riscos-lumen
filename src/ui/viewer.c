@@ -669,17 +669,16 @@ static void image_rect (int r[4]);
 static int photo_rect (int out[4]);
 static void force (int x0, int y0, int x1, int y1);
 
-/* --- Pixel values (Chris): the pixel under the pointer, where it is in
-   the photo (full size, cropped), what the photo has there and what it
-   shows now, in a box at the top right of the picture. Fit to the
-   window: read from the preview (a pixel of it stands for several of the
-   photo's); at 100%, the photo's own pixels. */
-static int pix_fmt = -1;               /* -1 off; PIX_255, PIX_PCT or PIX_LINEAR */
+/* --- Pixel values (Chris): a small tip by the pointer over the photo,
+   saying where the pixel is in the photo (full size, cropped), its colour
+   in the photo as it came and now. Fit to the window: the preview's
+   pixels (one stands for several of the photo's); at 100%, the photo's
+   own. N, or View > Pixel values, turns it on and off. */
+static int pix_on, pix_fmt = PIX_255;  /* the form: PIX_255, PIX_PCT or PIX_LINEAR */
 static int pix_has, pix_x, pix_y, pix_exact;
 static double pix_orig[3], pix_now[3]; /* linear light, 0-1 */
 static int pix_wx = -1, pix_wy = -1;
-#define PIX_W 640
-#define PIX_H 156
+static int pix_drawn[4], pix_was;      /* where it was drawn (work area) */
 
 static double lin_of_srgb8 (unsigned v)
 {
@@ -693,20 +692,64 @@ static double srgb_of_lin (double l)
   return l <= 0.0031308 ? 12.92 * l : 1.055 * pow (l, 1 / 2.4) - 0.055;
 }
 
-/* Its place: the box, work area. */
+static void pix_value (char *out, size_t n, double lin)
+{
+  switch (pix_fmt)
+    {
+    case PIX_255: snprintf (out, n, "%d", (int) lround (srgb_of_lin (lin) * 255)); break;
+    case PIX_PCT: snprintf (out, n, "%.1f%%", srgb_of_lin (lin) * 100); break;
+    default: snprintf (out, n, "%.4f", lin); break;
+    }
+}
+
+/* Its look: a dark panel with a soft edge and a shadow; the place in grey;
+   Photo and Now, each with a swatch of the colour and its red, green and
+   blue in their own colours, in columns. */
+#define PIX_LINE 40
+#define PIX_PAD 16
+#define PIX_SW 28                       /* a swatch */
+#define TIP_BG 0x2B2B2B00u
+#define TIP_EDGE 0x55555500u
+#define TIP_SHADOW 0x12121200u
+#define TIP_DIM 0xA8A8A800u
+static const unsigned tip_chan[3] = { 0x8C8CFF00u, 0x8CE69000u, 0xFFB46E00u };   /* red, green, blue (&BBGGRR00) */
+
+/* The widths: the labels', and a value's (the widest it can be). */
+static void pix_widths (int *labw, int *colw)
+{
+  static const char *const widest[3] = { "255", "100.0%", "0.0000" };
+  int a = draw_text_width ("Photo"), b = draw_text_width ("Now");
+  *labw = a > b ? a : b;
+  *colw = draw_text_width (widest[pix_fmt]) + 20;
+}
+
+/* Its box by the pointer (work area), kept inside the picture. */
 static void pix_box (int b[4])
 {
-  int r[4];
+  int r[4], labw, colw, w, h = 2 * PIX_PAD + 3 * PIX_LINE - 8;
+  pix_widths (&labw, &colw);
+  w = 2 * PIX_PAD + labw + 16 + PIX_SW + 16 + 3 * colw - 20;
   image_rect (r);
-  b[2] = r[2] - PAD - 16; b[0] = b[2] - PIX_W;
-  b[3] = r[3] - PAD - 16; b[1] = b[3] - PIX_H;
+  b[0] = pix_wx + 32;
+  b[3] = pix_wy - 40;
+  if (b[0] + w > r[2]) b[0] = pix_wx - 24 - w;
+  if (b[3] - h < r[1]) b[3] = pix_wy + 24 + h;
+  b[2] = b[0] + w;
+  b[1] = b[3] - h;
 }
 
 static void pix_force (void)
 {
-  int b[4];
-  pix_box (b);
-  force (b[0], b[1], b[2], b[3]);
+  /* A pixel or two more each way: the box's edges round outwards. */
+  if (pix_was)
+    force (pix_drawn[0] - 8, pix_drawn[1] - 8, pix_drawn[2] + 8, pix_drawn[3] + 8);
+  pix_was = 0;
+  if (pix_on && pix_has)
+    {
+      pix_box (pix_drawn);
+      pix_was = 1;
+      force (pix_drawn[0] - 8, pix_drawn[1] - 8, pix_drawn[2] + 8, pix_drawn[3] + 8);
+    }
 }
 
 /* The values under (wx, wy), work area: 1 if over the photo. */
@@ -772,8 +815,8 @@ static int pix_read (int wx, int wy)
 /* Called on null events, as the loupe is. */
 static void pix_track (void)
 {
-  int ptr[5], st[9], wx, wy, had = pix_has;
-  if (pix_fmt < 0 || state != V_READY)
+  int ptr[5], st[9], wx, wy;
+  if (!pix_on || state != V_READY)
     return;
   st[0] = win;
   if (_swix (Wimp_GetPointerInfo, _IN (1), ptr) || _swix (Wimp_GetWindowState, _IN (1), st))
@@ -785,65 +828,71 @@ static void pix_track (void)
   pix_wx = wx;
   pix_wy = wy;
   pix_has = ptr[3] == win && pix_read (wx, wy);
-  if (pix_has || had)
-    pix_force ();
-}
-
-static void pix_value (char *out, size_t n, double lin)
-{
-  switch (pix_fmt)
-    {
-    case PIX_255: snprintf (out, n, "%d", (int) lround (srgb_of_lin (lin) * 255)); break;
-    case PIX_PCT: snprintf (out, n, "%.1f%%", srgb_of_lin (lin) * 100); break;
-    default: snprintf (out, n, "%.5f", lin); break;
-    }
+  pix_force ();
 }
 
 static void draw_pixel_values (int ox, int oy)
 {
-  int b[4], c, k;
-  char t[80];
-  static const char *const rgb[3] = { "R", "G", "B" };
-  if (pix_fmt < 0 || state != V_READY)
+  int b[4], k, c, labw, colw, x0, y0, xv;
+  char t[40];
+  if (!pix_on || !pix_has || state != V_READY)
     return;
   pix_box (b);
-  draw_rect (ox + b[0], oy + b[1], ox + b[2], oy + b[3], 0x00000000u);
-  if (!pix_has)
-    {
-      draw_text (ox + b[0] + 20, oy + b[3] - 44, "Pixel values: move the pointer over the photo", COL_LIGHT, 0x00000000u);
-      return;
-    }
-  snprintf (t, sizeof t, "X: %d  Y: %d%s", pix_x, pix_y, pix_exact ? "" : " (preview)");
-  draw_text (ox + b[0] + 20, oy + b[3] - 44, t, COL_LIGHT, 0x00000000u);
-  for (c = 0; c < 3; c++)
-    draw_text (ox + b[0] + 230 + c * 140, oy + b[3] - 44, rgb[c], COL_LIGHT, 0x00000000u);
+  pix_widths (&labw, &colw);
+  x0 = ox + b[0];
+  y0 = oy + b[3];
+  draw_round_rect (x0 + 6, oy + b[1] - 6, ox + b[2] + 6, y0 - 6, 14, TIP_SHADOW);
+  draw_round_rect (x0 - 2, oy + b[1] - 2, ox + b[2] + 2, y0 + 2, 14, TIP_EDGE);
+  draw_round_rect (x0, oy + b[1], ox + b[2], y0, 12, TIP_BG);
+  /* the place */
+  snprintf (t, sizeof t, "X %d   Y %d", pix_x, pix_y);
+  draw_text (x0 + PIX_PAD, y0 - PIX_PAD - 22, t, TIP_DIM, TIP_BG);
+  xv = x0 + PIX_PAD + labw + 16 + PIX_SW + 16;
   for (k = 0; k < 2; k++)
     {
-      draw_text (ox + b[0] + 20, oy + b[3] - 88 - 40 * k, k ? "Now" : "Photo", COL_LIGHT, 0x00000000u);
+      const double *v = k ? pix_now : pix_orig;
+      int yb = y0 - PIX_PAD - 22 - PIX_LINE * (k + 1);
+      unsigned sw = 0;
+      draw_text (x0 + PIX_PAD, yb, k ? "Now" : "Photo", TIP_DIM, TIP_BG);
+      for (c = 0; c < 3; c++)
+        sw |= (unsigned) lround (srgb_of_lin (v[c]) * 255) << (8 + 8 * c);
+      draw_rect (x0 + PIX_PAD + labw + 16 - 2, yb - 6 - 2, x0 + PIX_PAD + labw + 16 + PIX_SW + 2, yb - 6 + PIX_SW + 2, TIP_EDGE);
+      draw_rect (x0 + PIX_PAD + labw + 16, yb - 6, x0 + PIX_PAD + labw + 16 + PIX_SW, yb - 6 + PIX_SW, sw);
       for (c = 0; c < 3; c++)
         {
-          pix_value (t, sizeof t, k ? pix_now[c] : pix_orig[c]);
-          draw_text (ox + b[0] + 200 + c * 140, oy + b[3] - 88 - 40 * k, t, COL_LIGHT, 0x00000000u);
+          pix_value (t, sizeof t, v[c]);
+          /* right-aligned in its column */
+          draw_text (xv + (c + 1) * colw - 20 - draw_text_width (t), yb, t, tip_chan[c], TIP_BG);
         }
     }
 }
 
-/* View > Pixel values: off (-1), or the form the values are shown in. */
-void viewer_set_pixel_values (int fmt)
+/* N, or View > Pixel values: on or off. */
+void viewer_toggle_pixel_values (void)
 {
-  if (pix_fmt >= 0 || fmt >= 0)
-    pix_force ();
-  pix_fmt = fmt < -1 || fmt > PIX_LINEAR ? -1 : fmt;
   pix_has = 0;
+  pix_force ();
+  pix_on = !pix_on;
   pix_wx = pix_wy = -1;
   pix_track ();
 }
 
-int viewer_pixel_values (void) { return pix_fmt; }
+/* View > Pixel values > a form: that form, and on. */
+void viewer_set_pixel_format (int fmt)
+{
+  pix_fmt = fmt < PIX_255 || fmt > PIX_LINEAR ? PIX_255 : fmt;
+  if (!pix_on)
+    viewer_toggle_pixel_values ();
+  else
+    pix_force ();
+}
+
+int viewer_pixel_values (void) { return pix_on; }
+int viewer_pixel_format (void) { return pix_fmt; }
 
 int viewer_photo_rect (int r[4]) { return photo_rect (r); }   /* tests: the photo's place, work area */
 
-/* tests: the values under (wx, wy), work area, as drawn. 1 if over the photo. */
+/* tests: the values under (wx, wy), work area. 1 if over the photo. */
 int viewer_pixel_at (int wx, int wy, int *x, int *y, double orig[3], double now[3])
 {
   if (!pix_read (wx, wy))
@@ -1490,6 +1539,8 @@ static void force_image (void)
 {
   int r[4];
   image_rect (r);
+  if (comparing && zoom)
+    r[0] = 0, r[1] = -vis_h;           /* the pinned one at 100% moves with it */
   force (r[0], r[1], r[2], r[3]);
 }
 
@@ -3687,7 +3738,7 @@ int viewer_busy (void)
 {
   return is_open && (dragging != -1 || info_gen || info_wanted () || (state == V_LOADING && tg) || full_y >= 0 || zgen || (zoom == 2 && zy >= 0)
                      || (loupe_on && !loupe_pinned && ZFULL) || retouching || lay_job
-                     || (zlay_job && (zoom || loupe_on)) || cmpz_exp);
+                     || (zlay_job && (zoom || loupe_on)) || cmpz_exp || (pix_on && state == V_READY));
 }
 
 static void crop_follow (double fx, double fy);
@@ -4908,6 +4959,10 @@ int viewer_key (int key)
     case 'b':
     case 'B':
       viewer_toggle_brush ();
+      return 1;
+    case 'n':
+    case 'N':
+      viewer_toggle_pixel_values ();
       return 1;
     case 'o':
     case 'O':

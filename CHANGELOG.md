@@ -16,10 +16,10 @@ From Chris Terran's notes on 0.0.48:
   its FITS header; a DWARF's darks from their names, as
   dark_exp_15/000000_gain_50_bin_1_12C_stack_7). Only the masters a light
   needs are made; the summary and the Activity window say which.
-- View > Pixel values (0-255, per cent or 0-1 linear): where the pointer
-  is in the photo and its colour there in the photo and now, in a box on
-  the picture; the preview's values fitted to the window, the photo's own
-  at 100%.
+- Pixel values (N, or View > Pixel values; 0-255, per cent or 0-1
+  linear): a small tip following the pointer with where it is in the
+  photo and its colour there in the photo and now; the preview's values
+  fitted to the window, the photo's own at 100%.
 - Compare at 100%: both photos at 100% showing the same part, panning
   together (the pinned one exported into memory at full size, in the
   background); each photo named under it.

@@ -81,8 +81,9 @@ icons turns them off). Choices' Skip folders names directories not
 looked in when importing (to begin with Thumbnail, a DWARF Mini's).
 Save boxes' icons are dragged solid if Configure says so.
 
-0.0.49: Photo menu > View > Pixel values shows the pixel under the
-pointer (its place, its colour in the photo and now). Comparing goes
+0.0.49: N (or Photo menu > View > Pixel values) shows, by the
+pointer, the pixel under it (its place, its colour in the photo and
+now). Comparing goes
 to 100% too, the two moving together, each photo named under it.
 Cropping shows the crop's size and corners. Click File in the Info
 tab to open its Filer window. Stacking with a darks library gives

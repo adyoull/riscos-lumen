@@ -65,6 +65,7 @@ static int extent[4];
 static int caret_window, caret_icon = -1;
 static unsigned print_turn = 1u << 21, print_sharpen = 1u << 21, print_names_opt;
 static int force_redraws, title_redraws;
+static int forced_x0 = 1 << 30;        /* the smallest x0 of a Wimp_ForceRedraw of the viewer since reset */
 static int sprite_plots, smooth_plots, masked_plots, last_scale[4];
 static int stars;
 static char texts[256][80];
@@ -436,7 +437,11 @@ static const _kernel_oserror *wimp (int swi, int r[10])
       if (r[1] == 0x4B534154)
         title_redraws++;
       else
-        force_redraws++;
+        {
+          force_redraws++;
+          if (r[0] == VIEWER && r[1] < forced_x0)
+            forced_x0 = r[1];
+        }
       return NULL;
     case Wimp_SetCaretPosition:
       caret_window = r[0];
@@ -2641,8 +2646,10 @@ int main (int argc, char **argv)
         key ('o');
         nulls_until_idle ();
         CHECK (viewer_comparing (), "O in the Viewer: compare with the next");
+        forced_x0 = 1 << 30;
         key ('z');
         nulls_until_idle ();
+        CHECK (forced_x0 <= 0, "Compare at 100%: the left half redrawn too (the pinned photo there at 100%)");
         {
           int rx, ry;
           unsigned px;
@@ -2876,7 +2883,7 @@ int main (int argc, char **argv)
     CHECK (!strcmp (item_text (menu_open, 11), "Caption and keywords... ^K"), "Caption and keywords..., its key after one space");
     CHECK (!strcmp (item_text (menu_open, 6), "Before and after \x8BM"), "Before and after: Shift-M shown");
     CHECK (strstr (item_text (submenu (menu_open, 15), 3), "Compare") != NULL, "Photo > View > Compare");
-    CHECK (!strcmp (item_text (submenu (menu_open, 15), 2), "Pixel values"), "Photo > View > Pixel values");
+    CHECK (!strcmp (item_text (submenu (menu_open, 15), 2), "Pixel values \x8BN"), "Photo > View > Pixel values, N");
     CHECK (strstr (item_text (submenu (menu_open, 17), 0), "Duplicate version") != NULL, "Photo > Versions > Duplicate version");
     CHECK (strstr (item_text (submenu (menu_open, 16), 4), "Reset all") != NULL, "Photo > Adjust > Reset all adjustments");
     CHECK (strstr (item_text (submenu (menu_open, 15), 6), "Back to the Browser") != NULL, "Back to the Browser");
@@ -2897,19 +2904,38 @@ int main (int argc, char **argv)
       app_event (Mouse_Click, b, 0);
     }
     {
-      /* View > Pixel values > 0-1, linear: the pixel under the pointer. */
+      /* View > Pixel values > 0-1, linear: a tip by the pointer. */
       int x, y, pr2[4] = { 0 }, ok;
       double o[3], nw[3];
       choose (15, 2, 2);
-      CHECK (viewer_pixel_values () == PIX_LINEAR, "Pixel values > 0-1, linear: on");
+      CHECK (viewer_pixel_values () && viewer_pixel_format () == PIX_LINEAR && viewer_busy (),
+             "Pixel values > 0-1, linear: on (and null events wanted, to follow the pointer)");
       ok = viewer_photo_rect (pr2);
       CHECK (ok && viewer_pixel_at ((pr2[0] + pr2[2]) / 2, (pr2[1] + pr2[3]) / 2, &x, &y, o, nw)
              && x > 0 && y > 0 && o[0] >= 0 && o[0] <= 1 && nw[1] >= 0 && nw[1] <= 1,
              "over the photo: where it is, its colour in the photo and now (0-1)");
       CHECK (!viewer_pixel_at (pr2[0] - 40, pr2[1] - 40, &x, &y, o, nw), "off the photo: none");
-      app_event (Mouse_Click, b, 0);
-      choose (15, 2, 2);
-      CHECK (viewer_pixel_values () == -1, "the form ticked chosen again: off");
+      {
+        /* The pointer over the photo: the tip drawn beside it. */
+        int rb[64] = { 0 }, i2, found = 0;
+        ptr_x = vopened[1] - vopened[5] + (pr2[0] + pr2[2]) / 2;
+        ptr_y = vopened[4] - vopened[6] + (pr2[1] + pr2[3]) / 2;
+        ptr_window = VIEWER;
+        app_event (Null_Reason, rb, 0);
+        rb[0] = VIEWER;
+        ntexts = 0;
+        app_event (Redraw_Window_Request, rb, 0);
+        for (i2 = 0; i2 < ntexts; i2++)
+          if (!strncmp (texts[i2], "0.", 2) && strlen (texts[i2]) == 6)
+            found++;
+        CHECK (text_drawn ("Photo") && text_drawn ("Now") && found == 6, "the tip drawn: Photo and Now, three values each (0-1, four places)");
+        ptr_window = -1;
+      }
+      key ('n');
+      CHECK (!viewer_pixel_values () && viewer_pixel_format () == PIX_LINEAR, "N: off (the form kept)");
+      key ('n');
+      CHECK (viewer_pixel_values (), "N again: on");
+      key ('n');
       app_event (Mouse_Click, b, 0);
     }
     choose (15, 6, -1);

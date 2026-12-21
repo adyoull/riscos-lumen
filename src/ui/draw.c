@@ -342,6 +342,19 @@ static void filled_circle (int cx, int cy, int r, unsigned rgb)
   _swix (OS_Plot, _INR (0, 2), 157, cx + r, cy);
 }
 
+/* A filled rectangle with rounded corners of radius r. */
+void draw_round_rect (int x0, int y0, int x1, int y1, int r, unsigned rgb)
+{
+  if (r * 2 > x1 - x0) r = (x1 - x0) / 2;
+  if (r * 2 > y1 - y0) r = (y1 - y0) / 2;
+  draw_rect (x0 + r, y0, x1 - r, y1, rgb);
+  draw_rect (x0, y0 + r, x1, y1 - r, rgb);
+  filled_circle (x0 + r, y0 + r, r, rgb);
+  filled_circle (x1 - r, y0 + r, r, rgb);
+  filled_circle (x0 + r, y1 - r, r, rgb);
+  filled_circle (x1 - r, y1 - r, r, rgb);
+}
+
 /* Colour labels' colours (&BBGGRR00), 0 for none. */
 const unsigned draw_label_rgb[8] = { 0, 0x3030D800u, 0x1C8CF000u, 0x20D0F000u, 0x40A83C00u, 0xD8782800u,
                                      0xB0409000u, 0x90909000u };

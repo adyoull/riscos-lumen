@@ -711,14 +711,14 @@ static menu *build_viewer_menu (void)
   for (k = 0; k < 3 && pix_m; k++)
     {
       static const char *const forms[3] = { "0-255", "Per cent", "0-1, linear" };
-      set_item (pix_m, k, k == 2, forms[k], viewer_pixel_values () == k ? MF_TICK : 0, -1, 0);
+      set_item (pix_m, k, k == 2, forms[k], viewer_pixel_format () == k ? MF_TICK : 0, -1, 0);
     }
   view = new_menu ("View", 7);
   if (view)
     {
       set_item (view, 0, 0, "Zoom to 100% " SH "Z", viewer_zoomed () ? MF_TICK : 0, -1, crop);
       set_item (view, 1, 0, "Loupe " SH "L", viewer_loupe () ? MF_TICK : 0, (int) loupe_m, crop);
-      set_item (view, 2, 0, "Pixel values", (viewer_pixel_values () >= 0 ? MF_TICK : 0) | MF_DOTTED, (int) pix_m, 0);
+      set_item (view, 2, 0, "Pixel values " SH "N", (viewer_pixel_values () ? MF_TICK : 0) | MF_DOTTED, (int) pix_m, 0);
       set_item (view, 3, 0, viewer_comparing () ? "Stop comparing " SH "O" : "Compare with the next " SH "O",
                 MF_DOTTED, -1, 0);
       set_item (view, 4, 0, "Soft proof " SH "Y", cms_proofing () ? MF_TICK : 0, -1, 0);
@@ -1704,11 +1704,11 @@ int menus_selection (const int *choice)
       case VM_LEVEL: viewer_auto_level (); break;
       case VM_GAMUT: viewer_toggle_gamut (); break;
       case VM_PIXELS:
-        /* A form: that one (the one ticked: off); the item itself: on (0-255) or off. */
+        /* The item: on or off; a form: that one, and on. */
         if (vchoice[1] >= 0)
-          viewer_set_pixel_values (viewer_pixel_values () == vchoice[1] ? -1 : vchoice[1]);
+          viewer_set_pixel_format (vchoice[1]);
         else
-          viewer_set_pixel_values (viewer_pixel_values () >= 0 ? -1 : PIX_255);
+          viewer_toggle_pixel_values ();
         break;
       case VM_DUP: viewer_new_version (1); break;
       case VM_NEW_ORIG: viewer_new_version (0); break;
@@ -2107,7 +2107,7 @@ const char *menus_help (int window, int icon)
         case VM_PROOF: return "Soft proof: shows the photo as your printer and paper will print it, from the profile chosen "
                               "in Choices (Colour tab). Key: Y";
         case VM_GAMUT: return "While soft-proofing, shows in magenta the colours the printer can't reach.";
-        case VM_PIXELS: return "Shows the pixel under the pointer: where it is in the photo, its colour in the photo, and its colour now. Choose how the values are shown.";
+        case VM_PIXELS: return "Shows, by the pointer, the pixel under it: where it is in the photo, its colour in the photo, and its colour now (N turns it on and off). The submenu chooses how the values are shown.";
         case VM_LEVEL: return "Sets Straighten from the photo's longest level or upright line (a horizon, a building's edge).";
         case VM_UNDO: return "Undoes the last adjustment.";
         case VM_REDO: return "Does again what was undone.";
