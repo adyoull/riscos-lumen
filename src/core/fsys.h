@@ -64,6 +64,12 @@ int fsys_canonical (const char *path, char *out, size_t n);
 int fsys_copy_tree (const char *src, const char *dst);
 int fsys_remove_tree (const char *path);
 
+/* Deletes a file left unfinished after a write failed. On RISC OS a close
+   that can't write out its last bytes (a full disc, a network error)
+   leaves the file open, and an open file can't be deleted: its handle is
+   found by name, cut to nothing and closed first. 0 if it's gone. */
+int fsys_remove_unfinished (const char *path);
+
 /* 1 if the processor has NEON (Advanced SIMD). On RISC OS VFPSupport
    says (VFPSupport_Features 0, SWI &58EC8: MVFR0 bits 0-3 = 2, 32
    doubleword registers, and MVFR1 bits 8-11, the integer instructions);

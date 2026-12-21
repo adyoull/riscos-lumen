@@ -11,6 +11,13 @@ From Chris Terran's notes on 0.0.48:
   check every window's sprite area.
 - Fixed: choosing Stack frames again while stacking corrupted Lumen's
   stack (Wimp_GetWindowState into one word).
+- Fixed: when a stacked picture or an export couldn't be written (a full
+  disc, a network share's error), the unfinished file was left behind,
+  still open, and couldn't be deleted until Lumen quit. Its handle is now
+  closed and the file deleted. Stacking also finds a full disc before it
+  starts, not at the end.
+- FITS: DET-TEMP (ZWO and Seestar cameras) read as the sensor's
+  temperature, for matching darks.
 - Stacking with a darks library: darks at several exposures, gains or
   temperatures make a master each, and each light gets the nearest (from
   its FITS header; a DWARF's darks from their names, as

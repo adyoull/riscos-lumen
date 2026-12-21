@@ -732,7 +732,7 @@ static int finish_output (exporter *e)
   if (bad)
     {
       snprintf (e->err, sizeof e->err, "Can't write %s (is the disc full?)", e->dst);
-      remove (e->dst);
+      fsys_remove_unfinished (e->dst);
       return -1;
     }
   fsys_settype (e->dst, e->o.format == EXPORT_JPEG ? FT_JPEG : e->o.format == EXPORT_TIFF ? FT_TIFF
@@ -1073,7 +1073,7 @@ static int write_step (exporter *e)
   e->wf = NULL;
   if (n)
     {
-      remove (e->dst);
+      fsys_remove_unfinished (e->dst);
       snprintf (e->err, sizeof e->err, "Can't write %s (is the disc full?)", e->dst);
       return -1;
     }
@@ -1179,11 +1179,11 @@ void export_free (exporter *e)
   if (e->wf)
     {
       fclose (e->wf);                  /* not all written: removed */
-      remove (e->dst);
+      fsys_remove_unfinished (e->dst);
     }
   free (e->obuf);
   if (e->done != 1 && e->created)
-    remove (e->dst);
+    fsys_remove_unfinished (e->dst);
   free (e->img.rgb);
   free (e->src16);
   free (e->px16);

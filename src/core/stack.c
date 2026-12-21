@@ -350,6 +350,8 @@ stack_job *stack_start (const char *const *lights, int nl, const char *const *da
       {
         if (f)
           fclose (f);
+        else
+          snprintf (err, en, "%s can't be opened.", fsys_leaf (lights[0]));
         stack_free (j);
         return NULL;
       }
@@ -940,7 +942,7 @@ int stack_step (stack_job *j, unsigned (*now) (void), unsigned deadline)
               fits_writer_close (j->wr);
               j->wr = NULL;
             }
-          remove (j->out);
+          fsys_remove_unfinished (j->out);
           return -1;
         }
     }
@@ -1054,10 +1056,10 @@ void stack_free (stack_job *j)
   if (j->wr)
     {
       fits_writer_close (j->wr);
-      remove (j->out);
+      fsys_remove_unfinished (j->out);
     }
   if (j->phase != P_DONE && j->phase != P_FAILED && j->phase >= P_WARP)
-    remove (j->out);
+    fsys_remove_unfinished (j->out);
   for (k = 0; j->fr && k < j->nl; k++)
     {
       close_frame (&j->fr[k]);

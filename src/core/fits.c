@@ -11,6 +11,7 @@
 #include "simd.h"
 #include "fits.h"
 #include "mt.h"
+#include "fsys.h"
 
 #define BLOCK 2880
 #define CARD 80
@@ -1813,10 +1814,11 @@ fits_writer *fits_writer_open (const char *path, int w, int h, int planes, int b
   {
     long long end = wr->data + (long long) w * h * planes * (bitpix == 16 ? 2 : 4);
     end = (end + BLOCK - 1) / BLOCK * BLOCK;
-    if (end > 0x7FFFFFFFLL || fseek (wr->f, (long) end - 1, SEEK_SET) != 0 || fputc (0, wr->f) == EOF)
+    if (end > 0x7FFFFFFFLL || fseek (wr->f, (long) end - 1, SEEK_SET) != 0 || fputc (0, wr->f) == EOF
+        || fflush (wr->f) != 0)       /* now, so a full disc is found before the work */
       {
         fclose (wr->f);
-        remove (path);
+        fsys_remove_unfinished (path);
         free (wr->buf);
         free (wr);
         snprintf (err, en, "Can't make the FITS file (is the disc full?)");
@@ -1876,7 +1878,7 @@ int fits_writer_close (fits_writer *wr)
     wr->bad = 1;
   bad = wr->bad;
   if (bad)
-    remove (wr->path);
+    fsys_remove_unfinished (wr->path);
   free (wr->buf);
   free (wr);
   return bad ? -1 : 0;

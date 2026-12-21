@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <kernel.h>
 #include <swis.h>
 #include "fsys.h"
@@ -154,6 +155,26 @@ int fsys_canonical (const char *path, char *out, size_t n)
       || spare <= 0)
     return -1;
   return 0;
+}
+
+int fsys_remove_unfinished (const char *path)
+{
+  char want[1024], name[1024];
+  int h, spare;
+  if (remove (path) == 0)
+    return 0;
+  if (fsys_canonical (path, want, sizeof want))
+    return -1;
+  /* OS_Args 7 names an open file's handle (PRM 2-50); handles are 1-255. */
+  for (h = 1; h < 256; h++)
+    if (!_swix (OS_Args, _INR (0, 2) | _IN (5) | _OUT (5), 7, h, name, (int) sizeof name, &spare)
+        && spare > 0 && !strcasecmp (name, want))
+      {
+        _swix (OS_Args, _INR (0, 2), 3, h, 0);   /* its extent to nothing: no bytes left to write */
+        _swix (OS_Find, _INR (0, 1), 0, h);
+        break;
+      }
+  return remove (path) == 0 ? 0 : -1;
 }
 
 int fsys_neon (void)

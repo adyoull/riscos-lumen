@@ -329,3 +329,8 @@ void fsys_type_name (int filetype, char *out, size_t n)
         return;
       }
 }
+
+int fsys_remove_unfinished (const char *path)
+{
+  return remove (path) == 0 ? 0 : -1;
+}
