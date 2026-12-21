@@ -363,6 +363,16 @@ void viewer_rotate (int clockwise);
    right, 3 top to bottom. */
 void viewer_transform (int op);
 void viewer_crop_start (void);
+void viewer_crop_size_text (char *out, size_t n);   /* cropping: "W x H pixels, from x0, y0 to x1, y1" */
+/* View > Pixel values: -1 off, or the values as 0-255, % or linear 0-1. */
+enum { PIX_255, PIX_PCT, PIX_LINEAR };
+void viewer_set_pixel_values (int fmt);
+int viewer_pixel_values (void);
+int viewer_photo_rect (int r[4]);          /* tests */
+int viewer_compare_full_ready (void);       /* tests: Compare at 100%, the pinned photo made */
+int viewer_compare_full_at (int x, int y, unsigned *rgb);
+int viewer_compare_shown (int *rx, int *ry);
+int viewer_pixel_at (int wx, int wy, int *x, int *y, double orig[3], double now[3]);   /* tests */
 void viewer_crop_finish (int apply);
 void viewer_toggle_crop (void);
 int viewer_crop_mode (void);
@@ -387,6 +397,7 @@ void mainwin_redraw (int *block);
 void mainwin_inspector_redraw (int *block);
 void mainwin_click (int *block);
 void mainwin_inspector_click (int *block);
+int mainwin_info_row_y (const char *label);   /* tests: an Info row's middle, work area */
 void mainwin_inspector_scroll (int *b);   /* its Scroll_Request */
 int mainwin_key (int key);
 void mainwin_mode_changed (void);

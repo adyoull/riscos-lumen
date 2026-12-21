@@ -1573,6 +1573,16 @@ int main (int argc, char **argv)
       app_event (User_Drag_Box, b, 0);
       cat_get_recipe (lib_cat (app_library ()), it.id, text, sizeof text);
       CHECK (strstr (text, "crop") == NULL, "nothing saved until Return");
+      {
+        char cs[100];
+        int rb[64] = { 0 };
+        viewer_crop_size_text (cs, sizeof cs);
+        CHECK (!strcmp (cs, "320 x 240 pixels, from 320, 240 to 640, 480"), "cropping: its size and corners in the photo's pixels");
+        rb[0] = VIEWER;
+        ntexts = 0;
+        app_event (Redraw_Window_Request, rb, 0);
+        CHECK (text_drawn (cs), "and shown on the photo");
+      }
       key (KEY_RETURN);
       cat_get_recipe (lib_cat (app_library ()), it.id, text, sizeof text);
       CHECK (!viewer_crop_mode () && strstr (text, "crop x0=0.5") != NULL, "Return: cropped, and saved");
@@ -2585,6 +2595,19 @@ int main (int argc, char **argv)
         mainwin_set_tab (TAB_INFO);
         mainwin_info_changed ();
         CHECK (strstr (mainwin_info_text (), "Label: 3") != NULL, "the Info tab has it (its dots)");
+        {
+          /* Its File row: a click opens the Filer window it's in. */
+          int rb[64] = { 0 }, fy;
+          rb[0] = INSP;
+          app_event (Redraw_Window_Request, rb, 0);
+          fy = mainwin_info_row_y ("File");
+          started[0] = '\0';
+          memset (rb, 0, sizeof rb);
+          rb[0] = iopened[1] - iopened[5] + 400; rb[1] = iopened[4] - iopened[6] + fy; rb[2] = Button_Select; rb[3] = INSP; rb[4] = -1;
+          app_event (Mouse_Click, rb, 0);
+          CHECK (fy != 0 && !strncmp (started, "Filer_OpenDir ", 14) && strstr (started, work) != NULL
+                 && strchr (started + 14, ' ') == NULL, "Info: a click on File opens its directory's Filer window");
+        }
         mainwin_set_tab (TAB_LIBRARY);
         /* Two selected, O: the first pinned on the left, the second beside it. */
         browser_focus_on (0);
@@ -2597,6 +2620,13 @@ int main (int argc, char **argv)
         CHECK (mainwin_mode () == LAYOUT_VIEWER && viewer_comparing () && viewer_compared_item () == ci.id
                && viewer_item () == cj.id, "O with two selected: compared side by side, the last clicked on the right");
         CHECK (strstr (vtitle, "compared with") != NULL, "the title says so");
+        {
+          int rb[64] = { 0 };
+          rb[0] = VIEWER;
+          ntexts = 0;
+          app_event (Redraw_Window_Request, rb, 0);
+          CHECK (text_drawn (ci.name) && text_drawn (cj.name), "Compare: each photo named under it");
+        }
         caret_window = MAINW;
         key (KEY_RIGHT);
         nulls_until_idle ();
@@ -2612,8 +2642,25 @@ int main (int argc, char **argv)
         nulls_until_idle ();
         CHECK (viewer_comparing (), "O in the Viewer: compare with the next");
         key ('z');
-        CHECK (!viewer_comparing (), "100% ends comparing");
+        nulls_until_idle ();
+        {
+          int rx, ry;
+          unsigned px;
+          CHECK (viewer_comparing () && viewer_zoomed () == 2 && viewer_compare_full_ready (),
+                 "Compare at 100%: still comparing, the pinned photo made at full size");
+          ntexts = 0;
+          {
+            int rb[64] = { 0 };
+            rb[0] = VIEWER;
+            app_event (Redraw_Window_Request, rb, 0);
+          }
+          CHECK (viewer_compare_shown (&rx, &ry) && rx >= 0 && ry >= 0 && viewer_compare_full_at (rx, ry, &px),
+                 "the same part of it shown on the left, a pixel a pixel");
+        }
         key (KEY_ESCAPE);
+        CHECK (viewer_comparing () && !viewer_zoomed (), "Escape: back to the whole photos, still comparing");
+        key (KEY_ESCAPE);
+        CHECK (!viewer_comparing () && !viewer_compare_full_ready (), "Escape again: comparing ends, the full-size copy let go");
         key (KEY_ESCAPE);
         CHECK (mainwin_mode () == LAYOUT_BROWSER, "back to the Browser");
         cat_set_label (lib_cat (app_library ()), &ci.id, 1, 0);
@@ -2828,10 +2875,11 @@ int main (int argc, char **argv)
     CHECK (strstr (item_text (menu_open, 10), "Colour label") != NULL, "Photo menu: Colour label");
     CHECK (!strcmp (item_text (menu_open, 11), "Caption and keywords... ^K"), "Caption and keywords..., its key after one space");
     CHECK (!strcmp (item_text (menu_open, 6), "Before and after \x8BM"), "Before and after: Shift-M shown");
-    CHECK (strstr (item_text (submenu (menu_open, 15), 2), "Compare") != NULL, "Photo > View > Compare");
+    CHECK (strstr (item_text (submenu (menu_open, 15), 3), "Compare") != NULL, "Photo > View > Compare");
+    CHECK (!strcmp (item_text (submenu (menu_open, 15), 2), "Pixel values"), "Photo > View > Pixel values");
     CHECK (strstr (item_text (submenu (menu_open, 17), 0), "Duplicate version") != NULL, "Photo > Versions > Duplicate version");
     CHECK (strstr (item_text (submenu (menu_open, 16), 4), "Reset all") != NULL, "Photo > Adjust > Reset all adjustments");
-    CHECK (strstr (item_text (submenu (menu_open, 15), 5), "Back to the Browser") != NULL, "Back to the Browser");
+    CHECK (strstr (item_text (submenu (menu_open, 15), 6), "Back to the Browser") != NULL, "Back to the Browser");
     {
       /* Loupe from the menu: the toolbar's Loupe button lights up. */
       int r[4];
@@ -2848,7 +2896,23 @@ int main (int argc, char **argv)
       CHECK (!viewer_loupe () && force_redraws >= 1, "put away by a key: the button redrawn again");
       app_event (Mouse_Click, b, 0);
     }
-    choose (15, 5, -1);
+    {
+      /* View > Pixel values > 0-1, linear: the pixel under the pointer. */
+      int x, y, pr2[4] = { 0 }, ok;
+      double o[3], nw[3];
+      choose (15, 2, 2);
+      CHECK (viewer_pixel_values () == PIX_LINEAR, "Pixel values > 0-1, linear: on");
+      ok = viewer_photo_rect (pr2);
+      CHECK (ok && viewer_pixel_at ((pr2[0] + pr2[2]) / 2, (pr2[1] + pr2[3]) / 2, &x, &y, o, nw)
+             && x > 0 && y > 0 && o[0] >= 0 && o[0] <= 1 && nw[1] >= 0 && nw[1] <= 1,
+             "over the photo: where it is, its colour in the photo and now (0-1)");
+      CHECK (!viewer_pixel_at (pr2[0] - 40, pr2[1] - 40, &x, &y, o, nw), "off the photo: none");
+      app_event (Mouse_Click, b, 0);
+      choose (15, 2, 2);
+      CHECK (viewer_pixel_values () == -1, "the form ticked chosen again: off");
+      app_event (Mouse_Click, b, 0);
+    }
+    choose (15, 6, -1);
     CHECK (vclosed == 2 && mainwin_mode () == LAYOUT_BROWSER, "Back to the Browser: the viewer goes");
     {
       /* Undo and Redo shaded in the Browser: the toolbar draws them grey and a click does nothing. */

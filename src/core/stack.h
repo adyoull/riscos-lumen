@@ -8,6 +8,10 @@
       (taken with the lens cap on, at the same exposure, ISO and
       temperature as the lights), taken from every light before
       anything else: it removes the sensor's hot pixels and its glow.
+      Darks at different exposures, gains or temperatures (a DWARF's
+      darks library) make a master each, and each light has the one
+      nearest its own (from the FITS header, or the names, as
+      dark_exp_15/000000_gain_50_bin_1_12C_stack_7).
    2. Stars: each light's stars, found in its brightness at half size
       (a colour mosaic read 2 x 2 to a pixel), and its sky's level in
       each colour.
@@ -39,6 +43,7 @@ typedef struct
   double dx, dy, angle, rms;  /* how it lined up: moved, turned (degrees), rms (pixels) */
   int pairs;                  /* stars that agreed */
   char why[160];              /* why it was left out, or "" */
+  char dark[64];              /* the master dark it had: "15 s, gain 50, 12 C" ("" none) */
 } stack_frame;
 
 typedef struct stack_job stack_job;

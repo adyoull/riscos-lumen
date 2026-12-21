@@ -30,6 +30,7 @@
 #include <kernel.h>
 #include <swis.h>
 #include "ui.h"
+#include "fsys.h"
 #include "exif.h"
 #include "tiffmeta.h"
 #include "cms.h"
@@ -750,6 +751,7 @@ static void library_click (int wy)
 #define INFO_EDIT 2                    /* clicking it opens the Caption and keywords window */
 #define INFO_LABELS 4                  /* the colour label's dots to pick from; value: the label now */
 #define INFO_DATE 8                    /* clicking it opens the Date and place window */
+#define INFO_FILE 16                   /* clicking it opens the Filer window it is in */
 #define LABEL_STEP 40                  /* between the dots */
 
 typedef struct { char label[48]; char value[256]; int flags, top, bottom; } info_row;
@@ -894,8 +896,8 @@ static int info_layout (int draw, int ox, int oy, int cy0, int cy1)
               }
             else
             wrap (r->value, INSP_W - INFO_VALUE_X - 16, 1, ox + INFO_VALUE_X, oy + top - 32,
-                  (r->flags & (INFO_EDIT | INFO_DATE)) && (!strncmp (r->value, "None: click", 11) || !strncmp (r->value, "Not known: click", 16))
-                  ? COL_ACCENT : COL_TEXT);
+                  ((r->flags & (INFO_EDIT | INFO_DATE)) && (!strncmp (r->value, "None: click", 11) || !strncmp (r->value, "Not known: click", 16)))
+                  || (r->flags & INFO_FILE) ? COL_ACCENT : COL_TEXT);
           }
         y -= h * INFO_LINE + 8;
       }
@@ -1007,7 +1009,7 @@ static void info_load (int force)
     else
       info_add ("Location", "None: click to give it one", INFO_DATE);
   }
-  info_add ("File", d.path, 0);
+  info_add ("File", d.path, d.missing ? 0 : INFO_FILE);
   if (d.missing)
     info_add ("Missing", "The file can't be found there. If it has moved, drag the folder it is in now into Lumen.", 0);
   /* The EXIF block is near the start of the file: 256 KB is plenty. */
@@ -1793,6 +1795,19 @@ int mainwin_part_at (int x, int y, int icon)
   return MW_NONE;
 }
 
+/* The Filer window of the directory a photo's file is in (Chris: to see
+   which file is being edited). */
+static void open_file_dir (const char *path)
+{
+  char dir[300], cmd[340];
+  snprintf (dir, sizeof dir, "%s", path);
+  if (fsys_leaf (dir) <= dir)
+    return;
+  ((char *) fsys_leaf (dir))[-1] = '\0';
+  snprintf (cmd, sizeof cmd, "Filer_OpenDir %s", dir);
+  _swix (Wimp_StartTask, _IN (0), cmd);
+}
+
 /* Scroll_Request on the inspector (its arrows, the scroll wheel): Ctrl
    and the wheel over a slider move the slider (viewer_panel_wheel);
    otherwise a line (40) or a page a step, as the Wimp would. */
@@ -1860,6 +1875,11 @@ void mainwin_inspector_click (int *b)
             datebox_open_ids (&info_id, 1, b[0], b[1]);
             break;
           }
+        else if ((irows[k].flags & INFO_FILE) && wy <= irows[k].top && wy > irows[k].bottom)
+          {
+            open_file_dir (irows[k].value);
+            break;
+          }
         else if ((irows[k].flags & INFO_LABELS) && wy <= irows[k].top && wy > irows[k].bottom)
           {
             /* A dot: that label (the one it has already: none). */
@@ -1873,6 +1893,16 @@ void mainwin_inspector_click (int *b)
             break;
           }
     }
+}
+
+/* tests: the middle of an Info row, work area (laid out when drawn); 0 if none. */
+int mainwin_info_row_y (const char *label)
+{
+  int k;
+  for (k = 0; k < nirows; k++)
+    if (!strcmp (irows[k].label, label) && irows[k].top != irows[k].bottom)
+      return (irows[k].top + irows[k].bottom) / 2;
+  return 0;
 }
 
 /* Keys for the whole window; 1 if used. */

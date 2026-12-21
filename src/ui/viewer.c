@@ -49,6 +49,7 @@
 #include "lens.h"
 #include "mt.h"
 #include "layer.h"
+#include "export.h"
 
 #define PROXY_SIDE 1600
 #define BAND_ROWS 32
@@ -213,6 +214,7 @@ static sprite32 cmp_spr;
 static cat_item cmp_item;
 static int compare_pending = -1;       /* pin when this render is done, then show this index (-2: the next) */
 static void compare_stop (void);
+static void cmpz_start (void);
 static void compare_pin_now (void);
 
 /* 100%: the full-size original (8-bit, decoded on first use), and the
@@ -649,9 +651,226 @@ static int drag_win = -1;              /* the window a drag started in */
 static int track_x0 (void) { return panel_x0 () + 232; }
 static int track_x1 (void) { return panel_x0 () + PANEL_W - 132; }
 
+/* Cropping: the crop's size and corners in the full-size photo's pixels
+   (Chris), as "1200 x 800 pixels, from 40, 60 to 1240, 860". */
+void viewer_crop_size_text (char *out, size_t n)
+{
+  geom_plan g;
+  out[0] = '\0';
+  if (!crop_mode || photo_fw <= 0 || photo_fh <= 0)
+    return;
+  geom_plan_make (&g, &current, photo_fw, photo_fh, 1, 0, 0);
+  snprintf (out, n, "%d x %d pixels, from %d, %d to %d, %d", g.ow, g.oh,
+            (int) floor (current.v[P_CROP_X0] * g.cw + 0.5), (int) floor (current.v[P_CROP_Y0] * g.ch + 0.5),
+            (int) floor (current.v[P_CROP_X1] * g.cw + 0.5), (int) floor (current.v[P_CROP_Y1] * g.ch + 0.5));
+}
+
+static void image_rect (int r[4]);
+static int photo_rect (int out[4]);
+static void force (int x0, int y0, int x1, int y1);
+
+/* --- Pixel values (Chris): the pixel under the pointer, where it is in
+   the photo (full size, cropped), what the photo has there and what it
+   shows now, in a box at the top right of the picture. Fit to the
+   window: read from the preview (a pixel of it stands for several of the
+   photo's); at 100%, the photo's own pixels. */
+static int pix_fmt = -1;               /* -1 off; PIX_255, PIX_PCT or PIX_LINEAR */
+static int pix_has, pix_x, pix_y, pix_exact;
+static double pix_orig[3], pix_now[3]; /* linear light, 0-1 */
+static int pix_wx = -1, pix_wy = -1;
+#define PIX_W 640
+#define PIX_H 156
+
+static double lin_of_srgb8 (unsigned v)
+{
+  double c = v / 255.0;
+  return c <= 0.04045 ? c / 12.92 : pow ((c + 0.055) / 1.055, 2.4);
+}
+
+static double srgb_of_lin (double l)
+{
+  l = l < 0 ? 0 : l > 1 ? 1 : l;
+  return l <= 0.0031308 ? 12.92 * l : 1.055 * pow (l, 1 / 2.4) - 0.055;
+}
+
+/* Its place: the box, work area. */
+static void pix_box (int b[4])
+{
+  int r[4];
+  image_rect (r);
+  b[2] = r[2] - PAD - 16; b[0] = b[2] - PIX_W;
+  b[3] = r[3] - PAD - 16; b[1] = b[3] - PIX_H;
+}
+
+static void pix_force (void)
+{
+  int b[4];
+  pix_box (b);
+  force (b[0], b[1], b[2], b[3]);
+}
+
+/* The values under (wx, wy), work area: 1 if over the photo. */
+static int pix_read (int wx, int wy)
+{
+  int c;
+  if (zoom == 2 && zspr.area && ZFULL)
+    {
+      int r[4], pw = zspr.w << draw_xeig (), ph = zspr.h << draw_yeig (), x, y, px, py;
+      double sx, sy;
+      image_rect (r);
+      r[0] += PAD; r[1] += PAD; r[2] -= PAD; r[3] -= PAD;
+      x = (r[0] + r[2] - pw) / 2 + pan_dx;
+      y = (r[1] + r[3] - ph) / 2 + pan_dy;
+      if (wx < x || wx >= x + pw || wy < y || wy >= y + ph)
+        return 0;
+      px = (wx - x) >> draw_xeig ();
+      py = zspr.h - 1 - ((wy - y) >> draw_yeig ());
+      {
+        uint32_t v = zspr.pixels[(size_t) py * zspr.w + px];
+        pix_now[0] = lin_of_srgb8 (v & 255); pix_now[1] = lin_of_srgb8 ((v >> 8) & 255); pix_now[2] = lin_of_srgb8 ((v >> 16) & 255);
+      }
+      pix_x = zrx + px;
+      pix_y = zry + py;
+      geom_to_source (&zplan, pix_x + 0.5, pix_y + 0.5, &sx, &sy);
+      {
+        int ix = (int) sx, iy = (int) sy;
+        if (ix < 0) ix = 0;
+        if (iy < 0) iy = 0;
+        if (ix >= zfull.w) ix = zfull.w - 1;
+        if (iy >= zfull.h) iy = zfull.h - 1;
+        for (c = 0; c < 3; c++)
+          pix_orig[c] = zfull16 ? zfull16[((size_t) iy * zfull.w + ix) * 3 + c] / 65535.0
+                                : lin_of_srgb8 (zfull.rgb[((size_t) iy * zfull.w + ix) * 3 + c]);
+      }
+      pix_exact = 1;
+      return 1;
+    }
+  {
+    int r[4], gx, gy;
+    geom_plan g;
+    if (zoom || !geo || !full_spr.area || full_spr.w != gw || full_spr.h != gh || !photo_rect (r)
+        || wx < r[0] || wx >= r[2] || wy < r[1] || wy >= r[3])
+      return 0;
+    gx = (int) ((long long) (wx - r[0]) * gw / (r[2] - r[0]));
+    gy = (int) ((long long) (r[3] - 1 - wy) * gh / (r[3] - r[1]));
+    if (gx >= gw) gx = gw - 1;
+    if (gy >= gh) gy = gh - 1;
+    for (c = 0; c < 3; c++)
+      pix_orig[c] = geo[((size_t) gy * gw + gx) * 3 + c] / 65535.0;
+    {
+      uint32_t v = full_spr.pixels[(size_t) gy * gw + gx];
+      pix_now[0] = lin_of_srgb8 (v & 255); pix_now[1] = lin_of_srgb8 ((v >> 8) & 255); pix_now[2] = lin_of_srgb8 ((v >> 16) & 255);
+    }
+    geom_plan_make (&g, &current, photo_fw, photo_fh, !crop_mode, 0, 0);
+    pix_x = (int) ((gx + 0.5) * g.ow / gw);
+    pix_y = (int) ((gy + 0.5) * g.oh / gh);
+    pix_exact = 0;
+    return 1;
+  }
+}
+
+/* Called on null events, as the loupe is. */
+static void pix_track (void)
+{
+  int ptr[5], st[9], wx, wy, had = pix_has;
+  if (pix_fmt < 0 || state != V_READY)
+    return;
+  st[0] = win;
+  if (_swix (Wimp_GetPointerInfo, _IN (1), ptr) || _swix (Wimp_GetWindowState, _IN (1), st))
+    return;
+  wx = ptr[0] - st[1];
+  wy = ptr[1] - st[4];
+  if (wx == pix_wx && wy == pix_wy)
+    return;
+  pix_wx = wx;
+  pix_wy = wy;
+  pix_has = ptr[3] == win && pix_read (wx, wy);
+  if (pix_has || had)
+    pix_force ();
+}
+
+static void pix_value (char *out, size_t n, double lin)
+{
+  switch (pix_fmt)
+    {
+    case PIX_255: snprintf (out, n, "%d", (int) lround (srgb_of_lin (lin) * 255)); break;
+    case PIX_PCT: snprintf (out, n, "%.1f%%", srgb_of_lin (lin) * 100); break;
+    default: snprintf (out, n, "%.5f", lin); break;
+    }
+}
+
+static void draw_pixel_values (int ox, int oy)
+{
+  int b[4], c, k;
+  char t[80];
+  static const char *const rgb[3] = { "R", "G", "B" };
+  if (pix_fmt < 0 || state != V_READY)
+    return;
+  pix_box (b);
+  draw_rect (ox + b[0], oy + b[1], ox + b[2], oy + b[3], 0x00000000u);
+  if (!pix_has)
+    {
+      draw_text (ox + b[0] + 20, oy + b[3] - 44, "Pixel values: move the pointer over the photo", COL_LIGHT, 0x00000000u);
+      return;
+    }
+  snprintf (t, sizeof t, "X: %d  Y: %d%s", pix_x, pix_y, pix_exact ? "" : " (preview)");
+  draw_text (ox + b[0] + 20, oy + b[3] - 44, t, COL_LIGHT, 0x00000000u);
+  for (c = 0; c < 3; c++)
+    draw_text (ox + b[0] + 230 + c * 140, oy + b[3] - 44, rgb[c], COL_LIGHT, 0x00000000u);
+  for (k = 0; k < 2; k++)
+    {
+      draw_text (ox + b[0] + 20, oy + b[3] - 88 - 40 * k, k ? "Now" : "Photo", COL_LIGHT, 0x00000000u);
+      for (c = 0; c < 3; c++)
+        {
+          pix_value (t, sizeof t, k ? pix_now[c] : pix_orig[c]);
+          draw_text (ox + b[0] + 200 + c * 140, oy + b[3] - 88 - 40 * k, t, COL_LIGHT, 0x00000000u);
+        }
+    }
+}
+
+/* View > Pixel values: off (-1), or the form the values are shown in. */
+void viewer_set_pixel_values (int fmt)
+{
+  if (pix_fmt >= 0 || fmt >= 0)
+    pix_force ();
+  pix_fmt = fmt < -1 || fmt > PIX_LINEAR ? -1 : fmt;
+  pix_has = 0;
+  pix_wx = pix_wy = -1;
+  pix_track ();
+}
+
+int viewer_pixel_values (void) { return pix_fmt; }
+
+int viewer_photo_rect (int r[4]) { return photo_rect (r); }   /* tests: the photo's place, work area */
+
+/* tests: the values under (wx, wy), work area, as drawn. 1 if over the photo. */
+int viewer_pixel_at (int wx, int wy, int *x, int *y, double orig[3], double now[3])
+{
+  if (!pix_read (wx, wy))
+    return 0;
+  *x = pix_x; *y = pix_y;
+  memcpy (orig, pix_orig, sizeof pix_orig);
+  memcpy (now, pix_now, sizeof pix_now);
+  return 1;
+}
+
+#define COMPARE_LABEL_H 48             /* comparing: the line under each photo for its name */
+
+/* A photo's name centred under it (Compare), cut short to fit. */
+static void compare_label (int x0, int x1, int y, const char *name)
+{
+  char t[90];
+  int w;
+  snprintf (t, sizeof t, "%s", name);
+  while ((w = draw_text_width (t)) > x1 - x0 - 16 && strlen (t) > 4)
+    strcpy (t + strlen (t) - 4, "...");
+  draw_text (x0 + (x1 - x0 - w) / 2, y, t, COL_LIGHT, COL_GROUND);
+}
+
 static void image_rect (int r[4])
 {
-  r[0] = comparing ? vis_w / 2 : 0; r[1] = -vis_h; r[2] = vis_w; r[3] = 0;
+  /* Comparing: the right half, over a line for its name (COMPARE_LABEL_H). */
+  r[0] = comparing ? vis_w / 2 : 0; r[1] = comparing ? -vis_h + COMPARE_LABEL_H : -vis_h; r[2] = vis_w; r[3] = 0;
 }
 
 /* Top of each part of the panel. */
@@ -2075,8 +2294,6 @@ static void zoom_to (double fx, double fy)
 {
   char e[200];
   retouching = 0;
-  if (comparing)
-    compare_stop ();
   if (zoom)
     {
       zoom = 0;
@@ -2090,6 +2307,8 @@ static void zoom_to (double fx, double fy)
   zfx = fx;
   zfy = fy;
   zoom = 1;
+  if (comparing)
+    cmpz_start ();                     /* the pinned one beside it, at 100% too */
   if (ZFULL)
     {
       zoom = 2;
@@ -2944,8 +3163,168 @@ void viewer_show (int i)
 
 /* --- compare */
 
+/* Compare at 100% (Chris): the pinned photo at full size, as exported
+   (16-bit into memory, kept as 8-bit sRGB), made in the background once
+   the right-hand photo goes to 100%; then the same part of it is shown on
+   the left, a pixel a pixel, and moves when the right-hand one does. */
+static exporter *cmpz_exp;
+static unsigned char *cmpz_rgb;
+static int cmpz_w, cmpz_h;
+static long long cmpz_id;
+static char cmpz_err[200];
+static sprite32 cmpz_spr;              /* the part shown */
+static int cmpz_rx = -1, cmpz_ry = -1;
+#define CMPZ_MAX_PIXELS 40000000       /* 120 MB as 8-bit (and twice that while made) */
+
+static void cmpz_forget (void)
+{
+  if (cmpz_exp)
+    export_free (cmpz_exp);
+  cmpz_exp = NULL;
+  free (cmpz_rgb);
+  cmpz_rgb = NULL;
+  sprite_free (&cmpz_spr);
+  cmpz_rx = cmpz_ry = -1;
+  cmpz_id = 0;
+  cmpz_err[0] = '\0';
+}
+
+static void cmpz_start (void)
+{
+  layer_source *ls;
+  export_opts o;
+  int uw, uh, ow, oh;
+  char e[200];
+  if (cmpz_id == cmp_item.id && (cmpz_rgb || cmpz_exp || cmpz_err[0]))
+    return;
+  cmpz_forget ();
+  cmpz_id = cmp_item.id;
+  if (!(ls = malloc (sizeof *ls)) || layer_resolve (cmp_item.id, ls))
+    {
+      snprintf (cmpz_err, sizeof cmpz_err, "%s can't be read at full size.", cmp_item.name);
+      free (ls);
+      return;
+    }
+  uw = ls->orientation >= 5 ? ls->h : ls->w;
+  uh = ls->orientation >= 5 ? ls->w : ls->h;
+  export_plan_size (uw, uh, &ls->r, 0, &ow, &oh);
+  if ((long long) ow * oh > CMPZ_MAX_PIXELS)
+    snprintf (cmpz_err, sizeof cmpz_err, "%s is too big to compare at 100%%.", cmp_item.name);
+  else
+    {
+      memset (&o, 0, sizeof o);
+      o.format = EXPORT_MEMORY;
+      if (!(cmpz_exp = export_start (ls->path, ls->w, ls->h, ls->orientation, &ls->r, "", &o, e, sizeof e)))
+        snprintf (cmpz_err, sizeof cmpz_err, "%s", e);
+    }
+  free (ls);
+}
+
+/* Called on null events while it is being made. */
+static void cmpz_idle (unsigned deadline)
+{
+  int r;
+  if (!cmpz_exp)
+    return;
+  do
+    r = export_step (cmpz_exp, 32);
+  while (r == 0 && (int) (app_now () - deadline) < 0);
+  if (r == 0)
+    return;
+  if (r > 0)
+    {
+      int w, h;
+      uint16_t *m = export_take_memory (cmpz_exp, &w, &h);
+      size_t i, n = (size_t) w * h * 3;
+      if (m && (cmpz_rgb = malloc (n)))
+        {
+          for (i = 0; i < n; i++)
+            cmpz_rgb[i] = (unsigned char) ((m[i] + 128) / 257);
+          cmpz_w = w;
+          cmpz_h = h;
+        }
+      else
+        snprintf (cmpz_err, sizeof cmpz_err, "There isn't enough memory to compare %s at 100%%.", cmp_item.name);
+      free (m);
+    }
+  else
+    snprintf (cmpz_err, sizeof cmpz_err, "%s", export_error (cmpz_exp));
+  export_free (cmpz_exp);
+  cmpz_exp = NULL;
+  force_image ();
+}
+
+/* The left half at 100%: the pinned photo's part matching the right's. */
+static void draw_cmpz (int ox, int oy, int x0, int y0, int x1, int y1)
+{
+  int vw = (x1 - x0) >> draw_xeig (), vh = (y1 - y0) >> draw_yeig (), w, h, rx, ry, x, y;
+  char t[240];
+  if (!cmpz_rgb)
+    {
+      if (cmpz_exp)
+        snprintf (t, sizeof t, "Reading %s at full size: %d%%", cmp_item.name, export_progress (cmpz_exp));
+      else
+        snprintf (t, sizeof t, "%s", cmpz_err[0] ? cmpz_err : "");
+      draw_text (ox + x0 + 24, oy + y1 - 60, t, COL_LIGHT, COL_GROUND);
+      return;
+    }
+  w = vw < cmpz_w ? vw : cmpz_w;
+  h = vh < cmpz_h ? vh : cmpz_h;
+  if (w < 1 || h < 1)
+    return;
+  /* The same place: the same pixel when the two are the same size (frames
+     of one session), otherwise the same fraction of the way across. */
+  if (cmpz_w == zplan.ow && cmpz_h == zplan.oh)
+    {
+      rx = zrx + (zspr.w - w) / 2;
+      ry = zry + (zspr.h - h) / 2;
+    }
+  else
+    {
+      rx = (int) (zcx / zplan.ow * cmpz_w - w / 2.0);
+      ry = (int) (zcy / zplan.oh * cmpz_h - h / 2.0);
+    }
+  if (rx + w > cmpz_w) rx = cmpz_w - w;
+  if (ry + h > cmpz_h) ry = cmpz_h - h;
+  if (rx < 0) rx = 0;
+  if (ry < 0) ry = 0;
+  if (rx != cmpz_rx || ry != cmpz_ry || !cmpz_spr.area || cmpz_spr.w != w || cmpz_spr.h != h)
+    {
+      if (sprite_size (&cmpz_spr, w, h))
+        return;
+      for (y = 0; y < h; y++)
+        {
+          const unsigned char *p = cmpz_rgb + ((size_t) (ry + y) * cmpz_w + rx) * 3;
+          uint32_t *o = cmpz_spr.pixels + (size_t) y * w;
+          for (x = 0; x < w; x++, p += 3)
+            o[x] = (uint32_t) p[0] | (uint32_t) p[1] << 8 | (uint32_t) p[2] << 16;
+        }
+      draw_forget ((unsigned *) cmpz_spr.area + 4);
+      cmpz_rx = rx;
+      cmpz_ry = ry;
+    }
+  {
+    int pw = w << draw_xeig (), ph = h << draw_yeig ();
+    draw_sprite_at (cmpz_spr.area, (const unsigned *) cmpz_spr.area + 4,
+                    ox + (x0 + x1 - pw) / 2 + pan_dx, oy + (y0 + y1 - ph) / 2 + pan_dy);
+  }
+}
+
+int viewer_compare_full_ready (void) { return cmpz_rgb != NULL; }   /* tests */
+int viewer_compare_full_at (int x, int y, unsigned *rgb)          /* tests: a pixel of it, 0x00BBGGRR */
+{
+  const unsigned char *p;
+  if (!cmpz_rgb || x < 0 || y < 0 || x >= cmpz_w || y >= cmpz_h)
+    return 0;
+  p = cmpz_rgb + ((size_t) y * cmpz_w + x) * 3;
+  *rgb = (unsigned) p[0] | (unsigned) p[1] << 8 | (unsigned) p[2] << 16;
+  return 1;
+}
+int viewer_compare_shown (int *rx, int *ry) { *rx = cmpz_rx; *ry = cmpz_ry; return cmpz_spr.area != NULL; }   /* tests */
+
 static void compare_stop (void)
 {
+  cmpz_forget ();
   comparing = 0;
   compare_pending = -1;
   sprite_free (&cmp_spr);
@@ -3308,7 +3687,7 @@ int viewer_busy (void)
 {
   return is_open && (dragging != -1 || info_gen || info_wanted () || (state == V_LOADING && tg) || full_y >= 0 || zgen || (zoom == 2 && zy >= 0)
                      || (loupe_on && !loupe_pinned && ZFULL) || retouching || lay_job
-                     || (zlay_job && (zoom || loupe_on)));
+                     || (zlay_job && (zoom || loupe_on)) || cmpz_exp);
 }
 
 static void crop_follow (double fx, double fy);
@@ -3320,6 +3699,7 @@ void viewer_idle (void)
   unsigned deadline = app_now () + 2;
   if (!is_open)
     return;
+  cmpz_idle (deadline);
   if (dragging != -1)
     {
       int ptr[5], b[9];
@@ -3451,6 +3831,7 @@ void viewer_idle (void)
       zgen = start_full (e, sizeof e);   /* quietly: asked for again if it fails */
     }
   loupe_track ();
+  pix_track ();
   rt_brush_follow ();
   if (state == V_LOADING && tg)
     {
@@ -6628,16 +7009,19 @@ static void draw_overlays (int ox, int oy, const int out[4])
 static void draw_compared (int ox, int oy)
 {
   int x1 = vis_w / 2, out[4];
-  char t[90];
   draw_rect (ox, oy - vis_h, ox + x1, oy, COL_GROUND);
-  if (cmp_spr.area)
+  draw_rect (ox + x1, oy - vis_h, ox + vis_w, oy - vis_h + COMPARE_LABEL_H, COL_GROUND);
+  if (zoom == 2)
+    draw_cmpz (ox, oy, PAD, -vis_h + COMPARE_LABEL_H + PAD, x1 - PAD, -PAD);
+  else if (cmp_spr.area)
     {
       draw_set_smoothing (1);
       draw_sprite_rect (cmp_spr.area, (const unsigned *) cmp_spr.area + 4, cmp_spr.w, cmp_spr.h,
-                        ox + PAD, oy - vis_h + PAD + 40, ox + x1 - PAD, oy - PAD, out);
+                        ox + PAD, oy - vis_h + COMPARE_LABEL_H + PAD, ox + x1 - PAD, oy - PAD, out);
     }
-  snprintf (t, sizeof t, "Compare: %s", cmp_item.name);
-  draw_text (ox + PAD, oy - vis_h + 20, t, COL_LIGHT, COL_GROUND);
+  /* Each photo named under it (Chris). */
+  compare_label (ox, ox + x1, oy - vis_h + 14, cmp_item.name);
+  compare_label (ox + x1, ox + vis_w, oy - vis_h + 14, item.name);
   draw_rect (ox + x1 - 2, oy - vis_h, ox + x1 + 2, oy, 0x55555500u);
 }
 
@@ -6712,6 +7096,15 @@ static void draw_image (int ox, int oy)
           int tw = draw_text_width (t);
           draw_rect (ox + r[0] + 16, oy + r[3] - 64, ox + r[0] + 56 + tw, oy + r[3] - 16, 0x00000000u);
           draw_text (ox + r[0] + 36, oy + r[3] - 50, t, COL_LIGHT, 0x00000000u);
+          if (crop_mode && !before && !picking)
+            {
+              /* The crop's size and corners, under it. */
+              char cs[100];
+              viewer_crop_size_text (cs, sizeof cs);
+              tw = draw_text_width (cs);
+              draw_rect (ox + r[0] + 16, oy + r[3] - 116, ox + r[0] + 56 + tw, oy + r[3] - 68, 0x00000000u);
+              draw_text (ox + r[0] + 36, oy + r[3] - 102, cs, COL_LIGHT, 0x00000000u);
+            }
         }
     }
   else if (state == V_FAILED)
@@ -6754,6 +7147,7 @@ void viewer_redraw (int *b)
     {
       int ox = b[1] - b[5], oy = b[4] - b[6];
       draw_image (ox, oy);
+      draw_pixel_values (ox, oy);
       _swix (Wimp_GetRectangle, _IN (1) | _OUT (0), b, &more);
     }
 }

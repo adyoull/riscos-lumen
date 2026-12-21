@@ -4160,6 +4160,56 @@ static void test_stack (void)
     stack_free (j);
     CHECK (j && stat (out2, &sb) != 0, "stack: stopped half way: no part-written file left");
   }
+  {
+    /* A DWARF's darks library: darks at two temperatures (in their names,
+       as dark_exp_30/000000_gain_50_bin_1_12C_stack_7), and one at 4C no
+       light wants; lights at 12C and 8C (CCD-TEMP). Each light has the
+       master at its own temperature. */
+    static const char *const l12[] = { "BAYERPAT= 'RGGB'", "ROWORDER= 'BOTTOM-UP'", "EXPTIME =                 30.0",
+                                       "GAIN    =                   50", "CCD-TEMP=                 12.0", NULL };
+    static const char *const l8[] = { "BAYERPAT= 'RGGB'", "ROWORDER= 'BOTTOM-UP'", "EXPTIME =                 30.0",
+                                      "GAIN    =                   50", "CCD-TEMP=                  8.0", NULL };
+    static const char *const dk[] = { "BAYERPAT= 'RGGB'", "ROWORDER= 'BOTTOM-UP'", NULL };
+    static const char *const temps[3] = { "12", "8", "4" };
+    char ml[4][1024], md[3][1024], dir[1024], out3[1024];
+    const char *mlp[4], *mdp[3];
+    p (dir, "Stack/dark_exp_30"); mkdir (dir, 0777);
+    for (k = 0; k < 4; k++)
+      {
+        astro_xform t;
+        t.a = 1; t.b = 0; t.tx = 2.0 * k; t.ty = -1.0 * k;
+        stack_light (st, 80, &t, 0, 0, (unsigned) (20 + k));
+        snprintf (ml[k], sizeof ml[k], "%s/Stack/M_%d.fits", work, k + 1);
+        write_fits (ml[k], 16, SW, SH, 1, k < 2 ? l12 : l8, stack_fn, NULL, 0, 0);
+        mlp[k] = ml[k];
+      }
+    for (k = 0; k < 3; k++)
+      {
+        stack_dark ((unsigned) (10 + k));
+        snprintf (md[k], sizeof md[k], "%s/Stack/dark_exp_30/000000_gain_50_bin_1_%sC_stack_7.fits", work, temps[k]);
+        write_fits (md[k], 16, SW, SH, 1, dk, stack_fn, NULL, 0, 0);
+        mdp[k] = md[k];
+      }
+    snprintf (out3, sizeof out3, "%s/Stack/Matched.fits", work);
+    j = stack_start (mlp, 4, mdp, 3, out3, "Lumen test", err, sizeof err);
+    CHECK (j != NULL, "stack, a darks library: started");
+    guard = 0;
+    while (j && (r = stack_step (j, stack_now, stack_clock + 5)) == 0 && guard++ < 1000000)
+      ;
+    CHECK (j && r == 1, "stack, a darks library: finished");
+    if (j)
+      {
+        char sum[600];
+        nf = stack_frames (j, &fr);
+        CHECK (nf == 4 && !strcmp (fr[0].dark, "30 s, gain 50, 12 C") && !strcmp (fr[1].dark, "30 s, gain 50, 12 C")
+               && !strcmp (fr[2].dark, "30 s, gain 50, 8 C") && !strcmp (fr[3].dark, "30 s, gain 50, 8 C"),
+               "stack, a darks library: each light the master dark at its own temperature (read from the darks' names)");
+        stack_summary (j, sum, sizeof sum);
+        CHECK (strstr (sum, "2 masters from 3 darks") != NULL
+               && strstr (sum, "had no dark") == NULL, "and the summary says so (the 4C one not made: no light wants it)");
+        stack_free (j);
+      }
+  }
   free (stack_img);
 }
 

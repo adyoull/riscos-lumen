@@ -31,7 +31,18 @@ typedef struct
   float *win;                 /* rows win_y0... of the frame, linear RGB */
   int win_y0, win_rows, win_cap;
   float *band;                /* its band moved onto the reference */
+  int dark_g;                 /* the master dark it has (-1 none) */
 } sframe;
+
+/* A frame's exposure, gain and temperature: from its header, or from its
+   name (a DWARF's darks: dark_exp_15/000000_gain_50_bin_1_12C_stack_7). */
+typedef struct
+{
+  double exp, gain, temp;
+  int has_exp, has_gain, has_temp;
+} fsetting;
+
+#define MAX_GROUPS 32
 
 struct stack_job
 {
@@ -43,8 +54,15 @@ struct stack_job
   fits_hdr h0;
   int w, h, planes, mosaic, out_planes;
   double lo, hi;              /* every frame read on the first one's scale */
-  /* the master dark */
-  uint16_t *mdark;
+  /* the master darks: the darks in groups of one exposure, gain and
+     temperature; a master made of each group some light needs */
+  int ng, gcur, gneed, gdone, inexact;
+  int *dgroup;                /* each dark's group */
+  fsetting gset[MAX_GROUPS];
+  int gused[MAX_GROUPS], gcount[MAX_GROUPS];
+  uint16_t *gdark[MAX_GROUPS];
+  int gk[MAX_FRAMES];         /* the darks of the group being made (indexes) */
+  int gnk;
   FILE **df;
   fits_reader **dr;
   uint16_t *drows;
@@ -106,6 +124,92 @@ static void describe_kind (const fits_hdr *h, char *out, size_t n)
   snprintf (out, n, "%d x %d, %s", h->w, h->h, h->planes == 3 ? "RGB" : h->bayer[0] ? "colour mosaic" : "grey");
 }
 
+static double name_number (const char *leafname, const char *key, int *found)
+{
+  const char *p = strstr (leafname, key);
+  char *end;
+  double v;
+  *found = 0;
+  if (!p)
+    return 0;
+  v = strtod (p + strlen (key), &end);
+  if (end == p + strlen (key))
+    return 0;
+  *found = 1;
+  return v;
+}
+
+static void setting_of (const char *path, const fits_hdr *h, fsetting *s)
+{
+  char name[1024], *q;
+  int f;
+  memset (s, 0, sizeof *s);
+  if (h->exptime > 0)
+    s->exp = h->exptime, s->has_exp = 1;
+  if (h->has_gain)
+    s->gain = h->gain, s->has_gain = 1;
+  if (h->has_temp)
+    s->temp = h->ccdtemp, s->has_temp = 1;
+  /* The name: the leaf and the directory it's in, in one */
+  snprintf (name, sizeof name, "%s", path);
+  for (q = name; *q; q++)
+    if (*q == '.' || *q == '/' || *q == ':' || *q == '\\')
+      *q = '_';
+  if (!s->has_exp)
+    {
+      s->exp = name_number (name, "exp_", &f);
+      s->has_exp = f && s->exp > 0;
+    }
+  if (!s->has_gain)
+    {
+      s->gain = name_number (name, "gain_", &f);
+      s->has_gain = f;
+    }
+  if (!s->has_temp)
+    {
+      /* "_12C_" or "_-3C_" */
+      for (q = name; *q; q++)
+        if (*q == '_' && (q[1] == '-' || (q[1] >= '0' && q[1] <= '9')))
+          {
+            char *end;
+            double v = strtod (q + 1, &end);
+            if (end > q + 1 && *end == 'C' && (end[1] == '_' || end[1] == '\0'))
+              {
+                s->temp = v;
+                s->has_temp = 1;
+                break;
+              }
+          }
+    }
+}
+
+static int same_setting (const fsetting *a, const fsetting *b)
+{
+  if (a->has_exp != b->has_exp || a->has_gain != b->has_gain || a->has_temp != b->has_temp)
+    return 0;
+  if (a->has_exp && fabs (a->exp - b->exp) > 0.01 * (a->exp > b->exp ? a->exp : b->exp))
+    return 0;
+  if (a->has_gain && fabs (a->gain - b->gain) > 0.5)
+    return 0;
+  if (a->has_temp && fabs (a->temp - b->temp) >= 0.5)
+    return 0;
+  return 1;
+}
+
+/* How far a dark group is from a light: 0 the same; exposure counts most,
+   then gain, then temperature (degrees). */
+static double setting_distance (const fsetting *l, const fsetting *d)
+{
+  double v = 0;
+  if (l->has_exp && d->has_exp)
+    v += 1000 * fabs (log (l->exp / d->exp));
+  if (l->has_gain && d->has_gain)
+    v += 10 * fabs (l->gain - d->gain);
+  if (l->has_temp && d->has_temp)
+    v += fabs (l->temp - d->temp);
+  return v;
+}
+
 stack_job *stack_start (const char *const *lights, int nl, const char *const *darks, int nd, const char *out,
                         const char *creator, char *err, size_t en)
 {
@@ -156,9 +260,19 @@ stack_job *stack_start (const char *const *lights, int nl, const char *const *da
         }
     }
   j->h0 = j->fr[0].h;
+  if (nd && !(j->dgroup = calloc ((size_t) nd, sizeof *j->dgroup)))
+    {
+      snprintf (err, en, "Not enough memory to stack these frames.");
+      stack_free (j);
+      return NULL;
+    }
+  for (k = 0; k < nl; k++)
+    j->fr[k].dark_g = -1;
   for (k = 0; k < nd; k++)
     {
       fits_hdr dh;
+      fsetting ds;
+      int g;
       snprintf (j->dark_path[k], sizeof j->dark_path[k], "%s", darks[k]);
       if (frame_header (darks[k], &dh, err, en))
         {
@@ -174,7 +288,55 @@ stack_job *stack_start (const char *const *lights, int nl, const char *const *da
           stack_free (j);
           return NULL;
         }
+      setting_of (darks[k], &dh, &ds);
+      for (g = 0; g < j->ng && !same_setting (&j->gset[g], &ds); g++)
+        ;
+      if (g == j->ng)
+        {
+          if (j->ng == MAX_GROUPS)
+            {
+              snprintf (err, en, "The darks are at more than %d different exposures, gains and temperatures: drag in fewer.", MAX_GROUPS);
+              stack_free (j);
+              return NULL;
+            }
+          j->gset[j->ng++] = ds;
+        }
+      j->dgroup[k] = g;
+      j->gcount[g]++;
     }
+  /* Each light its nearest master dark (the darks all alike: the one). */
+  for (k = 0; nd && k < nl; k++)
+    {
+      fsetting ls;
+      int g, best = 0;
+      double bd = 1e300;
+      setting_of (lights[k], &j->fr[k].h, &ls);
+      for (g = 0; g < j->ng; g++)
+        {
+          double d = setting_distance (&ls, &j->gset[g]);
+          if (d < bd)
+            bd = d, best = g;
+        }
+      j->fr[k].dark_g = best;
+      j->gused[best] = 1;
+      {
+        const fsetting *d = &j->gset[best];
+        char *o = j->fr[k].rep.dark;
+        size_t on = sizeof j->fr[k].rep.dark, l;
+        snprintf (o, on, "%s", d->has_exp || d->has_gain || d->has_temp ? "" : "the darks");
+        if (d->has_exp)
+          l = strlen (o), snprintf (o + l, on - l, "%g s", d->exp);
+        if (d->has_gain)
+          l = strlen (o), snprintf (o + l, on - l, "%sgain %g", o[0] ? ", " : "", d->gain);
+        if (d->has_temp)
+          l = strlen (o), snprintf (o + l, on - l, "%s%g C", o[0] ? ", " : "", d->temp);
+      }
+      if (j->ng > 1 && bd >= 1)
+        j->inexact++;
+    }
+  for (k = 0; k < j->ng; k++)
+    j->gneed += j->gused[k];
+  j->gcur = -1;
   j->w = j->h0.w;
   j->h = j->h0.h;
   j->planes = j->h0.planes;
@@ -201,44 +363,84 @@ stack_job *stack_start (const char *const *lights, int nl, const char *const *da
 
 /* --- the master dark --- */
 
+static void dark_close (stack_job *j)
+{
+  int k;
+  for (k = 0; j->dr && k < j->gnk; k++)
+    {
+      fits_reader_free (j->dr[k]);
+      if (j->df[k])
+        fclose (j->df[k]);
+      j->dr[k] = NULL;
+      j->df[k] = NULL;
+    }
+  j->gnk = 0;
+}
+
+/* The master darks, one group at a time, a row at a time. */
 static int dark_step (stack_job *j)
 {
-  int k, x, w = j->w, total = j->planes * j->h;
-  if (!j->dr)
+  int k, x, w = j->w, total = j->planes * j->h, nd;
+  if (j->gcur < 0 || j->dark_row >= total)
     {
       char e[200];
-      j->dr = calloc ((size_t) j->nd, sizeof *j->dr);
-      j->df = calloc ((size_t) j->nd, sizeof *j->df);
-      j->drows = malloc ((size_t) j->nd * w * sizeof *j->drows);
-      j->mdark = malloc ((size_t) total * w * sizeof *j->mdark);
-      if (!j->dr || !j->df || !j->drows || !j->mdark)
+      /* The next group a light needs. */
+      dark_close (j);
+      if (j->gcur >= 0)
+        j->gdone++;
+      do
+        j->gcur++;
+      while (j->gcur < j->ng && !j->gused[j->gcur]);
+      if (j->gcur >= j->ng)
+        {
+          free (j->dr); free (j->df); free (j->drows);
+          j->dr = NULL; j->df = NULL; j->drows = NULL;
+          j->phase = P_STARS;
+          j->k = 0;
+          j->sub = 0;
+          return 0;
+        }
+      if (!j->dr)
+        {
+          j->dr = calloc ((size_t) j->nd, sizeof *j->dr);
+          j->df = calloc ((size_t) j->nd, sizeof *j->df);
+          j->drows = malloc ((size_t) j->nd * w * sizeof *j->drows);
+        }
+      j->gdark[j->gcur] = malloc ((size_t) total * w * sizeof (uint16_t));
+      if (!j->dr || !j->df || !j->drows || !j->gdark[j->gcur])
         {
           fail (j, "Not enough memory for the master dark.%s%s", NULL, NULL);
           return -1;
         }
       for (k = 0; k < j->nd; k++)
-        {
-          fits_hdr h;
-          j->df[k] = fopen (j->dark_path[k], "rb");
-          if (!j->df[k] || fits_read_header (j->df[k], &h, e, sizeof e)
-              || !(j->dr[k] = fits_reader_open (j->df[k], &h, 0, e, sizeof e)))
-            {
-              fail (j, "The dark %s can't be read: %s", leaf (j->dark_path[k]), e);
-              return -1;
-            }
-          fits_reader_set_range (j->dr[k], j->lo, j->hi);
-        }
+        if (j->dgroup[k] == j->gcur)
+          {
+            fits_hdr h;
+            int i = j->gnk;
+            j->gk[j->gnk++] = k;
+            j->df[i] = fopen (j->dark_path[k], "rb");
+            if (!j->df[i] || fits_read_header (j->df[i], &h, e, sizeof e)
+                || !(j->dr[i] = fits_reader_open (j->df[i], &h, 0, e, sizeof e)))
+              {
+                if (!j->df[i])
+                  snprintf (e, sizeof e, "it can't be opened");
+                fail (j, "The dark %s can't be read: %s", leaf (j->dark_path[k]), e);
+                return -1;
+              }
+            fits_reader_set_range (j->dr[i], j->lo, j->hi);
+          }
       j->dark_row = 0;
       return 0;
     }
-  /* One row: each pixel the median of the darks'. */
+  /* One row: each pixel the median of the group's darks. */
   {
-    int p = j->dark_row / j->h, y = j->dark_row % j->h, nd = j->nd;
-    uint16_t *o = j->mdark + (size_t) j->dark_row * w;
+    int p = j->dark_row / j->h, y = j->dark_row % j->h;
+    uint16_t *o = j->gdark[j->gcur] + (size_t) j->dark_row * w;
+    nd = j->gnk;
     for (k = 0; k < nd; k++)
       if (fits_reader_raw_row (j->dr[k], p, y, j->drows + (size_t) k * w))
         {
-          fail (j, "The dark %s can't be read (cut short?)%s", leaf (j->dark_path[k]), NULL);
+          fail (j, "The dark %s can't be read (cut short?)%s", leaf (j->dark_path[j->gk[k]]), NULL);
           return -1;
         }
     for (x = 0; x < w; x++)
@@ -255,20 +457,7 @@ static int dark_step (stack_job *j)
         o[x] = nd & 1 ? v[nd / 2] : (uint16_t) ((v[nd / 2 - 1] + v[nd / 2] + 1) / 2);
       }
   }
-  if (++j->dark_row >= total)
-    {
-      for (k = 0; k < j->nd; k++)
-        {
-          fits_reader_free (j->dr[k]);
-          if (j->df[k])
-            fclose (j->df[k]);
-        }
-      free (j->dr); free (j->df); free (j->drows);
-      j->dr = NULL; j->df = NULL; j->drows = NULL;
-      j->phase = P_STARS;
-      j->k = 0;
-      j->sub = 0;
-    }
+  j->dark_row++;
   return 0;
 }
 
@@ -293,8 +482,8 @@ static int open_frame (stack_job *j, sframe *s, int half)
   /* Rows are read here and there: unbuffered, each is one read. */
   setvbuf (s->f, NULL, _IONBF, 0);
   fits_reader_set_range (s->r, j->lo, j->hi);
-  if (j->mdark)
-    fits_reader_set_dark (s->r, j->mdark);
+  if (s->dark_g >= 0 && j->gdark[s->dark_g])
+    fits_reader_set_dark (s->r, j->gdark[s->dark_g]);
   return 0;
 }
 
@@ -771,8 +960,11 @@ int stack_progress (const stack_job *j, char *what, size_t n)
   switch (j->phase)
     {
     case P_DARK:
-      pct = dark * j->dark_row / (j->planes * j->h + 1);
-      snprintf (what, n, "Stacking: making the master dark from %d dark%s", j->nd, j->nd == 1 ? "" : "s");
+      pct = dark * (j->gdone + (double) j->dark_row / (j->planes * j->h + 1)) / (j->gneed ? j->gneed : 1);
+      if (j->gneed > 1)
+        snprintf (what, n, "Stacking: making master dark %d of %d", j->gdone + 1, j->gneed);
+      else
+        snprintf (what, n, "Stacking: making the master dark from %d dark%s", j->nd, j->nd == 1 ? "" : "s");
       break;
     case P_STARS:
       pct = dark + stars * (j->k + (j->sub == 1 ? 0.7 * j->py / (j->ph + 1) : j->sub == 2 ? 0.8 : 0)) / j->nl;
@@ -826,9 +1018,13 @@ void stack_summary (const stack_job *j, char *out, size_t n)
       snprintf (out, n, "%s", j->phase == P_FAILED ? j->err : "Not finished.");
       return;
     }
-  if (j->nd)
+  if (j->nd && j->gneed > 1)
+    snprintf (out, n, "%d of %d frames stacked, each with the master dark nearest its exposure, gain and temperature (%d masters from %d darks), lined up to %s; %.1f%% of values left out by sigma clipping.",
+              j->used, j->nl, j->gneed, j->nd, leaf (j->fr[j->ref].rep.path), pct);
+  else if (j->nd)
     snprintf (out, n, "%d of %d frames stacked, with a master dark from %d dark%s, lined up to %s; %.1f%% of values left out by sigma clipping.",
-              j->used, j->nl, j->nd, j->nd == 1 ? "" : "s", leaf (j->fr[j->ref].rep.path), pct);
+              j->used, j->nl, j->gcount[j->fr[0].dark_g >= 0 ? j->fr[0].dark_g : 0], j->gcount[j->fr[0].dark_g >= 0 ? j->fr[0].dark_g : 0] == 1 ? "" : "s",
+              leaf (j->fr[j->ref].rep.path), pct);
   else
     snprintf (out, n, "%d of %d frames stacked (no darks), lined up to %s; %.1f%% of values left out by sigma clipping.",
               j->used, j->nl, leaf (j->fr[j->ref].rep.path), pct);
@@ -836,6 +1032,12 @@ void stack_summary (const stack_job *j, char *out, size_t n)
     {
       size_t len = strlen (out);
       snprintf (out + len, n - len, " %d left out: see the list.", left);
+    }
+  if (j->inexact)
+    {
+      size_t len = strlen (out);
+      snprintf (out + len, n - len, " %d frame%s had no dark at %s exposure, gain and temperature: the nearest was used.",
+                j->inexact, j->inexact == 1 ? "" : "s", j->inexact == 1 ? "its" : "their");
     }
 }
 
@@ -863,17 +1065,14 @@ void stack_free (stack_job *j)
       free (j->fr[k].win);
       free (j->fr[k].band);
     }
-  if (j->dr)
-    for (k = 0; k < j->nd; k++)
-      {
-        fits_reader_free (j->dr[k]);
-        if (j->df && j->df[k])
-          fclose (j->df[k]);
-      }
+  if (j->dr && j->df)
+    dark_close (j);
   free (j->dr); free (j->df); free (j->drows);
+  for (k = 0; k < MAX_GROUPS; k++)
+    free (j->gdark[k]);
+  free (j->dgroup);
   astro_find_free (j->finder);
   free (j->plane); free (j->rowbuf); free (j->samples);
-  free (j->mdark);
   free (j->outrow);
   free (j->dark_path);
   free (j->fr);

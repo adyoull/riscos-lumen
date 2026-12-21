@@ -1,5 +1,31 @@
 # Lumen changelog
 
+## 0.0.49 (not released yet; test build 1, 21 Dec 2026)
+
+From Chris Terran's notes on 0.0.48:
+
+- Fixed: clicking Taken or Location in the Info tab crashed Lumen ("UnixLib
+  detected recursion", or a frozen machine). The Date and place window's
+  block had its title's flags in the sprite area word, so the Wimp looked
+  for its option icons' sprites at &119 (since 0.0.46). The UI tests now
+  check every window's sprite area.
+- Fixed: choosing Stack frames again while stacking corrupted Lumen's
+  stack (Wimp_GetWindowState into one word).
+- Stacking with a darks library: darks at several exposures, gains or
+  temperatures make a master each, and each light gets the nearest (from
+  its FITS header; a DWARF's darks from their names, as
+  dark_exp_15/000000_gain_50_bin_1_12C_stack_7). Only the masters a light
+  needs are made; the summary and the Activity window say which.
+- View > Pixel values (0-255, per cent or 0-1 linear): where the pointer
+  is in the photo and its colour there in the photo and now, in a box on
+  the picture; the preview's values fitted to the window, the photo's own
+  at 100%.
+- Compare at 100%: both photos at 100% showing the same part, panning
+  together (the pinned one exported into memory at full size, in the
+  background); each photo named under it.
+- Cropping shows the crop's size and corners in the photo's pixels.
+- Info: click File to open the Filer window it's in.
+
 ## 0.0.48 (14 Dec 2026)
 
 From Chris Terran's notes on 0.0.47:

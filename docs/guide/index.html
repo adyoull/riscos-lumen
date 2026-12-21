@@ -327,6 +327,7 @@ a { color:#1f5fa8; }
 <h4>What happens to the frames</h4>
 <ul>
 <li><b>Darks</b> (taken with the lens cap on, at the same exposure, ISO and temperature as the lights) are combined into a master dark, each pixel the median of the darks', and taken from every light first. That removes the sensor's hot pixels and its glow.</li>
+<li><b>A darks library</b>: darks at several exposures, gains or temperatures (a DWARF keeps one, in folders such as <code>dark_exp_15</code>, a master per setting, as <code>000000_gain_50_bin_1_12C_stack_7</code>) make a master each, and each light gets the one nearest its own exposure, gain and temperature, read from its FITS header (or, for the darks, from their names). Drag the whole library in: only the masters some light needs are made. The summary says how many, and if any light had no dark at its own setting; the Activity window lists which each light had.</li>
 <li><b>Lining up</b>: Lumen finds each frame's stars and matches the patterns they make to the frame with the most stars (the reference), so frames that have drifted, or turned as the sky turns on a fixed tripod, or been turned right round by a meridian flip, all line up, to a fraction of a pixel.</li>
 <li>A frame that can't be lined up (cloud, a knocked tripod, a frame out of focus) is <b>left out</b>, and the window and the Activity history say which and why.</li>
 <li><b>Averaging with sigma clipping</b>: for each pixel, a frame's value that is far from the others' is left out of the average. A satellite's or a plane's trail, a cosmic ray, a hot pixel that moved with the frame: each is in one frame only, so none is in the stack. Each frame's sky is first brought to the reference's level, so a sky brightening towards dawn doesn't count against it.</li>
@@ -568,6 +569,7 @@ a { color:#1f5fa8; }
 <h4>Seeing every detail</h4>
 <ul>
 <li><b>100%:</b> click a point on the photo, or press <kbd>Z</kbd>, to zoom to 100% at that point (one pixel of the photo for each pixel of the screen). Drag to move about; click without dragging, or press <kbd>Z</kbd> again, to see it whole.</li>
+<li><b>Pixel values:</b> choose <b>View &rarr; Pixel values</b> on the Photo menu, and how to show them: 0-255, per cent, or 0-1 linear. A box at the top right says where the pointer is in the photo (X and Y, in the photo's pixels, cropped), the colour there in the photo as it came (<b>Photo</b>) and now, with your adjustments (<b>Now</b>). Fit to the window, the values are the preview's, where a pixel stands for several of the photo's (it says <i>preview</i>); at 100% they are the photo's own. Choose the ticked one again to put it away.</li>
 <li><b>The loupe:</b> click <b>Loupe</b> on the toolbar or press <kbd>`</kbd> (the key left of <kbd>1</kbd>). A round magnifier follows the pointer, showing that part of the photo at 100%. Click with Adjust to change it to 200% or 400% (the sharp detail takes a moment to arrive); click with Select to leave it where it is (and again to make it follow the pointer). Press <kbd>`</kbd> or <kbd>Escape</kbd> to put it away.</li>
 </ul>
 <figure><img src="images/loupe.png" alt="The loupe"><figcaption>The loupe at 100%, over the rider.</figcaption></figure>
@@ -579,7 +581,9 @@ a { color:#1f5fa8; }
 <li>In the Viewer, <kbd>O</kbd> (or <b>View &rarr; Compare with the next</b> on the Photo menu) pins the photo you're looking at and shows the next beside it.</li>
 <li><kbd>&larr;</kbd> and <kbd>&rarr;</kbd> change the photo on the right; the pinned one stays. Rate, flag and label as you go: the keys work on the photo on the right.</li>
 <li><kbd>Return</kbd> pins the photo on the right instead, and shows the next beside it: a quick way to find the best of a run, keeping the winner pinned.</li>
-<li><kbd>O</kbd> or <kbd>Escape</kbd> stops comparing. Zooming to 100%, cropping or the loupe stop it too.</li>
+<li>Each photo is named under it.</li>
+<li><b>At 100%:</b> press <kbd>Z</kbd> (or click the photo on the right) and both go to 100%, showing the same part of each: the same pixels when they're the same size (frames from one night), otherwise the same place across. Drag to move about, and the pinned one moves with it. Lumen reads the pinned photo at full size first, which takes a moment for a big one (it says how far it has got). <kbd>Escape</kbd> or <kbd>Z</kbd> goes back to the whole photos.</li>
+<li><kbd>O</kbd> or <kbd>Escape</kbd> stops comparing. Cropping or the loupe stop it too.</li>
 </ul>
 
 <h4>Full screen</h4>
@@ -758,6 +762,7 @@ a { color:#1f5fa8; }
 <li>Drag outside it to draw a new one.</li>
 <li><b>Adjust &rarr; Crop shape</b> on the Photo menu keeps the crop to a shape: Free, Original, Square, 3:2, 4:3 or 16:9.</li>
 <li><kbd>Return</kbd> (or the <b>Done</b> button) finishes; <kbd>Escape</kbd> puts the crop back as it was.</li>
+<li>While you crop, the crop's size and corners are shown on the photo, in the photo's own pixels: <i>1200 x 800 pixels, from 40, 60 to 1240, 860</i>.</li>
 </ul>
 <p>The <b>Grid</b> button, or <kbd>G</kbd>, lays lines over the photo: thirds, quarters or a fine grid (for straightening).</p>
 
@@ -882,7 +887,7 @@ a { color:#1f5fa8; }
 
 <h3 class="chapter" id="ch13"><span>13</span> What the camera recorded: the Info tab</h3>
 
-<p>Click the <b>Info</b> tab to see everything about the selected photo: its size, rating, flag, colour label (click a dot to change it), caption and keywords (click them to change them, <a href="#ch7">Chapter 7</a>), which version it is and its stack, file and colour space, and then everything the camera recorded (called <b>EXIF</b>): camera, lens, exposure, date, and, if the camera knew, where it was taken.</p>
+<p>Click the <b>Info</b> tab to see everything about the selected photo: its size, rating, flag, colour label (click a dot to change it), caption and keywords (click them to change them, <a href="#ch7">Chapter 7</a>), which version it is and its stack, file (click it to open the Filer window it's in) and colour space, and then everything the camera recorded (called <b>EXIF</b>): camera, lens, exposure, date, and, if the camera knew, where it was taken.</p>
 <div class="pair">
 <figure><img src="images/info-tab.png" alt="The Info tab"><figcaption>The top of the Info tab, for a raw photo from a Nikon D700: the camera, its software and the photographer's name.</figcaption></figure>
 <figure><img src="images/info-exif.png" alt="More of the Info tab"><figcaption>Further down: the exposure, as the camera recorded it.</figcaption></figure>

@@ -157,7 +157,7 @@ static void describe (void)
               ndarks > 1 ? " and the rest" : "");
   else
     snprintf (lines[2], LINE, "Darks: none. Drag dark frames, or their directory, into this window (optional).");
-  snprintf (lines[3], LINE, "Darks are taken with the lens cap on, at the lights' exposure, ISO and temperature.");
+  snprintf (lines[3], LINE, "A darks library (several exposures or temperatures): each light gets the nearest dark.");
   if (nlights >= 1)
     {
       char dir[1024];
@@ -515,23 +515,35 @@ static void stop (void)
 static void report (void)
 {
   const stack_frame *fr;
-  int n = stack_frames (job, &fr), k, line = 2, out = 0;
+  int n = stack_frames (job, &fr), k, line = 0, out = 0;
   char sum[600];
   stack_summary (job, sum, sizeof sum);
   for (k = 0; k < NLINES; k++)
     lines[k][0] = 0;
   {
-    /* The summary in two lines. */
-    size_t len = strlen (sum), cut = len;
-    if (len > WRAP)
+    /* The summary, wrapped at spaces (with a darks library it runs to
+       four lines). */
+    const char *p = sum;
+    while (*p && line < NLINES - 2)
       {
-        cut = WRAP;
-        while (cut > 0 && sum[cut] != ' ')
-          cut--;
+        size_t len = strlen (p), cut = len;
+        if (len > WRAP)
+          {
+            cut = WRAP;
+            while (cut > 0 && p[cut] != ' ')
+              cut--;
+            if (!cut)
+              cut = WRAP;
+          }
+        snprintf (lines[line++], LINE, "%.*s", (int) cut, p);
+        p += cut;
+        while (*p == ' ')
+          p++;
       }
-    snprintf (lines[0], LINE, "%.*s", (int) cut, sum);
-    snprintf (lines[1], LINE, "%s", sum + cut + (sum[cut] == ' '));
   }
+  for (k = 0; k < n; k++)
+    if (fr[k].dark[0])
+      activity_log (ACT_OTHER, "Stacking: %s with the master dark at %s", leaf_of (fr[k].path), fr[k].dark);
   for (k = 0; k < n; k++)
     if (!fr[k].used)
       {

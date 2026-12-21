@@ -544,13 +544,13 @@ static menu *build_window_menu (void)
    (the action's own submenu: loupe, crop shape, grid, presets, labels),
    which is what the rest of this file goes by. */
 enum { VM_BEFORE, VM_ZOOM, VM_LOUPE, VM_UNDO, VM_REDO, VM_RESET, VM_AUTO, VM_PICK, VM_CROP, VM_SHAPE, VM_GRID,
-       VM_PRESETS, VM_COPY, VM_PASTE, VM_LABEL, VM_TAGS, VM_COMPARE, VM_DUP, VM_NEW_ORIG, VM_EXPORT, VM_PRINT, VM_MAP, VM_BACK, VM_REMOVE, VM_ROTL, VM_ROTR, VM_FLIPH, VM_FLIPV, VM_PROOF, VM_GAMUT, VM_LEVEL, VM_COUNT };
+       VM_PRESETS, VM_COPY, VM_PASTE, VM_LABEL, VM_TAGS, VM_COMPARE, VM_DUP, VM_NEW_ORIG, VM_EXPORT, VM_PRINT, VM_MAP, VM_BACK, VM_REMOVE, VM_ROTL, VM_ROTR, VM_FLIPH, VM_FLIPV, VM_PROOF, VM_GAMUT, VM_LEVEL, VM_PIXELS, VM_COUNT };
 enum { PM_UNDO, PM_REDO, PM_AUTO, PM_CROP, PM_ROTATE, PM_PRESETS, PM_BEFORE, PM_LOUPE, PM_COPY, PM_PASTE, PM_LABEL, PM_TAGS,
        PM_EXPORT, PM_PRINT, PM_MAP, PM_VIEW, PM_ADJUST, PM_VERSIONS, PM_REMOVE, PM_COUNT };
 /* A group itself (the pointer on View, say): -100 - PM_*. */
 #define VM_GROUP(pm) (-100 - (pm))
 
-static const signed char vm_view[] = { VM_ZOOM, VM_LOUPE, VM_COMPARE, VM_PROOF, VM_GAMUT, VM_BACK, -1 };
+static const signed char vm_view[] = { VM_ZOOM, VM_LOUPE, VM_PIXELS, VM_COMPARE, VM_PROOF, VM_GAMUT, VM_BACK, -1 };
 static const signed char vm_adjust[] = { VM_PICK, VM_SHAPE, VM_GRID, VM_LEVEL, VM_RESET, -1 };
 static const signed char vm_versions[] = { VM_DUP, VM_NEW_ORIG, -1 };
 static const signed char vm_rotate[] = { VM_ROTL, VM_ROTR, VM_FLIPH, VM_FLIPV, -1 };
@@ -681,7 +681,7 @@ void menus_closed (void)
 
 static menu *build_viewer_menu (void)
 {
-  menu *m, *shape, *grid, *pre, *loupe_m, *view, *adj, *vers, *rotm;
+  menu *m, *shape, *grid, *pre, *loupe_m, *pix_m, *view, *adj, *vers, *rotm;
   int k, crop = viewer_crop_mode ();
   used = 0;
   rotm = new_menu ("Rotate", 4);
@@ -707,17 +707,24 @@ static menu *build_viewer_menu (void)
       static const char *const mags[3] = { "100%", "200%", "400%" };
       set_item (loupe_m, k, k == 2, mags[k], viewer_loupe () == (1 << k) ? MF_TICK : 0, -1, 0);
     }
-  view = new_menu ("View", 6);
+  pix_m = new_menu ("Pixel values", 3);
+  for (k = 0; k < 3 && pix_m; k++)
+    {
+      static const char *const forms[3] = { "0-255", "Per cent", "0-1, linear" };
+      set_item (pix_m, k, k == 2, forms[k], viewer_pixel_values () == k ? MF_TICK : 0, -1, 0);
+    }
+  view = new_menu ("View", 7);
   if (view)
     {
       set_item (view, 0, 0, "Zoom to 100% " SH "Z", viewer_zoomed () ? MF_TICK : 0, -1, crop);
-      set_item (view, 1, 0, "Loupe " SH "L", (viewer_loupe () ? MF_TICK : 0) | MF_DOTTED, (int) loupe_m, crop);
-      set_item (view, 2, 0, viewer_comparing () ? "Stop comparing " SH "O" : "Compare with the next " SH "O",
+      set_item (view, 1, 0, "Loupe " SH "L", viewer_loupe () ? MF_TICK : 0, (int) loupe_m, crop);
+      set_item (view, 2, 0, "Pixel values", (viewer_pixel_values () >= 0 ? MF_TICK : 0) | MF_DOTTED, (int) pix_m, 0);
+      set_item (view, 3, 0, viewer_comparing () ? "Stop comparing " SH "O" : "Compare with the next " SH "O",
                 MF_DOTTED, -1, 0);
-      set_item (view, 3, 0, "Soft proof " SH "Y", cms_proofing () ? MF_TICK : 0, -1, 0);
-      set_item (view, 4, 0, "Gamut warning", (app_prefs ()->gamut_warning ? MF_TICK : 0) | MF_DOTTED, -1,
+      set_item (view, 4, 0, "Soft proof " SH "Y", cms_proofing () ? MF_TICK : 0, -1, 0);
+      set_item (view, 5, 0, "Gamut warning", (app_prefs ()->gamut_warning ? MF_TICK : 0) | MF_DOTTED, -1,
                 !cms_has_proof ());
-      set_item (view, 5, 1, "Back to the Browser Esc", 0, -1, 0);
+      set_item (view, 6, 1, "Back to the Browser Esc", 0, -1, 0);
     }
   adj = new_menu ("Adjust", 5);
   if (adj)
@@ -1696,6 +1703,13 @@ int menus_selection (const int *choice)
       case VM_PROOF: viewer_toggle_proof (); break;
       case VM_LEVEL: viewer_auto_level (); break;
       case VM_GAMUT: viewer_toggle_gamut (); break;
+      case VM_PIXELS:
+        /* A form: that one (the one ticked: off); the item itself: on (0-255) or off. */
+        if (vchoice[1] >= 0)
+          viewer_set_pixel_values (viewer_pixel_values () == vchoice[1] ? -1 : vchoice[1]);
+        else
+          viewer_set_pixel_values (viewer_pixel_values () >= 0 ? -1 : PIX_255);
+        break;
       case VM_DUP: viewer_new_version (1); break;
       case VM_NEW_ORIG: viewer_new_version (0); break;
       case VM_EXPORT: export_after_menu = 2; break;
@@ -2093,6 +2107,7 @@ const char *menus_help (int window, int icon)
         case VM_PROOF: return "Soft proof: shows the photo as your printer and paper will print it, from the profile chosen "
                               "in Choices (Colour tab). Key: Y";
         case VM_GAMUT: return "While soft-proofing, shows in magenta the colours the printer can't reach.";
+        case VM_PIXELS: return "Shows the pixel under the pointer: where it is in the photo, its colour in the photo, and its colour now. Choose how the values are shown.";
         case VM_LEVEL: return "Sets Straighten from the photo's longest level or upright line (a horizon, a building's edge).";
         case VM_UNDO: return "Undoes the last adjustment.";
         case VM_REDO: return "Does again what was undone.";
