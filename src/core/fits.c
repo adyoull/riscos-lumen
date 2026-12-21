@@ -226,7 +226,7 @@ int fits_read_header (FILE *f, fits_hdr *h, char *err, size_t en)
               else if (!strcmp (key, "FOCALLEN")) h->focal = atof (val);
               else if (!strcmp (key, "ISOSPEED") || !strcmp (key, "ISO")) h->iso = atoi (val);
               else if (!strcmp (key, "GAIN")) h->gain = atof (val), h->has_gain = 1;
-              else if (!strcmp (key, "CCD-TEMP") || !strcmp (key, "CCD_TEMP")) h->ccdtemp = atof (val), h->has_temp = 1;
+              else if (!strcmp (key, "CCD-TEMP") || !strcmp (key, "CCD_TEMP") || !strcmp (key, "DET-TEMP")) h->ccdtemp = atof (val), h->has_temp = 1;
               else if (!strcmp (key, "STACKCNT") || !strcmp (key, "NCOMBINE")) h->stacked = atoi (val);
               else if (!strcmp (key, "DATAMIN")) h->datamin = atof (val), h->has_range |= 1;
               else if (!strcmp (key, "DATAMAX")) h->datamax = atof (val), h->has_range |= 2;

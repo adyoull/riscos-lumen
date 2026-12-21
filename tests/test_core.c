@@ -3160,6 +3160,16 @@ static void test_fits (void)
          && !strcmp (in.model, "Canon EOS 70D") && in.exposure == 30 && in.iso == 800 && in.focal == 510
          && !strcmp (in.encoding, "FITS, 16-bit integers, mono"), "fits: what the library keeps");
   fclose (f);
+  {
+    /* ZWO and Seestar cameras give the sensor's temperature as DET-TEMP. */
+    static const char *const det[] = { "DET-TEMP=                   12", NULL };
+    p (path2, "Fits/det.fits"); write_fits (path2, 16, 16, 16, 1, det, sky_fn, (ctx[0] = 16, ctx), 0, 0);
+    f = fopen (path2, "rb");
+    CHECK (f && fits_read_header (f, &h, err, sizeof err) == 0 && h.has_temp && h.ccdtemp == 12, "fits: DET-TEMP as the temperature");
+    if (f)
+      fclose (f);
+    remove (path2);
+  }
   CHECK (fits_has_extension ("a.fits") && fits_has_extension ("$.Sky.M42/FIT") && fits_has_extension ("x.fts,fff")
          && !fits_has_extension ("x.fitz"), "fits: its extensions");
   /* The stretch */
