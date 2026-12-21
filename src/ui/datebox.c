@@ -76,8 +76,10 @@ int datebox_create (void)
   ((unsigned char *) b)[36] = 3;  ((unsigned char *) b)[37] = 1;
   ((unsigned char *) b)[38] = 12;
   b[10] = 0; b[11] = -H; b[12] = W; b[13] = 0;
-  b[14] = 0x3D;
-  b[16] = 0x119;                       /* text, centred, indirected: longer than 12 */
+  b[14] = 0x13D;                       /* title: text, border, centred, filled, indirected (longer than 12) */
+  b[16] = 1;                           /* the Wimp's sprites (the option icons'). 0.0.46-0.0.48 put the title's
+                                          flags here: the Wimp looked for "opton" at &119 and Lumen died
+                                          ("UnixLib detected recursion") on Info > Taken or Location */
   b[18] = (int) title;
   b[19] = -1;
   b[20] = (int) sizeof title;

@@ -219,6 +219,13 @@ static const _kernel_oserror *wimp (int swi, int r[10])
       memcpy (&win_icon[1], &r[2], 4 * sizeof (int));
       return NULL;
     case Wimp_CreateWindow:
+      /* Every window's sprite area the Wimp's own (1): Date and place had
+         its title's flags there (&119), and the Wimp faulted looking for
+         its option icons' sprites. And a title longer than 12 characters
+         is indirected. */
+      CHECK (b[16] == 1, "Wimp_CreateWindow: the window's sprite area is the Wimp's (1)");
+      CHECK (!(b[14] & 1) || (b[14] & 0x100) || memchr ((const char *) &b[18], '\0', 12) != NULL
+             || ((const char *) &b[18])[11] < ' ', "Wimp_CreateWindow: a direct title fits in 12 bytes");
       /* Every icon's validation string well formed: an odd run of
          backslashes at its end escapes the terminator ("Wimp may have gone
          wrong" when typing, as Combine's name once did). */

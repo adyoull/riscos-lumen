@@ -194,9 +194,6 @@ void stackbox_open (void)
   int n, k;
   if (stackbox_busy ())
     {
-      int s[1];
-      s[0] = win;
-      _swix (Wimp_GetWindowState, _IN (1), s);
       app_report ("Lumen is already stacking frames. Wait for it to finish (the Activity window shows how far it has got).");
       return;
     }
