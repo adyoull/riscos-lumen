@@ -1,6 +1,6 @@
 # Lumen changelog
 
-## 0.0.49 (not released yet; test build 4, 21 Dec 2026)
+## 0.0.49 (21 Dec 2026)
 
 From Chris Terran's notes on 0.0.48:
 
@@ -16,7 +16,7 @@ From Chris Terran's notes on 0.0.48:
   still open, and couldn't be deleted until Lumen quit. Its handle is now
   closed and the file deleted. Stacking also finds a full disc before it
   starts, not at the end.
-- FITS: DET-TEMP (ZWO and Seestar cameras) read as the sensor's
+- FITS: DET-TEMP (as in the DWARF Mini's headers) read as the sensor's
   temperature, for matching darks.
 - Stacking with a darks library: darks at several exposures, gains or
   temperatures make a master each, and each light gets the nearest (from
