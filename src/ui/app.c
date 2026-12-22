@@ -890,6 +890,15 @@ int app_init (const char *library_path, const char *start_file)
   activity_init ();
   if (restored[0])
     activity_log (ACT_PROBLEM, "%s", restored);
+  {
+    int pj, pb;
+    mt_priorities (&pj, &pb);
+    if (mt_workers () > 0)
+      activity_log (ACT_OTHER, "Worker cores: %d (MWC)%s", mt_workers (),
+                    pj || pb ? ", the Viewer's work first" : "");
+    else
+      activity_log (ACT_OTHER, "No worker cores: %s", mt_why_not ());
+  }
   looks_presets_dir ();
   if (create_iconbar_icon () || browser_create () || viewer_create () || exportbox_create () || mainwin_create ()
       || plugwin_create () || choicewin_create () || activitywin_create () || printbox_create ()

@@ -1,5 +1,20 @@
 # Lumen changelog
 
+## 0.0.50 (not released yet; test build 1, 22 Dec 2026)
+
+- Built with UnixLib 5.0.3.15 (riscos-crossdev 1.17), and the plug-ins
+  LumenRaw, LumenHEIF and LumenWebP relinked with it.
+- MWC 1.17 and later: Lumen's worker threads get priorities. The Viewer's
+  band helpers run above normal (+4), and the thumbnail and export
+  workers below (-4), so with MWC 1.18 a redraw starts at once even when
+  every worker core is busy making thumbnails. With an older MWC, or none,
+  nothing changes. `Lumen$NoPriority` leaves them all at normal.
+- The worker threads are named in !Cores ("Lumen worker 1", "Lumen
+  bands 1"...). They never were: the names were asked for through a weak
+  reference, which a static link doesn't fill in.
+- The Activity window says at the start how many worker cores Lumen has,
+  and why there are none if there aren't.
+
 ## 0.0.49 (21 Dec 2026)
 
 From Chris Terran's notes on 0.0.48:

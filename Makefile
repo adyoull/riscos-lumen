@@ -11,19 +11,19 @@
 #
 # Needs riscos-crossdev (RCD_DIR) with its toolchain and devkit, and the
 # libraries from deps/build-deps.sh in DEPS (one prefix per target).
-# 0.0.46: riscos-crossdev 1.15-mwc2's toolchain with UnixLib 5.0.3.13-rc69's
-# library and headers in it (RISCOS_TOOLCHAIN; MWC, the worker cores, and
+# 0.0.50: riscos-crossdev 1.17's toolchain, with UnixLib 5.0.3.15
+# (RISCOS_TOOLCHAIN; MWC 1.17's thread priorities, the worker cores, and
 # no MWC alike), and the libraries built with rc31's headers (RCD=... OUT=...
 # TARGETS=riscos deps/build-*.sh; the types they share are the same size
-# in rc31 and rc69).
+# in rc31, rc69 and 5.0.3.15).
 RCD_DIR ?= /build/rcd-mwc
-RISCOS_TOOLCHAIN ?= /build/tc-rc69/env
+RISCOS_TOOLCHAIN ?= /build/tc-117/env
 DEPS ?= /build/lumen-deps-mwc
 include $(RCD_DIR)/riscos.mk
 .DEFAULT_GOAL := all
 
-VERSION := 0.0.49
-DATE := 21 Dec 2026
+VERSION := 0.0.50
+DATE := 22 Dec 2026
 OUT := out
 
 CORE := src/core/exif.c src/core/exifout.c src/core/dupes.c src/core/colour.c src/core/rawjob.c src/core/plugins.c src/core/prefs.c src/core/thumbgen.c src/core/fits.c src/core/sprite.c src/core/cms.c src/core/level.c src/core/astro.c src/core/stack.c src/core/combine.c src/core/layer.c src/core/tiffmeta.c src/core/recipe.c src/core/develop.c src/core/geometry.c src/core/resample.c src/core/sharpen.c src/core/denoise.c src/core/retouch.c src/core/lens.c src/core/geodata.c src/core/export.c src/core/autoadj.c src/core/styles.c src/core/presets.c src/core/naming.c src/core/xmp.c src/core/catalog.c src/core/library.c src/core/libxfer.c src/core/libcheck.c src/core/simd.c src/core/mt.c src/core/sqlite_vfs.c

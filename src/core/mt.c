@@ -6,17 +6,21 @@
    a worker (on RISC OS, core 0 waiting would hold up the very SWIs the
    worker is waiting on core 0 to run): it only looks. */
 #include <pthread.h>
+#include <sched.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include "mt.h"
 
 #ifdef __riscos
-/* UnixLib 5.0.3.13-rc9 and later (MWC). Weak: an older UnixLib still
-   links, and then there are no workers. */
+/* UnixLib 5.0.3.13-rc9 and later (MWC). Weak, for the tests' fake
+   RISC OS; in a real link they're there, in the same object as
+   pthread_create. pthread_setname_np isn't weak: a weak reference in a
+   static link doesn't pull a function out of libunixlib.a by itself, so
+   the threads' names (for !Cores) were never set. */
 int pthread_mwc_default_np (int on) __attribute__ ((weak));
 int pthread_attr_setmwc_np (pthread_attr_t *attr, int on) __attribute__ ((weak));
-int pthread_setname_np (pthread_t thread, const char *name) __attribute__ ((weak));
+int pthread_setname_np (pthread_t thread, const char *name);
 #endif
 
 #define STACK (512 * 1024)              /* libjpeg, libpng and Lumen's own: well under */
@@ -232,6 +236,46 @@ static int decide (int want)
 #endif
 }
 
+/* MWC 1.17 and later (interface level 16) run the highest priority ready
+   thread on the worker cores, and 1.18 starts one that wakes at once.
+   The band helpers work while someone waits for the Viewer, so they go
+   above normal (+4); the job workers make thumbnails and exports in the
+   background, so they go below (-4): a redraw no longer waits for a
+   slice of a thumbnail to end. UnixLib 5.0.3.15 gives the range -16..15
+   only once a worker thread exists and MWC has priorities; otherwise it
+   stays 0..0 and nothing is asked. Lumen$NoPriority leaves them all 0. */
+static int prio_jobs, prio_bands;
+
+static void set_priorities (void)
+{
+#ifdef __riscos
+  struct sched_param sp;
+  const char *v = getenv ("Lumen$NoPriority");
+  int k;
+  if ((v && *v && *v != '0') || sched_get_priority_max (SCHED_OTHER) < 4
+      || sched_get_priority_min (SCHED_OTHER) > -4)
+    return;
+  for (k = 0; k < nworkers; k++)
+    {
+      sp.sched_priority = -4;
+      if (pthread_setschedparam (threads[k], SCHED_OTHER, &sp) == 0)
+        prio_jobs = -4;
+    }
+  for (k = 0; k < nhelpers; k++)
+    {
+      sp.sched_priority = 4;
+      if (pthread_setschedparam (helpers[k], SCHED_OTHER, &sp) == 0)
+        prio_bands = 4;
+    }
+#endif
+}
+
+void mt_priorities (int *jobs, int *bands)
+{
+  *jobs = prio_jobs;
+  *bands = prio_bands;
+}
+
 int mt_start (int want)
 {
   pthread_mutexattr_t ma;
@@ -266,12 +310,11 @@ int mt_start (int want)
       if (r != 0)
         break;
 #ifdef __riscos
-      if (pthread_setname_np)
-        {
-          char name[16] = "Lumen worker 1";
-          name[13] = (char) ('1' + k);
-          pthread_setname_np (threads[k], name);
-        }
+      {
+        char name[16] = "Lumen worker 1";
+        name[13] = (char) ('1' + k);
+        pthread_setname_np (threads[k], name);
+      }
 #endif
     }
   nworkers = k;
@@ -304,15 +347,15 @@ int mt_start (int want)
       if (r != 0)
         break;
 #ifdef __riscos
-      if (pthread_setname_np)
-        {
-          char name[16] = "Lumen bands 1";
-          name[12] = (char) ('1' + k);
-          pthread_setname_np (helpers[k], name);
-        }
+      {
+        char name[16] = "Lumen bands 1";
+        name[12] = (char) ('1' + k);
+        pthread_setname_np (helpers[k], name);
+      }
 #endif
     }
   nhelpers = k;
+  set_priorities ();
   return nworkers;
 }
 

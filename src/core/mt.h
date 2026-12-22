@@ -38,6 +38,9 @@
 int mt_start (int want);
 int mt_workers (void);                 /* 0 until mt_start, or without MWC */
 const char *mt_why_not (void);         /* why there are none, for the Activity window */
+/* The workers' MWC priorities (jobs -4, band helpers +4 with MWC 1.17 or
+   later; 0 and 0 otherwise), for the Activity window. */
+void mt_priorities (int *jobs, int *bands);
 
 typedef struct mt_job mt_job;
 /* NULL if there are no workers (or no memory). */
