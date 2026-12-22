@@ -727,6 +727,39 @@ static void one_export (const char *outdir)
     }
 }
 
+/* p: the Viewer's work (as v) while every job worker is kept busy, as
+   when thumbnails are being made; with MWC 1.17+ the band helpers run at
+   +4 and the job workers at -4 (*Set Lumen$NoPriority 1 to compare). */
+static volatile unsigned busy_sink;
+
+static void busy_work (void *arg, mt_job *self)
+{
+  unsigned x = 1;
+  (void) arg;
+  while (!mt_stopping (self))
+    {
+      int k;
+      for (k = 0; k < 100000; k++)
+        x = x * 1664525u + 1013904223u;
+      busy_sink = x;
+    }
+}
+
+static void viewer_busy (int workers)
+{
+  mt_job *j[MT_MAX];
+  int k, pj, pb;
+  mt_priorities (&pj, &pb);
+  for (k = 0; k < workers && k < MT_MAX; k++)
+    j[k] = mt_run (busy_work, NULL, NULL);
+  usleep (200000);
+  printf ("p: %d job workers kept busy (priorities: jobs %d, bands %d)\n", workers, pj, pb);
+  viewer ();
+  for (k = 0; k < workers && k < MT_MAX; k++)
+    if (j[k])
+      mt_free (j[k]);
+}
+
 int main (int argc, char **argv)
 {
   fsys_dir *d;
@@ -759,6 +792,8 @@ int main (int argc, char **argv)
     viewer ();
   if (strchr (what, 'x'))
     one_export (argv[2]);
+  if (strchr (what, 'p') && w)
+    viewer_busy (w);
   if (strchr (what, 'f'))
     fits_bench (argv[2]);
   if (strchr (what, 'r'))
