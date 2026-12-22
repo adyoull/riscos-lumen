@@ -1,9 +1,10 @@
 # Lumen changelog
 
-## 0.0.50 (not released yet; test build 1, 22 Dec 2026)
+## 0.0.50 (not released yet; test build 2, 22 Dec 2026)
 
-- Built with UnixLib 5.0.3.15 (riscos-crossdev 1.17), and the plug-ins
-  LumenRaw, LumenHEIF and LumenWebP relinked with it.
+- Built with UnixLib 5.0.3.16 (riscos-crossdev 1.18), and the plug-ins
+  LumenRaw and LumenHEIF relinked with it. 5.0.3.16 fixes 5.0.3.15's
+  loss of a thread's registers when it carried on after a fault handler.
 - MWC 1.17 and later: Lumen's worker threads get priorities. The Viewer's
   band helpers run above normal (+4), and the thumbnail and export
   workers below (-4), so with MWC 1.18 a redraw starts at once even when

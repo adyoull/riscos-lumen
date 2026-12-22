@@ -1,4 +1,4 @@
-Lumen 0.0.50 (22 Dec 2026, test build 1)
+Lumen 0.0.50 (22 Dec 2026, test build 2)
 ========================================
 Copyright (c) 2026 Andrew Youll. Released under the MIT licence: see
 !Lumen.Licences.Lumen.
@@ -638,7 +638,7 @@ held up while thumbnails are being made (*Set Lumen$NoPriority 1 to
 compare). !Cores lists Lumen's threads by name: Lumen worker 1-3 and
 Lumen bands 1-3. Exports at once are kept to about 30 million pixels of
 originals between them (two 12 MP photos, one 24 MP), so memory isn't
-run out of. Lumen 0.0.50 is built with UnixLib 5.0.3.15 for this. MWC
+run out of. Lumen 0.0.50 is built with UnixLib 5.0.3.16 for this. MWC
 itself is still being tested and isn't released yet.
 
 The Viewer: a change shows the new picture over the old one (it is made

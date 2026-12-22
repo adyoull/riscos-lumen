@@ -11,13 +11,13 @@
 #
 # Needs riscos-crossdev (RCD_DIR) with its toolchain and devkit, and the
 # libraries from deps/build-deps.sh in DEPS (one prefix per target).
-# 0.0.50: riscos-crossdev 1.17's toolchain, with UnixLib 5.0.3.15
+# 0.0.50: riscos-crossdev 1.18's toolchain, with UnixLib 5.0.3.16
 # (RISCOS_TOOLCHAIN; MWC 1.17's thread priorities, the worker cores, and
 # no MWC alike), and the libraries built with rc31's headers (RCD=... OUT=...
 # TARGETS=riscos deps/build-*.sh; the types they share are the same size
 # in rc31, rc69 and 5.0.3.15).
 RCD_DIR ?= /build/rcd-mwc
-RISCOS_TOOLCHAIN ?= /build/tc-117/env
+RISCOS_TOOLCHAIN ?= /build/tc-118/env
 DEPS ?= /build/lumen-deps-mwc
 include $(RCD_DIR)/riscos.mk
 .DEFAULT_GOAL := all
