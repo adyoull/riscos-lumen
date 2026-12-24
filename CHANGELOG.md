@@ -1,5 +1,11 @@
 # Lumen changelog
 
+## 0.0.51 (not released yet; test build 1, 24 Dec 2026)
+
+- Built with UnixLib 5.0.3.17 (riscos-crossdev 1.19). Its fixes since
+  5.0.3.16 include pthread_join, mutexes left zeroed, sigsuspend, and
+  poll and select keeping time on MWC's worker cores.
+
 ## 0.0.50 (22 Dec 2026)
 
 - Built with UnixLib 5.0.3.16 (riscos-crossdev 1.18). The plug-ins are
