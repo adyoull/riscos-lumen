@@ -1249,7 +1249,7 @@ static void flatten (unsigned char *row, int w)
 /* A FITS picture: its header, the stretch for the screen, then a row at
    a time (a colour mosaic read 2 x 2 to a pixel when it's shown at half
    size or less). */
-static fits_look fits_lk = { 1, 0, 0, 0, 0 };
+static fits_look fits_lk = { 1, 0, 0, 0, 0, 0 };
 #define FITS_LINEAR_MAX (4 * 1024 * 1024)   /* pixels: bigger at full size is stretched as read */
 
 fits_look thumbgen_fits_look (const void *rv)
@@ -1263,6 +1263,7 @@ fits_look thumbgen_fits_look (const void *rv)
       k.protect = r->v[P_FITS_PROTECT] / 100.0;
       k.linked = r->v[P_FITS_LINKED] >= 0.5f;
       k.core = r->v[P_FITS_CORE] / 100.0;
+      k.gradient = r->v[P_FITS_GRADIENT] >= 0.5f;
     }
   return k;
 }
@@ -1316,6 +1317,7 @@ static int start_fits (thumbgen *t, const char *src)
       if (done < h.data || t->tee_size < h.data || fits_reader_tee (t->fits, t->tee))
         fits_tee_end (t, 0);
     }
+  fits_reader_set_gradient (t->fits, fits_lk.gradient);
   fits_reader_stats (t->fits, &t->fstats);
   t->flook = fits_lk;
   fits_reader_size (t->fits, &w, &hh);
@@ -1482,6 +1484,8 @@ int thumbgen_fits_render16 (const fits_linear *fl, const fits_look *lk, rgb16_im
 {
   fits_stretch st;
   size_t n = (size_t) fl->w * fl->h;
+  if ((lk->gradient && fl->st.has_bg) != fl->bg_on)
+    return -1;                         /* read again, with (or without) the gradient taken away */
   img->w = fl->w;
   img->h = fl->h;
   img->rgb = malloc (n * 3 * sizeof *img->rgb);
@@ -1510,6 +1514,7 @@ int thumbgen_take_fits (thumbgen *t, fits_linear *fl)
   fl->h = t->sc.th;
   fl->orientation = t->orientation;
   fl->st = t->fstats;
+  fl->bg_on = t->flook.gradient && t->fstats.has_bg;
   if (t->sc.outf)
     {
       fl->px = t->sc.outf;

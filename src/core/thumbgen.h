@@ -114,6 +114,7 @@ typedef struct
   int w, h, orientation;
   float *px;
   fits_stats st;
+  int bg_on;                  /* the sky's gradient was taken away from px (fits_look's gradient) */
 } fits_linear;
 /* Once a FITS picture is finished: hands over its linear pixels too, so
    it can be stretched again without reading the file (free with

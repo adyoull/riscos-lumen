@@ -433,6 +433,10 @@ struct fits_reader
   int stretched;
   int nch;                    /* the channels stretched on their own */
   double med[3], mad[3];      /* their median and MAD, 0-1 */
+  fits_stats bgst;            /* the sky's gradient (has_bg, bg, bg_ref, med_g, mad_g) */
+  int bg_on;                  /* taken away from the rows read (fits_reader_set_gradient) */
+  float *bgrow;               /* the gradient along a row (w), in 0-65535 or 0-1 */
+  int bgrow_y, bgrow_p, bgrow_f;   /* the row, plane and kind bgrow holds (-1 none) */
   double lo, inv;             /* physical value v: (v - lo) * inv is 0-1 */
   const unsigned char *raw;   /* one file row (in blk) */
   size_t rowlen;              /* bytes in a file row */
@@ -455,12 +459,15 @@ struct fits_reader
   int cachedf[3];
   float *planesf;
   const uint16_t *dark;       /* a master dark taken away (planes x h x w), or NULL */
+  const uint16_t *flat;       /* a master flat's gains (FITS_FLAT_ONE is 1), or NULL */
   unsigned char lut[3][65536];
   int cfa[2][2];              /* the mosaic's colours (0 R, 1 G, 2 B) at the parities of the row and column */
   /* For full-size demosaicking: the neighbours averaged for each parity and channel. */
   signed char nb[2][2][3][4][2];
   int nn[2][2][3];
 };
+
+static const float *bg_row (fits_reader *r, int plane, int y, int fl);
 
 static double sample (const fits_reader *r, const unsigned char *p)
 {
@@ -617,14 +624,28 @@ static int read_norm (fits_reader *r, int plane, int y, uint16_t *out)
         double v = (r->h.bzero + r->h.bscale * sample (r, p) - r->lo) * r->inv;
         out[x] = v != v || v <= 0 ? 0 : v >= 1 ? 65535 : (uint16_t) (v * 65535 + 0.5);
       }
-  if (r->dark)
+  if (r->dark || r->flat)
     {
       /* The master dark taken away, with a small pedestal so the noise
-         below it isn't cut off at black. */
-      const uint16_t *d = r->dark + ((size_t) plane * r->h.h + (size_t) y) * w;
+         below it isn't cut off at black; then the flat's gain. */
+      size_t o = ((size_t) plane * r->h.h + (size_t) y) * w;
+      const uint16_t *d = r->dark ? r->dark + o : NULL, *g = r->flat ? r->flat + o : NULL;
       for (x = 0; x < w; x++)
         {
-          int v = out[x] - d[x] + FITS_DARK_PEDESTAL;
+          int v = out[x] - (d ? d[x] : 0);
+          if (g)
+            v = (int) (((long long) v * g[x] + FITS_FLAT_ONE / 2) / FITS_FLAT_ONE);
+          if (d)
+            v += FITS_DARK_PEDESTAL;
+          out[x] = (uint16_t) (v < 0 ? 0 : v > 65535 ? 65535 : v);
+        }
+    }
+  if (r->bg_on)
+    {
+      const float *g = bg_row (r, plane, y, 0);
+      for (x = 0; g && x < w; x++)
+        {
+          float v = out[x] - g[x] + 0.5f;
           out[x] = (uint16_t) (v < 0 ? 0 : v > 65535 ? 65535 : v);
         }
     }
@@ -633,14 +654,25 @@ static int read_norm (fits_reader *r, int plane, int y, uint16_t *out)
 
 int fits_reader_raw_row (fits_reader *r, int plane, int y, uint16_t *out)
 {
-  const uint16_t *dark = r->dark;
-  int rc;
+  const uint16_t *dark = r->dark, *flat = r->flat;
+  int rc, bg = r->bg_on;
   if (plane < 0 || plane >= r->h.planes || y < 0 || y >= r->h.h)
     return -1;
-  r->dark = NULL;
+  r->dark = r->flat = NULL;
+  r->bg_on = 0;
   rc = read_norm (r, plane, y, out);
   r->dark = dark;
+  r->flat = flat;
+  r->bg_on = bg;
   return rc;
+}
+
+void fits_reader_set_flat (fits_reader *r, const uint16_t *gain)
+{
+  int k;
+  r->flat = gain;
+  for (k = 0; k < 3; k++)
+    r->cached[k] = r->cachedf[k] = -1;
 }
 
 void fits_reader_set_dark (fits_reader *r, const uint16_t *dark)
@@ -772,6 +804,253 @@ static void hist_stats (const uint32_t *hist, uint32_t total, double *med, doubl
   free (dev);
 }
 
+/* --- the sky's gradient --- */
+
+#define BG_GX 24                       /* cells across... */
+#define BG_GY 16                       /* ...and down, each a median of the samples in it */
+
+static void bg_terms (double u, double v, double t[FITS_BG_TERMS])
+{
+  t[0] = 1; t[1] = u; t[2] = v; t[3] = u * u; t[4] = u * v; t[5] = v * v;
+}
+
+static double bg_eval (const float *c, double u, double v)
+{
+  double t[FITS_BG_TERMS], s = 0;
+  int k;
+  bg_terms (u, v, t);
+  for (k = 0; k < FITS_BG_TERMS; k++)
+    s += c[k] * t[k];
+  return s;
+}
+
+float fits_bg_at (const fits_stats *st, int c, double x, double y, int w, int h)
+{
+  if (!st->has_bg || c < 0 || c > 2)
+    return 0;
+  return (float) (bg_eval (st->bg[c], w > 1 ? 2 * x / (w - 1) - 1 : 0, h > 1 ? 2 * y / (h - 1) - 1 : 0) - st->bg_ref[c]);
+}
+
+/* Least squares for a few unknowns: a (n x n) and b solved in place, 0 or
+   -1 if singular. */
+static int solve (double *a, double *b, int n)
+{
+  int i, j, k;
+  for (i = 0; i < n; i++)
+    {
+      int p = i;
+      for (k = i + 1; k < n; k++)
+        if (fabs (a[k * n + i]) > fabs (a[p * n + i]))
+          p = k;
+      if (fabs (a[p * n + i]) < 1e-12)
+        return -1;
+      if (p != i)
+        {
+          double t;
+          for (j = 0; j < n; j++)
+            t = a[i * n + j], a[i * n + j] = a[p * n + j], a[p * n + j] = t;
+          t = b[i], b[i] = b[p], b[p] = t;
+        }
+      for (k = i + 1; k < n; k++)
+        {
+          double m = a[k * n + i] / a[i * n + i];
+          for (j = i; j < n; j++)
+            a[k * n + j] -= m * a[i * n + j];
+          b[k] -= m * b[i];
+        }
+    }
+  for (i = n - 1; i >= 0; i--)
+    {
+      double s = b[i];
+      for (j = i + 1; j < n; j++)
+        s -= a[i * n + j] * b[j];
+      b[i] = s / a[i * n + i];
+    }
+  return 0;
+}
+
+static double median_of (double *v, size_t n)
+{
+  return n ? nth (v, n, (n - 1) / 2) : 0;
+}
+
+/* The gradient from the samples (values 0-1, each with its colour and
+   place): each cell's median (stars are too few in a cell to move it),
+   the cells much brighter than the sky's left out (a nebula, a galaxy),
+   a smooth surface fitted to the rest, and those it fits worst left out
+   again, twice. Then each colour's median and MAD without it. */
+static void bg_fit (fits_reader *r, const double *val, const unsigned char *chan, const uint16_t *sx,
+                    const uint16_t *sy, size_t n, int nch)
+{
+  fits_stats *st = &r->bgst;
+  int w = r->h.w, hh = r->h.h, c, it, cell, ncell = BG_GX * BG_GY;
+  double *cv = malloc ((n + BG_GX * BG_GY + 1) * sizeof *cv), cm[BG_GX * BG_GY], cu[BG_GX * BG_GY], cvv[BG_GX * BG_GY];
+  size_t *start = calloc ((size_t) ncell * 3 + 1, sizeof *start), *fill = calloc ((size_t) ncell * 3, sizeof *fill);
+  size_t i;
+  int ok[BG_GX * BG_GY];
+  st->has_bg = 0;
+  if (!cv || !start || !fill)
+    goto done;
+  /* The samples grouped by colour and cell (a counting sort). */
+  for (i = 0; i < n; i++)
+    {
+      int gx = sx[i] * BG_GX / (w > 0 ? w : 1), gy = sy[i] * BG_GY / (hh > 0 ? hh : 1);
+      if (gx >= BG_GX) gx = BG_GX - 1;
+      if (gy >= BG_GY) gy = BG_GY - 1;
+      start[(size_t) chan[i] * ncell + (size_t) gy * BG_GX + gx + 1]++;
+    }
+  for (i = 1; i <= (size_t) ncell * 3; i++)
+    start[i] += start[i - 1];
+  {
+    double *sorted = malloc ((n + 1) * sizeof *sorted);
+    if (!sorted)
+      goto done;
+    for (i = 0; i < n; i++)
+      {
+        int gx = sx[i] * BG_GX / (w > 0 ? w : 1), gy = sy[i] * BG_GY / (hh > 0 ? hh : 1);
+        size_t k;
+        if (gx >= BG_GX) gx = BG_GX - 1;
+        if (gy >= BG_GY) gy = BG_GY - 1;
+        k = (size_t) chan[i] * ncell + (size_t) gy * BG_GX + gx;
+        sorted[start[k] + fill[k]++] = val[i];
+      }
+    for (c = 0; c < nch; c++)
+      {
+        int nok = 0;
+        double m, d, a[FITS_BG_TERMS * FITS_BG_TERMS], b[FITS_BG_TERMS];
+        for (cell = 0; cell < ncell; cell++)
+          {
+            size_t k = (size_t) c * ncell + cell, cn = start[k + 1] - start[k];
+            ok[cell] = cn >= 8;
+            cm[cell] = ok[cell] ? median_of (sorted + start[k], cn) : 0;
+            cu[cell] = 2.0 * ((cell % BG_GX) + 0.5) / BG_GX - 1;
+            cvv[cell] = 2.0 * ((cell / BG_GX) + 0.5) / BG_GY - 1;
+            if (ok[cell])
+              cv[nok++] = cm[cell];
+          }
+        if (nok < 12)
+          {
+            free (sorted);
+            goto done;
+          }
+        /* Cells far brighter than the sky's are something in it. */
+        m = median_of (cv, (size_t) nok);
+        for (i = 0; i < (size_t) nok; i++)
+          cv[i] = 0;
+        nok = 0;
+        for (cell = 0; cell < ncell; cell++)
+          if (ok[cell])
+            cv[nok++] = fabs (cm[cell] - m);
+        d = 1.4826 * median_of (cv, (size_t) nok);
+        for (cell = 0; cell < ncell; cell++)
+          if (ok[cell] && cm[cell] > m + 3 * d + 1e-6)
+            ok[cell] = 0;
+        for (it = 0; it < 3; it++)
+          {
+            int p, q, used = 0;
+            memset (a, 0, sizeof a);
+            memset (b, 0, sizeof b);
+            for (cell = 0; cell < ncell; cell++)
+              if (ok[cell])
+                {
+                  double t[FITS_BG_TERMS];
+                  bg_terms (cu[cell], cvv[cell], t);
+                  for (p = 0; p < FITS_BG_TERMS; p++)
+                    {
+                      for (q = 0; q < FITS_BG_TERMS; q++)
+                        a[p * FITS_BG_TERMS + q] += t[p] * t[q];
+                      b[p] += t[p] * cm[cell];
+                    }
+                  used++;
+                }
+            if (used < 12 || solve (a, b, FITS_BG_TERMS))
+              {
+                free (sorted);
+                goto done;
+              }
+            for (p = 0; p < FITS_BG_TERMS; p++)
+              st->bg[c][p] = (float) b[p];
+            if (it == 2)
+              break;
+            /* The cells it fits worst left out. */
+            nok = 0;
+            for (cell = 0; cell < ncell; cell++)
+              if (ok[cell])
+                cv[nok++] = fabs (cm[cell] - bg_eval (st->bg[c], cu[cell], cvv[cell]));
+            d = 1.4826 * median_of (cv, (size_t) nok);
+            for (cell = 0; cell < ncell; cell++)
+              if (ok[cell])
+                {
+                  double res = cm[cell] - bg_eval (st->bg[c], cu[cell], cvv[cell]);
+                  if (res > 2.5 * d + 1e-7 || res < -4 * d - 1e-7)
+                    ok[cell] = 0;
+                }
+          }
+        /* The sky's level kept: the surface's median over the picture. */
+        for (cell = 0; cell < ncell; cell++)
+          cv[cell] = bg_eval (st->bg[c], cu[cell], cvv[cell]);
+        st->bg_ref[c] = (float) median_of (cv, (size_t) ncell);
+      }
+    free (sorted);
+  }
+  st->has_bg = 1;
+  /* Each colour's median and MAD with it taken away. */
+  for (c = 0; c < nch; c++)
+    {
+      size_t k = 0, j;
+      double md, dv;
+      for (i = 0; i < n; i++)
+        if (chan[i] == c)
+          {
+            double v = val[i] - fits_bg_at (st, c, sx[i], sy[i], w, hh);
+            cv[k++] = v < 0 ? 0 : v > 1 ? 1 : v;
+          }
+      md = median_of (cv, k);
+      for (j = 0; j < k; j++)
+        cv[j] = fabs (cv[j] - md);
+      dv = median_of (cv, k);
+      st->med_g[c] = md;
+      st->mad_g[c] = dv > 0 ? dv : r->mad[c];
+    }
+done:
+  free (cv);
+  free (start);
+  free (fill);
+}
+
+void fits_reader_set_gradient (fits_reader *r, int on)
+{
+  int k;
+  on = on && r->bgst.has_bg;
+  if (on == r->bg_on)
+    return;
+  r->bg_on = on;
+  r->bgrow_y = -1;
+  for (k = 0; k < 3; k++)
+    r->cached[k] = r->cachedf[k] = -1; /* rows read before are without it */
+}
+
+/* The gradient along display row y of plane p, scaled (65535 for
+   read_norm, 1 for read_normf): bgrow[x]. For a mosaic each pixel's own
+   colour's. */
+static const float *bg_row (fits_reader *r, int plane, int y, int fl)
+{
+  int x, w = r->h.w;
+  if (!r->bgrow && !(r->bgrow = malloc ((size_t) w * sizeof *r->bgrow)))
+    return NULL;
+  if (r->bgrow_y == y && r->bgrow_p == plane && r->bgrow_f == fl)
+    return r->bgrow;
+  for (x = 0; x < w; x++)
+    {
+      int c = r->h.planes == 3 ? plane : r->h.bayer[0] ? r->cfa[y & 1][x & 1] : 0;
+      r->bgrow[x] = fits_bg_at (&r->bgst, c, x, y, w, r->h.h) * (fl ? 1.0f : 65535.0f);
+    }
+  r->bgrow_y = y;
+  r->bgrow_p = plane;
+  r->bgrow_f = fl;
+  return r->bgrow;
+}
+
 /* Samples the picture: its range (for floating point and 32-bit data),
    then each channel's median and MAD, and the stretch made from them. */
 static int measure (fits_reader *r, char *err, size_t en)
@@ -787,6 +1066,7 @@ static int measure (fits_reader *r, char *err, size_t en)
   size_t cap;
   double *vals;
   unsigned char *chan;
+  uint16_t *sx, *sy;          /* each sample's place (display coordinates) */
   uint32_t *hist, tot[3] = { 0, 0, 0 };
   size_t n = 0, i;
   double mn = HUGE_VAL, mx = -HUGE_VAL, med[3], mad[3], c0[3], m[3];
@@ -798,10 +1078,12 @@ static int measure (fits_reader *r, char *err, size_t en)
   cap = ((size_t) band * nb + 2) * ((size_t) h->w / step_x + 2) * 2 * (h->planes == 3 ? 3 : 1);
   vals = malloc (cap * sizeof *vals);
   chan = malloc (cap);
+  sx = malloc (cap * sizeof *sx);
+  sy = malloc (cap * sizeof *sy);
   hist = calloc ((size_t) nch * 65536, sizeof *hist);
-  if (!vals || !chan || !hist)
+  if (!vals || !chan || !hist || !sx || !sy)
     {
-      free (vals); free (chan); free (hist);
+      free (vals); free (chan); free (hist); free (sx); free (sy);
       snprintf (err, en, "Not enough memory to read this FITS picture");
       return -1;
     }
@@ -831,6 +1113,8 @@ static int measure (fits_reader *r, char *err, size_t en)
                     if (v != v)
                       continue;
                     vals[n] = v;
+                    sx[n] = (uint16_t) (xx < 65535 ? xx : 65535);
+                    sy[n] = (uint16_t) (yy < 65535 ? yy : 65535);
                     chan[n++] = (unsigned char) (h->planes == 3 ? p : h->bayer[0] ? r->cfa[yy & 1][xx & 1] : 0);
                     if (v < mn) mn = v;
                     if (v > mx) mx = v;
@@ -840,7 +1124,7 @@ static int measure (fits_reader *r, char *err, size_t en)
       }
   if (!n)
     {
-      free (vals); free (chan); free (hist);
+      free (vals); free (chan); free (hist); free (sx); free (sy);
       snprintf (err, en, "This FITS picture's data can't be read");
       return -1;
     }
@@ -921,8 +1205,21 @@ static int measure (fits_reader *r, char *err, size_t en)
       }
     free (cv);
   }
+  /* The sky's gradient, fitted to the same samples (0-1 of the range). */
+  r->nch = nch;
+  for (c = 0; c < nch; c++)
+    r->med[c] = med[c], r->mad[c] = mad[c];
+  for (i = 0; i < n; i++)
+    {
+      double v = (vals[i] - r->lo) * r->inv;
+      vals[i] = v < 0 ? 0 : v > 1 ? 1 : v;
+    }
+  bg_fit (r, vals, chan, sx, sy, n, nch);
+  r->bgrow_y = -1;
   free (vals);
   free (chan);
+  free (sx);
+  free (sy);
   free (hist);
   /* Each colour stretched on its own, so the sky comes out grey: a
      camera's colours (a DSLR's are mostly green) or a stack's not yet
@@ -955,16 +1252,21 @@ static int measure (fits_reader *r, char *err, size_t en)
 
 fits_look fits_look_default (void)
 {
-  fits_look k = { 1, 0, 0, 0, 0 };
+  fits_look k = { 1, 0, 0, 0, 0, 0 };
   return k;
 }
 
 typedef struct { int asinh; double c0, m, med, imadn, ibeta, lo, inorm; } chan_curve;
 
 /* Each channel's curve. 1 if it is stretched. */
-static int stretch_setup (const fits_stats *st, const fits_look *lk, chan_curve cc[3])
+static int stretch_setup (const fits_stats *st0, const fits_look *lk, chan_curve cc[3])
 {
-  int c, stretch = 1, n = st->nch < 3 ? st->nch : 3;
+  fits_stats eff = *st0;
+  const fits_stats *st = &eff;
+  int c, stretch = 1, n = st0->nch < 3 ? st0->nch : 3;
+  if (lk->gradient && st0->has_bg)
+    for (c = 0; c < n; c++)
+      eff.med[c] = st0->med_g[c], eff.mad[c] = st0->mad_g[c];   /* the sky without its gradient */
   double mean_mad = 0, amount = lk->amount < 0 ? 0 : lk->amount > 1 ? 1 : lk->amount;
   double protect = lk->protect < 0 ? 0 : lk->protect > 2 ? 2 : lk->protect;   /* (above 1: Core's own, fits_core16) */
   double black = lk->black < -1 ? -1 : lk->black > 1 ? 1 : lk->black;
@@ -1349,6 +1651,11 @@ void fits_reader_stats (const fits_reader *r, fits_stats *st)
   st->nch = r->nch;
   for (c = 0; c < r->nch && c < 3; c++)
     st->med[c] = r->med[c], st->mad[c] = r->mad[c];
+  st->has_bg = r->bgst.has_bg;
+  memcpy (st->bg, r->bgst.bg, sizeof st->bg);
+  memcpy (st->bg_ref, r->bgst.bg_ref, sizeof st->bg_ref);
+  memcpy (st->med_g, r->bgst.med_g, sizeof st->med_g);
+  memcpy (st->mad_g, r->bgst.mad_g, sizeof st->mad_g);
 }
 
 long fits_reader_reads (const fits_reader *r)
@@ -1586,12 +1893,26 @@ static int read_normf (fits_reader *r, int plane, int y, float *out)
         double v = (r->h.bzero + r->h.bscale * sample (r, p) - r->lo) * r->inv;
         out[x] = v != v || v <= 0 ? 0 : v >= 1 ? 1 : (float) v;
       }
-  if (r->dark)
+  if (r->dark || r->flat)
     {
-      const uint16_t *d = r->dark + ((size_t) plane * r->h.h + (size_t) y) * w;
+      size_t o = ((size_t) plane * r->h.h + (size_t) y) * w;
+      const uint16_t *d = r->dark ? r->dark + o : NULL, *g = r->flat ? r->flat + o : NULL;
       for (x = 0; x < w; x++)
         {
-          float v = out[x] - (d[x] - FITS_DARK_PEDESTAL) * (1.0f / 65535);
+          float v = out[x] - (d ? d[x] * (1.0f / 65535) : 0);
+          if (g)
+            v *= g[x] * (1.0f / FITS_FLAT_ONE);
+          if (d)
+            v += FITS_DARK_PEDESTAL * (1.0f / 65535);
+          out[x] = v < 0 ? 0 : v > 1 ? 1 : v;
+        }
+    }
+  if (r->bg_on)
+    {
+      const float *g = bg_row (r, plane, y, 1);
+      for (x = 0; g && x < w; x++)
+        {
+          float v = out[x] - g[x];
           out[x] = v < 0 ? 0 : v > 1 ? 1 : v;
         }
     }
@@ -1733,6 +2054,7 @@ void fits_reader_free (fits_reader *r)
   for (k = 0; k < 3; k++)
     free (r->cache[k]), free (r->cachef[k]);
   free (r->planesf);
+  free (r->bgrow);
   free (r->planes);
   free (r->row3);
   free (r);

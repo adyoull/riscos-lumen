@@ -21,6 +21,7 @@
 #include "../src/core/geometry.h"
 #include "../src/core/sharpen.h"
 #include "../src/core/denoise.h"
+#include "../src/core/stack.h"
 #include <jpeglib.h>
 
 #define MAXF 64
@@ -586,7 +587,7 @@ static void fits_one (const char *path, const char *outdir, int k)
       t[pass][0] = now_s () - t0;
       /* the stretch changed: made again, to linear, the half-size copy, the H&S map */
       t0 = now_s ();
-      { fits_look lk_ = { 1.4, 0.1, 0, 0, 0 }; thumbgen_fits_render16 (&fl, &lk_, &img); }
+      { fits_look lk_ = { 1.4, 0.1, 0, 0, 0, 0 }; thumbgen_fits_render16 (&fl, &lk_, &img); }
       w = img.w; h = img.h; hw = w / 2; hh = h / 2;
       lin = malloc ((size_t) w * h * 6);
       hl = malloc ((size_t) hw * hh * 6);
@@ -760,6 +761,50 @@ static void viewer_busy (int workers)
       mt_free (j[k]);
 }
 
+/* s: the directory's frames stacked (names starting Light, Dark, Flat,
+   Bias), on core 0 alone and then shared out across the cores. */
+static unsigned stk_clock (void)
+{
+  return (unsigned) (now_s () * 100);
+}
+
+static void stack_bench (const char *outdir)
+{
+  const char *l[MAXF], *d[MAXF], *fl[MAXF], *b[MAXF];
+  int nl = 0, nd = 0, nf = 0, nb = 0, k, pass;
+  for (k = 0; k < nfiles; k++)
+    {
+      const char *leaf = fsys_leaf (files[k]);
+      if (!strncmp (leaf, "Light", 5)) l[nl++] = files[k];
+      else if (!strncmp (leaf, "Dark", 4)) d[nd++] = files[k];
+      else if (!strncmp (leaf, "Flat", 4)) fl[nf++] = files[k];
+      else if (!strncmp (leaf, "Bias", 4)) b[nb++] = files[k];
+    }
+  printf ("s: %d lights, %d darks, %d flats, %d bias\n", nl, nd, nf, nb);
+  for (pass = 0; pass < 2; pass++)
+    {
+      char out[1100], err[600], sum[800];
+      stack_job *j;
+      double t0;
+      int r;
+      fsys_join (out, sizeof out, outdir, pass ? "StackMT" : "Stack0");
+      mt_bands_switch (pass);
+      t0 = now_s ();
+      j = stack_start_ex (l, nl, d, nd, fl, nf, b, nb, out, "mtbench", err, sizeof err);
+      if (!j)
+        {
+          printf ("s: %s\n", err);
+          return;
+        }
+      while ((r = stack_step (j, stk_clock, stk_clock () + 50)) == 0)
+        ;
+      stack_summary (j, sum, sizeof sum);
+      printf ("s: %s: %.2f s: %s\n", pass ? "shared out" : "core 0 alone", now_s () - t0, r == 1 ? sum : stack_error (j));
+      stack_free (j);
+    }
+  mt_bands_switch (1);
+}
+
 int main (int argc, char **argv)
 {
   fsys_dir *d;
@@ -796,6 +841,8 @@ int main (int argc, char **argv)
     viewer_busy (w);
   if (strchr (what, 'f'))
     fits_bench (argv[2]);
+  if (strchr (what, 's'))
+    stack_bench (argv[2]);
   if (strchr (what, 'r'))
     {
       reads (0);

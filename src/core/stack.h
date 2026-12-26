@@ -4,6 +4,11 @@
 /* stack: stacking frames of the night sky into one picture, a little at
    a time so the desktop goes on working.
 
+   0. Bias and flats (if given): a master bias, each pixel the median of
+      the bias frames; a master flat, each pixel the median of the flats
+      (less the bias, each brought to the same level first), kept as
+      each pixel's gain. Every light read has its dark taken away (or the
+      bias, without darks), then is multiplied by the flat's gain.
    1. Darks: a master dark, each pixel the median of the dark frames'
       (taken with the lens cap on, at the same exposure, ISO and
       temperature as the lights), taken from every light before
@@ -18,7 +23,8 @@
    3. Lining up: the light with the most stars is the reference; every
       other is matched to it (astro.h). One that can't be is left out,
       and the report says why.
-   4. Stacking: a band of rows at a time. Each light is read in full
+   4. Stacking: a band of rows at a time, the rows shared out across
+      the cores (MWC: mt.h). Each light is read in full
       colour (demosaicked), moved onto the reference, and its sky brought
       to the reference's level (so a brightening sky doesn't count as a
       difference); each pixel is then the average of the lights' values
@@ -53,6 +59,13 @@ typedef struct stack_job stack_job;
    can't be stacked (not FITS, sizes differ, fewer than two...). */
 stack_job *stack_start (const char *const *lights, int nlights, const char *const *darks, int ndarks, const char *out,
                         const char *creator, char *err, size_t errlen);
+/* The same with flats (the telescope pointed at an even light: they
+   even out vignetting and dust shadows) and bias frames (the shortest
+   exposure, the cap on: the sensor's offset, taken from the flats, and
+   from the lights when there are no darks). Either may be none. */
+stack_job *stack_start_ex (const char *const *lights, int nlights, const char *const *darks, int ndarks,
+                           const char *const *flats, int nflats, const char *const *bias, int nbias,
+                           const char *out, const char *creator, char *err, size_t errlen);
 /* Works until now() reaches deadline. 0: more to do; 1: finished, the
    file written; -1: failed (stack_error says why; nothing is left
    behind). */

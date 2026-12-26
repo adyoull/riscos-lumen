@@ -3967,6 +3967,40 @@ int main (int argc, char **argv)
     snprintf (dark, sizeof dark, "%s/Dark1.fits", work);
     stackbox_drop (dark);
     CHECK (strstr (stackbox_line (2), "Darks: 1 frame") != NULL, "a dark dropped in");
+    {
+      /* Flats and bias: sorted by name, the others as the radio buttons say. */
+      char other[700], flat[700], bias[700], buf[4096];
+      const char *dst[3];
+      size_t got;
+      int c;
+      snprintf (other, sizeof other, "%s/Other1.fits", work);
+      snprintf (flat, sizeof flat, "%s/Flat_7.fits", work);
+      snprintf (bias, sizeof bias, "%s/Offset_3.fits", work);
+      dst[0] = other; dst[1] = flat; dst[2] = bias;
+      for (c = 0; c < 3; c++)
+        {
+          FILE *in = fopen (dark, "rb"), *o = fopen (dst[c], "wb");
+          while (in && o && (got = fread (buf, 1, sizeof buf, in)) > 0)
+            fwrite (buf, 1, got, o);
+          if (in) fclose (in);
+          if (o) fclose (o);
+        }
+      CHECK (strstr (stackbox_line (3), "Flats: none") && strstr (stackbox_line (4), "Bias: none"), "no flats or bias yet");
+      stackbox_drop (flat);
+      stackbox_drop (bias);
+      stackbox_set_drop_as (1);
+      stackbox_drop (other);
+      CHECK (strstr (stackbox_line (2), "Darks: 1 frame") && strstr (stackbox_line (3), "Flats: 2 frames")
+             && strstr (stackbox_line (4), "Bias: 1 frame"), "flats and bias sorted by name, the other as chosen");
+      stackbox_set_drop_as (0);
+      memset (b, 0, sizeof b);
+      b[2] = Button_Select; b[3] = STACKW; b[4] = 9;
+      app_event (Mouse_Click, b, 0);
+      CHECK (strstr (stackbox_line (2), "Darks: none") && strstr (stackbox_line (3), "Flats: none"), "Clear dropped: all gone");
+      stackbox_drop (dark);
+      for (c = 0; c < 3; c++)
+        remove (dst[c]);
+    }
     memset (b, 0, sizeof b);
     b[2] = Button_Select; b[3] = STACKW; b[4] = 11;
     app_event (Mouse_Click, b, 0);

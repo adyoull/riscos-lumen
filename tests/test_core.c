@@ -2554,6 +2554,21 @@ static double sky_fn (int x, int y, int plane, void *ctx)
   return 1000 + fits_noise (x, yy);
 }
 
+/* A sky brighter to the right and towards the top and bottom (light
+   pollution), a few stars, and a faint nebula at (400, 150) as shown
+   (bottom-up file). 600 x 400. */
+static double gradient_fn (int x, int y, int plane, void *ctx)
+{
+  int h = *(int *) ctx, yy = h - 1 - y;
+  double u = 2.0 * x / 599 - 1, v = 2.0 * yy / 399 - 1, s = 5000 + 3000 * u + 1500 * v * v;
+  double dx = x - 400, dy = yy - 150;
+  (void) plane;
+  s += 4000 * exp (-(dx * dx + dy * dy) / (2 * 40.0 * 40.0));
+  if ((x % 97) == 13 && (yy % 83) == 29)
+    s += 30000;                        /* a star */
+  return s + fits_noise (x, yy) % 200;
+}
+
 /* A colour mosaic (RGGB from the top left as shown, bottom-up file): a
    grey sky, and an 8 x 8 block at the top left where only the red
    sites are bright. */
@@ -3161,11 +3176,58 @@ static void test_fits (void)
          && !strcmp (in.encoding, "FITS, 16-bit integers, mono"), "fits: what the library keeps");
   fclose (f);
   {
-    /* ZWO and Seestar cameras give the sensor's temperature as DET-TEMP. */
+    /* A DWARF Mini gives the sensor's temperature as DET-TEMP. */
     static const char *const det[] = { "DET-TEMP=                   12", NULL };
     p (path2, "Fits/det.fits"); write_fits (path2, 16, 16, 16, 1, det, sky_fn, (ctx[0] = 16, ctx), 0, 0);
     f = fopen (path2, "rb");
     CHECK (f && fits_read_header (f, &h, err, sizeof err) == 0 && h.has_temp && h.ccdtemp == 12, "fits: DET-TEMP as the temperature");
+    if (f)
+      fclose (f);
+    remove (path2);
+  }
+  {
+    /* Sky gradient: fitted, taken away from the rows, the nebula kept. */
+    fits_reader *gr;
+    fits_stats gs;
+    float row[600 * 3];
+    p (path2, "Fits/grad.fits"); write_fits (path2, 16, 600, 400, 1, NULL, gradient_fn, (ctx[0] = 400, ctx), 0, 0);
+    f = fopen (path2, "rb");
+    gr = f && fits_read_header (f, &h, err, sizeof err) == 0 ? fits_reader_open (f, &h, 0, err, sizeof err) : NULL;
+    CHECK (gr != NULL, "fits gradient: opened");
+    if (gr)
+      {
+        double lo, hi, scale, left, right, before, neb, around;
+        int x;
+        fits_reader_range (gr, &lo, &hi);
+        scale = 65535.0 * (hi - lo) / 65536.0;   /* the data's units in one of the reader's 0-1 */
+        fits_reader_stats (gr, &gs);
+        {
+          double across = (fits_bg_at (&gs, 0, 599, 200, 600, 400) - fits_bg_at (&gs, 0, 0, 200, 600, 400)) * (hi - lo);
+          printf ("test_core: gradient fitted %g across (6000 put in)\n", across);
+          CHECK (gs.has_bg && fabs (across - 6000) < 600, "fits gradient: left to right fitted");
+        }
+        fits_reader_row_linear (gr, 300, row);
+        before = (row[3 * 590] - row[3 * 10]) * (hi - lo);
+        fits_reader_set_gradient (gr, 1);
+        fits_reader_row_linear (gr, 300, row);
+        left = right = 0;
+        for (x = 0; x < 20; x++)
+          left += row[3 * (5 + x)], right += row[3 * (575 + x)];
+        printf ("test_core: gradient across a row %g before, %g after\n", before, (right - left) / 20 * (hi - lo));
+        CHECK (before > 5000 && fabs (right - left) / 20 * (hi - lo) < 300, "fits gradient: the row level across");
+        fits_reader_row_linear (gr, 150, row);
+        neb = row[3 * 400] * (hi - lo);
+        around = 0;
+        for (x = 0; x < 10; x++)
+          around += row[3 * (250 + x)];
+        around = around / 10 * (hi - lo);
+        printf ("test_core: gradient: the nebula %g above the sky\n", neb - around);
+        CHECK (neb - around > 3000, "fits gradient: the nebula kept");
+        fits_reader_stats (gr, &gs);
+        CHECK (gs.mad_g[0] < gs.mad[0], "fits gradient: the sky's spread less without it");
+        (void) scale;
+        fits_reader_free (gr);
+      }
     if (f)
       fclose (f);
     remove (path2);
@@ -3304,12 +3366,12 @@ static void test_fits (void)
     moon_full = b.rgb ? b.rgb[(24 * 64 + 32) * 3] : -1;
     sky_full = b.rgb ? b.rgb[(2 * 64 + 2) * 3] : -1;
     free (b.rgb);
-    { fits_look lk_ = { 10 / 100.0, 0 / 100.0, 0, 0, 0 }; thumbgen_set_fits_look (&lk_); }
+    { fits_look lk_ = { 10 / 100.0, 0 / 100.0, 0, 0, 0, 0 }; thumbgen_set_fits_look (&lk_); }
     fits_decode (path2, 1 << 30, &b, err, sizeof err);
     moon_less = b.rgb ? b.rgb[(24 * 64 + 32) * 3] : -1;
     sky_less = b.rgb ? b.rgb[(2 * 64 + 2) * 3] : -1;
     free (b.rgb);
-    { fits_look lk_ = { 100 / 100.0, 100 / 100.0, 0, 0, 0 }; thumbgen_set_fits_look (&lk_); }
+    { fits_look lk_ = { 100 / 100.0, 100 / 100.0, 0, 0, 0, 0 }; thumbgen_set_fits_look (&lk_); }
     fits_decode (path2, 1 << 30, &b, err, sizeof err);
     sky_dark = b.rgb ? b.rgb[(2 * 64 + 2) * 3] : -1;
     free (b.rgb);
@@ -3360,10 +3422,10 @@ static void test_fits (void)
     {
       /* Stretched again from the linear picture held: as if read so. */
       thumbgen *tg2;
-      fits_linear fl = { 0, 0, 0, NULL, { 0, { 0 }, { 0 } } };
+      fits_linear fl; memset (&fl, 0, sizeof fl);
       rgb_image direct = { 0, 0, NULL }, again = { 0, 0, NULL }, first = { 0, 0, NULL };
       int r2;
-      { fits_look lk_ = { 40 / 100.0, 30 / 100.0, 0, 0, 0 }; thumbgen_set_fits_look (&lk_); }
+      { fits_look lk_ = { 40 / 100.0, 30 / 100.0, 0, 0, 0, 0 }; thumbgen_set_fits_look (&lk_); }
       tg2 = thumbgen_start (path2, NULL, 300, 6, err, sizeof err);
       thumbgen_set_fits_look (NULL);
       while (tg2 && (r2 = thumbgen_step (tg2, 64)) == 0)
@@ -3377,7 +3439,7 @@ static void test_fits (void)
       CHECK (tg2 && thumbgen_take (tg2, &first) == 0 && thumbgen_take_fits (tg2, &fl) == 0 && fl.px && fl.w == 300
              && fl.h == 90, "fits: the linear picture handed over with the stretched one");
       thumbgen_free (tg2);
-      CHECK (fl.px && thumbgen_fits_render (&fl, &(fits_look) { 0.4, 0.3, 0, 0, 0 }, &again) == 0 && direct.rgb && again.w == direct.w
+      CHECK (fl.px && thumbgen_fits_render (&fl, &(fits_look) { 0.4, 0.3, 0, 0, 0, 0 }, &again) == 0 && direct.rgb && again.w == direct.w
              && again.h == direct.h && direct.w == 90 && !memcmp (again.rgb, direct.rgb, (size_t) direct.w * direct.h * 3),
              "fits: stretched again from what was read, turned, the same as read with that stretch");
       CHECK (first.rgb && again.rgb && memcmp (again.rgb, first.rgb, (size_t) first.w * first.h * 3),
@@ -3986,6 +4048,158 @@ static void stack_dark (unsigned seed)
       stack_img[(size_t) y * SW + x] = (float) (2048 + 300.0 * y / SH + 40 * agauss ());
   for (k = 0; k < 60; k++)
     stack_img[(size_t) (13 + (k * 37) % (SH - 26)) * SW + 11 + (k * 53) % (SW - 22)] += 30000;
+}
+
+/* Bias and flats: the lights darker towards the corners (vignetting) and
+   in a dust shadow, on a black level of 2048; flats of an even light seen
+   through the same optics, at different brightnesses; bias frames of the
+   black level alone. */
+static double vignette (int x, int y)
+{
+  double dx = x - SW / 2, dy = y - SH / 2, r2 = (dx * dx + dy * dy) / ((SW / 2.0) * (SW / 2.0) + (SH / 2.0) * (SH / 2.0));
+  double v = 1 - 0.4 * r2, ddx = x - 250, ddy = y - 80;
+  if (ddx * ddx + ddy * ddy < 15 * 15)
+    v *= 0.7;                          /* a dust shadow */
+  return v;
+}
+
+static void flat_light (const truth *st, int n, const astro_xform *t, unsigned seed)
+{
+  int x, y, k;
+  arng = 777ull + seed * 7919ull;
+  for (y = 0; y < SH; y++)
+    for (x = 0; x < SW; x++)
+      {
+        int red = !(y & 1) && !(x & 1), blue = (y & 1) && (x & 1);
+        stack_img[(size_t) y * SW + x] = (float) (3000 * (red ? 0.6 : blue ? 0.7 : 1.0));
+      }
+  for (k = 0; k < n; k++)
+    {
+      double fx, fy;
+      int x0, y0;
+      astro_apply (t, st[k].x, st[k].y, &fx, &fy);
+      x0 = (int) fx; y0 = (int) fy;
+      for (y = y0 - 6; y <= y0 + 6; y++)
+        for (x = x0 - 6; x <= x0 + 6; x++)
+          if (x >= 0 && y >= 0 && x < SW && y < SH)
+            {
+              double dx = x - fx, dy = y - fy;
+              stack_img[(size_t) y * SW + x] += (float) (st[k].f * exp (-(dx * dx + dy * dy) / (2 * 1.6 * 1.6)));
+            }
+    }
+  for (y = 0; y < SH; y++)
+    for (x = 0; x < SW; x++)
+      stack_img[(size_t) y * SW + x] = (float) (stack_img[(size_t) y * SW + x] * vignette (x, y) + 2048 + 30 * agauss ());
+}
+
+/* The median of the green sites in a patch of a stacked RGB result. */
+static double patch_level (fits_reader *r, int x0, int y0, int size)
+{
+  float *row = malloc ((size_t) SW * 3 * sizeof *row), v[400];
+  int x, y, n = 0;
+  for (y = y0; y < y0 + size; y++)
+    if (!fits_reader_row_linear (r, y, row))
+      for (x = x0; x < x0 + size && n < 400; x++)
+        v[n++] = row[3 * x + 1];
+  free (row);
+  qsort (v, (size_t) n, sizeof *v, cmp_float_t);
+  return n ? v[n / 2] : 0;
+}
+
+static void test_stack_flats (void)
+{
+  static const char *const rggb[] = { "BAYERPAT= 'RGGB'", "ROWORDER= 'BOTTOM-UP'", "EXPTIME =                 60.0", NULL };
+  truth st[60];
+  char lights[4][1024], flats[5][1024], bias[5][1024], out[1024], out2[1024], err[400], what[600];
+  const char *lp[4], *fp[5], *bp[5];
+  int k, x, y, r, guard;
+  double ratio[2] = { 0, 0 }, dust[2] = { 0, 0 };
+  stack_img = malloc ((size_t) SW * SH * sizeof *stack_img);
+  arng = 5151;
+  for (k = 0; k < 60; k++)
+    {
+      st[k].x = 20 + aurand () * (SW - 40);
+      st[k].y = 20 + aurand () * (SH - 40);
+      st[k].f = 3000 + 20000 * pow (aurand (), 2);
+    }
+  for (k = 0; k < 4; k++)
+    {
+      astro_xform t;
+      t.a = 1; t.b = 0; t.tx = 1.3 * k; t.ty = -0.9 * k;
+      flat_light (st, 60, &t, (unsigned) k);
+      snprintf (lights[k], sizeof lights[k], "%s/Stack/FLight_%d.fits", work, k + 1);
+      write_fits (lights[k], 16, SW, SH, 1, rggb, stack_fn, NULL, 0, 0);
+      lp[k] = lights[k];
+    }
+  for (k = 0; k < 5; k++)
+    {
+      double level = 20000 * (0.85 + 0.075 * k);   /* each flat a little brighter */
+      arng = 31337ull + (unsigned) k * 104729ull;
+      for (y = 0; y < SH; y++)
+        for (x = 0; x < SW; x++)
+          {
+            int red = !(y & 1) && !(x & 1), blue = (y & 1) && (x & 1);
+            stack_img[(size_t) y * SW + x] = (float) (level * (red ? 0.6 : blue ? 0.7 : 1.0) * vignette (x, y) + 2048 + 60 * agauss ());
+          }
+      snprintf (flats[k], sizeof flats[k], "%s/Stack/Flat_%d.fits", work, k + 1);
+      write_fits (flats[k], 16, SW, SH, 1, rggb, stack_fn, NULL, 0, 0);
+      fp[k] = flats[k];
+      for (y = 0; y < SH; y++)
+        for (x = 0; x < SW; x++)
+          stack_img[(size_t) y * SW + x] = (float) (2048 + 30 * agauss ());
+      snprintf (bias[k], sizeof bias[k], "%s/Stack/Bias_%d.fits", work, k + 1);
+      write_fits (bias[k], 16, SW, SH, 1, rggb, stack_fn, NULL, 0, 0);
+      bp[k] = bias[k];
+    }
+  snprintf (out, sizeof out, "%s/Stack/Flat-stacked.fits", work);
+  snprintf (out2, sizeof out2, "%s/Stack/Unflat-stacked.fits", work);
+  for (k = 0; k < 2; k++)
+    {
+      stack_job *j = k ? stack_start_ex (lp, 4, NULL, 0, NULL, 0, NULL, 0, out2, "Lumen test", err, sizeof err)
+                       : stack_start_ex (lp, 4, NULL, 0, fp, 5, bp, 5, out, "Lumen test", err, sizeof err);
+      FILE *f;
+      fits_hdr h;
+      fits_reader *rd;
+      guard = 0;
+      CHECK (j != NULL, "stack flats: started");
+      if (!j)
+        {
+          fprintf (stderr, "stack flats: %s\n", err);
+          return;
+        }
+      while ((r = stack_step (j, stack_now, stack_clock + 5)) == 0 && guard++ < 1000000)
+        ;
+      CHECK (r == 1, "stack flats: finished");
+      if (r != 1)
+        fprintf (stderr, "stack flats: %s\n", stack_error (j));
+      stack_summary (j, what, sizeof what);
+      if (!k)
+        CHECK (strstr (what, "master bias from 5 frames") && strstr (what, "master flat from 5 flats"), "stack flats: the summary says so");
+      stack_free (j);
+      f = fopen (k ? out2 : out, "rb");
+      rd = f && fits_read_header (f, &h, err, sizeof err) == 0 ? fits_reader_open (f, &h, 0, err, sizeof err) : NULL;
+      if (rd)
+        {
+          double centre = patch_level (rd, SW / 2 - 10, SH / 2 - 10, 20), corner = patch_level (rd, 24, 24, 16);
+          double spot = patch_level (rd, 245, 75, 10), beside = patch_level (rd, 280, 75, 10);
+          ratio[k] = corner / centre;
+          dust[k] = spot / beside;
+          fits_reader_free (rd);
+        }
+      if (f)
+        fclose (f);
+    }
+  printf ("test_core: stack flats: corner/centre %.3f with flats, %.3f without; dust %.3f with, %.3f without\n",
+          ratio[0], ratio[1], dust[0], dust[1]);
+  CHECK (fabs (ratio[0] - 1) < 0.04 && ratio[1] < 0.9, "stack flats: vignetting evened out");
+  CHECK (fabs (dust[0] - 1) < 0.05 && dust[1] < 0.9, "stack flats: the dust shadow gone");
+  {
+    const char *odd[] = { out };
+    CHECK (!stack_start_ex (lp, 4, NULL, 0, odd, 1, NULL, 0, out2, "t", err, sizeof err) && strstr (err, "flat"),
+           "stack flats: a flat of another kind refused, saying so");
+  }
+  free (stack_img);
+  stack_img = NULL;
 }
 
 static void test_stack (void)
@@ -6231,6 +6445,7 @@ int main (int argc, char **argv)
   test_level ();
   test_align ();
   test_stack ();
+  test_stack_flats ();
   test_combine ();
   test_layer ();
   test_mt ();

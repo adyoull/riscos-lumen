@@ -227,9 +227,9 @@ static int photo_raw;                  /* a camera raw file: its full size is re
 static cat_id photo_original;          /* its original (for its preview, library.h) */
 static int photo_is_raw;               /* the original is read by a plug-in (a camera raw or HEIF photo) */
 static int photo_is_fits;              /* a FITS picture: the Stretch group */
-#define FITS_NP (P_FITS_CORE - P_FITS_AMOUNT + 1)
+#define FITS_NP (P_FITS_GRADIENT - P_FITS_AMOUNT + 1)
 static float loaded_fits[FITS_NP] = { 100 };   /* the Stretch group it was read with */
-static int is_fits_param (int p) { return p >= P_FITS_AMOUNT && p <= P_FITS_CORE; }
+static int is_fits_param (int p) { return p >= P_FITS_AMOUNT && p <= P_FITS_GRADIENT; }
 /* The Stretch group's values it was read with, as a recipe's. */
 static fits_look loaded_look (void)
 {
@@ -5142,6 +5142,8 @@ static void draw_slider (int p, int ox, int oy)
     snprintf (value, sizeof value, "%s", lay_mode_name ((int) current.v[p]));
   if (p == P_FITS_LINKED)
     snprintf (value, sizeof value, "%s", current.v[p] >= 0.5f ? "On" : "Off");
+  if (p == P_FITS_GRADIENT)
+    snprintf (value, sizeof value, "%s", current.v[p] >= 0.5f ? "Removed" : "Off");
   if (p == P_LAYER_OPACITY)
     snprintf (value, sizeof value, "%.0f%%", (double) current.v[p]);
   draw_text (ox + PANEL_W - PAD - draw_text_width (value), mid - 9, value, COL_TEXT, COL_PANEL);

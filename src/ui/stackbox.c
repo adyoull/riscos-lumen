@@ -6,9 +6,10 @@
    The selected photos that are FITS frames or camera raw files are the
    lights (raw files are first read by LumenRaw 1.5 into FITS frames of
    their sensor data, in a StackWork directory beside them, removed
-   afterwards). Dark frames
-   (or a directory of them) are dragged into the window; they're
-   optional. The stack is saved beside the first light under the name
+   afterwards). Calibration frames (or a directory of them) are dragged
+   into the window, all optional: darks, flats and bias frames, each
+   sorted by its FITS header's IMAGETYP or its name ("dark", "flat",
+   "bias" or "offset"), else as the radio buttons say. The stack is saved beside the first light under the name
    given, and comes into the library when it's done, shown as the Last
    import. It runs in the background (stackbox_idle), with its progress
    in the window, the status area and the Activity window; the window
@@ -28,6 +29,7 @@
 #define T_TEXT    0x17000111u          /* text, vcentred, indirected; black on grey */
 #define T_WRITE   0x0700F135u          /* text, border, vcentred, filled, indirected, writable */
 #define T_BUTTON  0x1700313Du          /* text, border, centred, vcentred, filled, indirected, click */
+#define T_RADIO   0x1700B113u          /* text+sprite, vcentred, indirected, radio */
 #define SHADED    (1u << 22)
 #define LINE 120
 #define NLINES 7
@@ -41,19 +43,22 @@
 #define FITS_EXT ".fits"
 #endif
 
-enum { S_L1, S_L2, S_L3, S_L4, S_L5, S_L6, S_L7, S_NAMEL, S_NAME, S_CLEAR, S_CANCEL, S_STACK, S_COUNT };
+enum { S_L1, S_L2, S_L3, S_L4, S_L5, S_L6, S_L7, S_NAMEL, S_NAME, S_CLEAR, S_CANCEL, S_STACK,
+       S_ASL, S_AS_DARK, S_AS_FLAT, S_AS_BIAS, S_COUNT };
+enum { K_LIGHT, K_DARK, K_FLAT, K_BIAS };      /* what a frame is */
 #define WW 1240
 #define WH 560
 
 static int win = -1;
 static char lines[NLINES][LINE], name[64] = "Stacked", cancel_text[8] = "Cancel", stack_text[8] = "Stack";
-static char (*lights)[1024], (*darks)[1024];
-static int nlights, ndarks, ignored, finished;
+static char (*lights)[1024], (*darks)[1024], (*flats)[1024], (*biases)[1024];
+static int nlights, ndarks, nflats, nbias, ignored, finished;
+static int drop_as = K_DARK;           /* dropped frames that don't say what they are */
 static stack_job *job;
 static char out_path[1100], what[200];
 /* Raw frames read into FITS first: their FITS (lights then darks), the
    one being read, and the directory they're read into. */
-static char (*lfits)[1024], (*dfits)[1024], work_dir[1100];
+static char (*lfits)[1024], (*dfits)[1024], (*ffits)[1024], (*bfits)[1024], work_dir[1100];
 static int converting, conv_next, conv_total, conv_done, made_work;
 static rawjob *conv;
 
@@ -93,9 +98,17 @@ int stackbox_create (void)
     icon_at (ic + 8 * (S_L1 + k), 24, y - 44, WW - 24, y, T_TEXT, lines[k], NULL, LINE);
   icon_at (ic + 8 * S_NAMEL, 24, -420, 260, -372, T_TEXT, "Save it as", NULL, 11);
   icon_at (ic + 8 * S_NAME, 270, -420, 760, -372, T_WRITE, name, v_name, (int) sizeof name);
-  icon_at (ic + 8 * S_CLEAR, 24, -536, 300, -476, T_BUTTON, "Clear darks", v_cancel, 12);
+  icon_at (ic + 8 * S_CLEAR, 24, -536, 330, -476, T_BUTTON, "Clear dropped", v_cancel, 14);
   icon_at (ic + 8 * S_CANCEL, WW - 400, -536, WW - 216, -476, T_BUTTON, cancel_text, v_cancel, (int) sizeof cancel_text);
   icon_at (ic + 8 * S_STACK, WW - 200, -536, WW - 24, -476, T_BUTTON, stack_text, v_ok, (int) sizeof stack_text);
+  {
+    static const char v_radio[] = "Sradiooff,radioon";
+    static char t_dark[] = "Darks", t_flat[] = "Flats", t_bias[] = "Bias";
+    icon_at (ic + 8 * S_ASL, 790, -420, 920, -372, T_TEXT, "Others are", NULL, 11);
+    icon_at (ic + 8 * S_AS_DARK, 930, -420, 1040, -372, T_RADIO | (4u << 16) | (drop_as == K_DARK ? 1u << 21 : 0), t_dark, v_radio, (int) sizeof t_dark);
+    icon_at (ic + 8 * S_AS_FLAT, 1045, -420, 1145, -372, T_RADIO | (4u << 16) | (drop_as == K_FLAT ? 1u << 21 : 0), t_flat, v_radio, (int) sizeof t_flat);
+    icon_at (ic + 8 * S_AS_BIAS, 1150, -420, WW - 24, -372, T_RADIO | (4u << 16) | (drop_as == K_BIAS ? 1u << 21 : 0), t_bias, v_radio, (int) sizeof t_bias);
+  }
   return _swix (Wimp_CreateWindow, _IN (1) | _OUT (0), b, &win) ? -1 : 0;
 }
 
@@ -124,7 +137,7 @@ static void refresh (void)
   redraw (S_CANCEL);
   redraw (S_STACK);
   set_shaded (S_STACK, stackbox_busy () || finished || nlights < 2);
-  set_shaded (S_CLEAR, stackbox_busy () || finished || ndarks == 0);
+  set_shaded (S_CLEAR, stackbox_busy () || finished || ndarks + nflats + nbias == 0);
   set_shaded (S_NAME, stackbox_busy () || finished);
 }
 
@@ -153,18 +166,26 @@ static void describe (void)
     snprintf (lines[1], LINE, "(%d other selected photo%s left out: only raw files and FITS frames can be stacked.)", ignored,
               ignored == 1 ? "" : "s");
   if (ndarks)
-    snprintf (lines[2], LINE, "Darks: %d frame%s, %s%s", ndarks, ndarks == 1 ? "" : "s", leaf_of (darks[0]),
-              ndarks > 1 ? " and the rest" : "");
+    snprintf (lines[2], LINE, "Darks: %d frame%s, %s%s (each light gets the nearest in exposure and temperature)", ndarks,
+              ndarks == 1 ? "" : "s", leaf_of (darks[0]), ndarks > 1 ? " and the rest" : "");
   else
-    snprintf (lines[2], LINE, "Darks: none. Drag dark frames, or their directory, into this window (optional).");
-  snprintf (lines[3], LINE, "A darks library (several exposures or temperatures): each light gets the nearest dark.");
+    snprintf (lines[2], LINE, "Darks: none (the lens cap on, as long as the lights: hot pixels and the sensor's glow).");
+  if (nflats)
+    snprintf (lines[3], LINE, "Flats: %d frame%s, %s%s", nflats, nflats == 1 ? "" : "s", leaf_of (flats[0]), nflats > 1 ? " and the rest" : "");
+  else
+    snprintf (lines[3], LINE, "Flats: none (an even light through the telescope: vignetting and dust shadows).");
+  if (nbias)
+    snprintf (lines[4], LINE, "Bias: %d frame%s, %s%s", nbias, nbias == 1 ? "" : "s", leaf_of (biases[0]), nbias > 1 ? " and the rest" : "");
+  else
+    snprintf (lines[4], LINE, "Bias: none (the shortest exposure, the cap on: the sensor's offset).");
+  snprintf (lines[5], LINE, "Drag them in (or their directories): sorted by their header or name, the others as below.");
   if (nlights >= 1)
     {
       char dir[1024];
       snprintf (dir, sizeof dir, "%s", lights[0]);
       if (fsys_leaf (dir) > dir)
         ((char *) fsys_leaf (dir))[-1] = 0;   /* the directory, without its separator */
-      snprintf (lines[5], LINE, "Saved in %s, then added to the library.", dir);
+      snprintf (lines[6], LINE, "Saved in %s, then added to the library.", dir);
     }
 }
 
@@ -253,20 +274,79 @@ void stackbox_open (void)
   refresh ();
 }
 
-static void add_dark (const char *path)
+static int has_word (const char *s, const char *w)
 {
-  if (!darks)
-    darks = malloc (MAXF * sizeof *darks);
-  if (!darks || ndarks >= MAXF)
-    return;
-  snprintf (darks[ndarks++], sizeof darks[0], "%s", path);
+  size_t n = strlen (w);
+  for (; *s; s++)
+    {
+      size_t k;
+      for (k = 0; k < n && s[k] && (s[k] | 0x20) == w[k]; k++)
+        ;
+      if (k == n)
+        return 1;
+    }
+  return 0;
 }
 
-/* A file or a directory dropped in the window: dark frames. */
+/* What a dropped frame is: its FITS header's IMAGETYP ("Dark Frame",
+   "Flat Field", "Bias Frame"...), else its name and its directory's
+   (dark_exp_15..., Flats.Flat_001...), else what the radio buttons say. */
+static int kind_of (const char *path)
+{
+  static const char *const words[3] = { "dark", "flat", "bias" };
+  char name[1100];
+  FILE *f = fopen (path, "rb");
+  int k;
+  if (f)
+    {
+      fits_hdr h;
+      char e[100];
+      if (fits_read_header (f, &h, e, sizeof e) == 0 && h.imagetyp[0])
+        {
+          for (k = 0; k < 3; k++)
+            if (has_word (h.imagetyp, words[k]))
+              {
+                fclose (f);
+                return K_DARK + k;
+              }
+          if (has_word (h.imagetyp, "offset"))
+            {
+              fclose (f);
+              return K_BIAS;
+            }
+        }
+      fclose (f);
+    }
+  snprintf (name, sizeof name, "%s", path);
+  for (k = 0; k < 3; k++)
+    if (has_word (name, words[k]))
+      return K_DARK + k;
+  if (has_word (name, "offset"))
+    return K_BIAS;
+  return drop_as;
+}
+
+static void add_frame (int kind, const char *path)
+{
+  char (**list)[1024] = kind == K_FLAT ? &flats : kind == K_BIAS ? &biases : &darks;
+  int *n = kind == K_FLAT ? &nflats : kind == K_BIAS ? &nbias : &ndarks;
+  if (!*list)
+    *list = malloc (MAXF * sizeof **list);
+  if (!*list || *n >= MAXF)
+    return;
+  snprintf ((*list)[(*n)++], sizeof (*list)[0], "%s", path);
+}
+
+static void add_dark (const char *path)
+{
+  add_frame (kind_of (path), path);
+}
+
+/* A file or a directory dropped in the window: darks, flats or bias. */
 void stackbox_drop (const char *path)
 {
   fsys_entry e;
-  int before = ndarks, other = 0;
+  int before = ndarks + nflats + nbias, other = 0;
   if (stackbox_busy () || finished)
     return;
   if (fsys_stat (path, &e) != 0)
@@ -292,8 +372,8 @@ void stackbox_drop (const char *path)
     add_dark (path);
   else
     other++;
-  if (ndarks == before)
-    app_report (other ? "Darks must be raw files or FITS frames, like the lights: there were none there."
+  if (ndarks + nflats + nbias == before)
+    app_report (other ? "Darks, flats and bias frames must be raw files or FITS frames, like the lights: there were none there."
                       : "There were no raw files or FITS frames there.");
   describe ();
   refresh ();
@@ -302,6 +382,32 @@ void stackbox_drop (const char *path)
 static void begin_stack (void);
 static void remove_work (void);
 static void fail_convert (const char *why);
+
+/* All the frames in one count: lights, darks, flats, then bias; each's
+   source and the FITS it's stacked from (itself, or read from raw). */
+static int all_frames (void) { return nlights + ndarks + nflats + nbias; }
+static const char *src_of (int k)
+{
+  if (k < nlights) return lights[k];
+  k -= nlights;
+  if (k < ndarks) return darks[k];
+  k -= ndarks;
+  if (k < nflats) return flats[k];
+  return biases[k - nflats];
+}
+static char *fits_of (int k)
+{
+  if (k < nlights) return lfits[k];
+  k -= nlights;
+  if (k < ndarks) return dfits[k];
+  k -= ndarks;
+  if (k < nflats) return ffits[k];
+  return bfits[k - nflats];
+}
+static const char *prefix_of (int k)
+{
+  return k < nlights ? "" : k < nlights + ndarks ? "Dark_" : k < nlights + ndarks + nflats ? "Flat_" : "Bias_";
+}
 
 static void start (void)
 {
@@ -331,23 +437,27 @@ static void start (void)
      in StackWork beside the lights; the rest are stacked as they are. */
   free (lfits);
   free (dfits);
+  free (ffits);
+  free (bfits);
   lfits = malloc ((size_t) nlights * sizeof *lfits);
   dfits = malloc ((size_t) (ndarks ? ndarks : 1) * sizeof *dfits);
-  if (!lfits || !dfits)
+  ffits = malloc ((size_t) (nflats ? nflats : 1) * sizeof *ffits);
+  bfits = malloc ((size_t) (nbias ? nbias : 1) * sizeof *bfits);
+  if (!lfits || !dfits || !ffits || !bfits)
     {
       app_report ("Not enough memory to stack these frames.");
       return;
     }
   fsys_join (work_dir, sizeof work_dir, dir, "StackWork");
   conv_total = 0;
-  for (k = 0; k < nlights + ndarks; k++)
+  for (k = 0; k < all_frames (); k++)
     {
-      const char *src = k < nlights ? lights[k] : darks[k - nlights];
-      char *dst = k < nlights ? lfits[k] : dfits[k - nlights];
+      const char *src = src_of (k);
+      char *dst = fits_of (k);
       if (frame_kind (src) == 2)
         {
           char l2[300];
-          snprintf (l2, sizeof l2, "%s%s", k < nlights ? "" : "Dark_", leaf_of (src));
+          snprintf (l2, sizeof l2, "%s%s", prefix_of (k), leaf_of (src));
           fsys_join (dst, sizeof lfits[0], work_dir, l2);
           conv_total++;
         }
@@ -385,15 +495,19 @@ static void start (void)
 /* The frames all FITS: the stacking itself. */
 static void begin_stack (void)
 {
-  const char *lp[MAXF], *dp[MAXF];
+  const char *lp[MAXF], *dp[MAXF], *fp[MAXF], *bp[MAXF];
   char err[600], creator[64];
   int k;
   for (k = 0; k < nlights; k++)
     lp[k] = lfits[k];
   for (k = 0; k < ndarks; k++)
     dp[k] = dfits[k];
+  for (k = 0; k < nflats; k++)
+    fp[k] = ffits[k];
+  for (k = 0; k < nbias; k++)
+    bp[k] = bfits[k];
   snprintf (creator, sizeof creator, "Lumen %s", LUMEN_VERSION);
-  job = stack_start (lp, nlights, dp, ndarks, out_path, creator, err, sizeof err);
+  job = stack_start_ex (lp, nlights, dp, ndarks, fp, nflats, bp, nbias, out_path, creator, err, sizeof err);
   if (!job)
     {
       remove_work ();
@@ -406,7 +520,8 @@ static void begin_stack (void)
   snprintf (cancel_text, sizeof cancel_text, "Stop");
   for (k = 0; k < NLINES; k++)
     lines[k][0] = 0;
-  snprintf (lines[0], LINE, "Stacking %d lights%s%s...", nlights, ndarks ? " with " : "", ndarks ? (ndarks == 1 ? "1 dark" : "darks") : "");
+  snprintf (lines[0], LINE, "Stacking %d lights%s%s%s%s...", nlights, ndarks ? " with " : "", ndarks ? (ndarks == 1 ? "1 dark" : "darks") : "",
+            nflats ? (ndarks ? ", flats" : " with flats") : "", nbias ? ((ndarks || nflats) ? " and bias" : " with bias") : "");
   if (!made_work)
     activity_log (ACT_OTHER, "Stacking %d frames into %s", nlights, leaf_of (out_path));
   refresh ();
@@ -429,24 +544,22 @@ static void convert_step (void)
       char err[300];
       int k = conv_next;
       /* the next raw one */
-      while (k < nlights + ndarks && frame_kind (k < nlights ? lights[k] : darks[k - nlights]) != 2)
+      while (k < all_frames () && frame_kind (src_of (k)) != 2)
         k++;
-      if (k >= nlights + ndarks)
+      if (k >= all_frames ())
         {
           converting = 0;
           begin_stack ();
           return;
         }
       conv_next = k + 1;
-      conv = rawjob_start_cfa (k < nlights ? lights[k] : darks[k - nlights], k < nlights ? lfits[k] : dfits[k - nlights], err,
-                               sizeof err);
+      conv = rawjob_start_cfa (src_of (k), fits_of (k), err, sizeof err);
       if (!conv)
         {
           fail_convert (err);
           return;
         }
-      snprintf (lines[1], LINE, "Reading raw file %d of %d (%s) with LumenRaw", conv_done + 1, conv_total,
-                leaf_of (k < nlights ? lights[k] : darks[k - nlights]));
+      snprintf (lines[1], LINE, "Reading raw file %d of %d (%s) with LumenRaw", conv_done + 1, conv_total, leaf_of (src_of (k)));
       redraw (S_L2);
     }
   r = rawjob_poll (conv);
@@ -456,7 +569,7 @@ static void convert_step (void)
     {
       char m[500];
       const char *e = rawjob_error (conv);
-      snprintf (m, sizeof m, "%s: %s%s", leaf_of (conv_next > nlights ? darks[conv_next - 1 - nlights] : lights[conv_next - 1]), e,
+      snprintf (m, sizeof m, "%s: %s%s", leaf_of (src_of (conv_next - 1)), e,
                 strstr (e, "stopped without finishing") ? " Stacking raw files needs LumenRaw 1.5 or later." : "");
       rawjob_free (conv);
       conv = NULL;
@@ -632,10 +745,15 @@ void stackbox_click (int *b)
     case S_CLEAR:
       if (!job && !finished)
         {
-          ndarks = 0;
+          ndarks = nflats = nbias = 0;
           describe ();
           refresh ();
         }
+      break;
+    case S_AS_DARK:
+    case S_AS_FLAT:
+    case S_AS_BIAS:
+      drop_as = K_DARK + (b[4] - S_AS_DARK);
       break;
     case S_CANCEL:
       if (stackbox_busy ())
@@ -698,11 +816,16 @@ void stackbox_quit (void)
   free (darks);
   free (lfits);
   free (dfits);
-  lights = darks = lfits = dfits = NULL;
-  nlights = ndarks = 0;
+  free (flats);
+  free (biases);
+  free (ffits);
+  free (bfits);
+  lights = darks = lfits = dfits = flats = biases = ffits = bfits = NULL;
+  nlights = ndarks = nflats = nbias = 0;
 }
 
 /* For the tests. */
 const char *stackbox_line (int k) { return k >= 0 && k < NLINES ? lines[k] : ""; }
 void stackbox_set_name (const char *s) { snprintf (name, sizeof name, "%s", s); }
 const char *stackbox_output (void) { return out_path; }
+void stackbox_set_drop_as (int k) { drop_as = K_DARK + (k < 0 ? 0 : k > 2 ? 2 : k); }

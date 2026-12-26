@@ -1,4 +1,4 @@
-Lumen 0.0.51 (26 Dec 2026, test build 2)
+Lumen 0.0.51 (26 Dec 2026, test build 3)
 ========================================
 Copyright (c) 2026 Andrew Youll. Released under the MIT licence: see
 !Lumen.Licences.Lumen.
@@ -46,11 +46,16 @@ telescope, camera and so on. Compressed FITS (fpack) isn't read.
 
 Stacking: select two or more raw files (with LumenRaw 1.5) or FITS frames
 of the night sky and choose
-Selection > Stack frames.... Drag dark frames into the window if you
-have them, and click Stack. Lumen lines the frames up by their stars,
-takes the darks away and averages them, leaving out satellites, planes
-and hot pixels; the stack is saved beside the first frame and comes
-into the library.
+Selection > Stack frames.... Drag in darks, flats and bias frames if
+you have them (or their directories: each is sorted by its FITS header
+or its name, "dark", "flat", "bias" or "offset", the others as the
+radio buttons say), and click Stack. Flats even out vignetting and dust
+shadows; bias frames take the sensor's offset from the flats (and from
+the lights when there are no darks). Lumen lines the frames up by their
+stars, takes the darks away and averages them, leaving out satellites,
+planes and hot pixels; the stack is saved beside the first frame and
+comes into the library. With MWC the stacking is shared out across the
+Pi's cores.
 
 Combining: to put the stars back into a starless picture, adjust each
 as you want it, select the two and choose Selection > Combine
@@ -71,7 +76,9 @@ FITS Stretch: Protect above 0 is an arcsinh stretch that keeps a bright
 nebula core from going white (about 50 for a DWARF's); Linked stretches
 every colour alike (a DWARF's nebulae otherwise come out green); Core
 leaves the rest as it is and stretches only the bright parts apart, so
-a blown nebula core comes back.
+a blown nebula core comes back; Sky gradient takes away the glow of light
+pollution or the Moon across the picture (a smooth surface fitted to
+the sky between the stars and nebulae), keeping the sky's level.
 
 Copy adjustments (Ctrl-C) also puts the look on the desktop's
 clipboard as text, to paste into Edit or a web page. Ctrl (or Shift)

@@ -540,6 +540,7 @@ void stackbox_quit (void);
 const char *stackbox_line (int k);    /* for the tests */
 void stackbox_set_name (const char *s);
 const char *stackbox_output (void);
+void stackbox_set_drop_as (int k);   /* for the tests: 0 darks, 1 flats, 2 bias */
 
 /* --- libbox.c: Export library, Import library and Check library */
 int libbox_create (void);

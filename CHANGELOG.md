@@ -1,6 +1,25 @@
 # Lumen changelog
 
-## 0.0.51 (not released yet; test build 2, 26 Dec 2026)
+## 0.0.51 (not released yet; test build 3, 26 Dec 2026)
+
+- Stack frames: flats and bias frames, as well as darks. Flats even out
+  vignetting and dust shadows (a master flat, each flat brought to the
+  same level first, kept as each pixel's gain); bias frames take the
+  sensor's offset away from the flats, and from the lights when there
+  are no darks. Frames dragged in are sorted by their FITS header's
+  IMAGETYP or their name ("dark", "flat", "bias", "offset"), the others
+  as the window's radio buttons say. Clear dropped clears them all.
+- Stacking shares its work out across MWC's worker cores: the master
+  darks, bias and flat, moving each frame onto the reference, and the
+  sigma-clipped averaging. On Linux, one extra core took the stacking
+  of six 1920 x 1080 frames from 2.35 to 1.52 s. Without MWC it's as
+  before.
+- FITS Stretch: Sky gradient, which takes away the glow of light
+  pollution or the Moon: a smooth surface (a second-order polynomial in
+  each colour) fitted to the sky between the stars, with cells much
+  brighter than the sky (nebulae, galaxies) and those fitted worst left
+  out, then taken away from every row read, the sky kept at its median
+  level. The stretch is then made from the sky without it.
 
 - Built with UnixLib 5.0.3.19. Its fixes since 5.0.3.16 include
   pthread_join (with mutexes left zeroed, and for a thread on another

@@ -89,6 +89,15 @@ typedef struct
 {
   int nch;                    /* 1 grey, 3 colour */
   double med[3], mad[3];
+  /* The sky's gradient (light pollution, the Moon, a glow from one side):
+     a smooth surface fitted to the background in each colour (FITS_BG_TERMS
+     terms of a polynomial in u, v = -1..1 across the picture, values 0-1 of
+     the range), and the median and MAD once it's taken away. has_bg 0 if
+     there was too little sky to fit one. */
+  int has_bg;
+#define FITS_BG_TERMS 6
+  float bg[3][FITS_BG_TERMS], bg_ref[3];
+  double med_g[3], mad_g[3];
 } fits_stats;
 void fits_reader_stats (const fits_reader *r, fits_stats *st);
 /* How a picture is stretched (the recipe's Stretch group, 0-1): amount
@@ -96,8 +105,16 @@ void fits_reader_stats (const fits_reader *r, fits_stats *st);
    above 0 an arcsinh stretch whose white is further above the sky the
    higher it is (stretch_setup in fits.c), keeping bright cores; linked:
    one noise level for all the colours, so each is stretched alike. */
-typedef struct { double amount, black, protect; int linked; double core; } fits_look;
-fits_look fits_look_default (void);   /* 1, 0, 0, 0, 0: the full auto-stretch */
+typedef struct { double amount, black, protect; int linked; double core; int gradient; } fits_look;
+fits_look fits_look_default (void);   /* 1, 0, 0, 0, 0, 0: the full auto-stretch */
+/* Gradient (lk->gradient 1): the sky's gradient (fits_stats) taken away,
+   the sky kept at its median level. The reader takes it away from every
+   row read once told (fits_reader_set_gradient), and the stretch is then
+   made from the median and MAD without it. */
+void fits_reader_set_gradient (fits_reader *r, int on);
+/* The gradient's value (0-1 of the range, less the sky's level) at pixel
+   (x, y) of a w x h picture, in colour c: what's taken away. */
+float fits_bg_at (const fits_stats *st, int c, double x, double y, int w, int h);
 /* Core (lk->core 0-1, 0 none): the bright parts of a picture stretched
    by an arcsinh curve of their own (colours linked, white 100 MADNs above
    the sky, up to 600 at 1), so a bright nebula core keeps its shape and
@@ -148,6 +165,11 @@ int fits_reader_raw_row (fits_reader *r, int plane, int y, uint16_t *out);
    none. The reader doesn't copy it. */
 #define FITS_DARK_PEDESTAL 512
 void fits_reader_set_dark (fits_reader *r, const uint16_t *dark);
+/* A master flat, as gains (planes x h x w, FITS_FLAT_ONE is 1): each value
+   read from now on, less the dark (or bias), multiplied by its gain, which
+   evens out vignetting and dust shadows. NULL: none. Not copied. */
+#define FITS_FLAT_ONE 4096
+void fits_reader_set_flat (fits_reader *r, const uint16_t *gain);
 /* The physical values that are 0 and 1 (0 and 65535) when read: for
    integer data its type's range, for floating point what the picture
    holds. Set every frame of a stack to the first's, so all are read alike. */
