@@ -24,9 +24,11 @@
   level. The stretch is then made from the sky without it.
 
 - A new icon, from the owner's artwork: a lens with a galaxy in its
-  iris. The sprites are made as Strada makes its own: 32 bits a pixel
-  with a smooth (8-bit) mask, and a !Sprites11 for high-resolution
-  modes. `tools/mksprites.py` replaces `app/make-icons.py`.
+  iris, the aperture blades in brushed metal. The sprites are made as
+  Strada makes its own: 32 bits a pixel with a smooth (8-bit) mask, at
+  the desktop's sizes (34 and 17 pixels), and a !Sprites11 for
+  high-resolution modes. `tools/mksprites.py` replaces
+  `app/make-icons.py`.
 
 - Built with UnixLib 5.0.3.19. Its fixes since 5.0.3.16 include
   pthread_join (with mutexes left zeroed, and for a thread on another
