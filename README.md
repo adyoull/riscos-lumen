@@ -105,7 +105,7 @@ src/ui/     the Wimp front end: app, browser window, viewer, menus, looks
             (copy/paste and presets), sprites
 tests/      test_core and test_develop (Linux and ARM/QEMU), test_ui and test_fsys
             (Fake RISC OS), bench.c (LumenBench), shots/ (make shots)
-app/        !Run, !Boot, !Help, icons (make-icons.py draws them)
+app/        !Run, !Boot, !Help, icons (app/icons/artwork.png; tools/mksprites.py makes the sprites)
 third_party/sqlite/   SQLite 3.49.2 amalgamation
 third_party/lcms2/    Little CMS 2.20 (MIT): monitor profiles, soft-proofing, ProPhoto RGB
 ```

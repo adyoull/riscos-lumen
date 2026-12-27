@@ -3969,15 +3969,16 @@ int main (int argc, char **argv)
     CHECK (strstr (stackbox_line (2), "Darks: 1 frame") != NULL, "a dark dropped in");
     {
       /* Flats and bias: sorted by name, the others as the radio buttons say. */
-      char other[700], flat[700], bias[700], buf[4096];
-      const char *dst[3];
+      char other[700], flat[700], bias[700], light[700], buf[4096];
+      const char *dst[4];
       size_t got;
       int c;
       snprintf (other, sizeof other, "%s/Other1.fits", work);
       snprintf (flat, sizeof flat, "%s/Flat_7.fits", work);
       snprintf (bias, sizeof bias, "%s/Offset_3.fits", work);
-      dst[0] = other; dst[1] = flat; dst[2] = bias;
-      for (c = 0; c < 3; c++)
+      snprintf (light, sizeof light, "%s/Light_9.fits", work);
+      dst[0] = other; dst[1] = flat; dst[2] = bias; dst[3] = light;
+      for (c = 0; c < 4; c++)
         {
           FILE *in = fopen (dark, "rb"), *o = fopen (dst[c], "wb");
           while (in && o && (got = fread (buf, 1, sizeof buf, in)) > 0)
@@ -3986,6 +3987,11 @@ int main (int argc, char **argv)
           if (o) fclose (o);
         }
       CHECK (strstr (stackbox_line (3), "Flats: none") && strstr (stackbox_line (4), "Bias: none"), "no flats or bias yet");
+      reported[0] = '\0';
+      stackbox_drop (light);
+      CHECK (strstr (stackbox_line (2), "Darks: 1 frame") && strstr (stackbox_line (3), "Flats: none")
+             && strstr (stackbox_line (4), "Bias: none") && strstr (reported, "light frames"),
+             "a light frame dropped in is left out, and said so");
       stackbox_drop (flat);
       stackbox_drop (bias);
       stackbox_set_drop_as (1);
@@ -3998,7 +4004,7 @@ int main (int argc, char **argv)
       app_event (Mouse_Click, b, 0);
       CHECK (strstr (stackbox_line (2), "Darks: none") && strstr (stackbox_line (3), "Flats: none"), "Clear dropped: all gone");
       stackbox_drop (dark);
-      for (c = 0; c < 3; c++)
+      for (c = 0; c < 4; c++)
         remove (dst[c]);
     }
     memset (b, 0, sizeof b);

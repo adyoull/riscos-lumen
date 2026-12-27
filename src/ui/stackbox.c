@@ -47,7 +47,7 @@ enum { S_L1, S_L2, S_L3, S_L4, S_L5, S_L6, S_L7, S_NAMEL, S_NAME, S_CLEAR, S_CAN
        S_ASL, S_AS_DARK, S_AS_FLAT, S_AS_BIAS, S_COUNT };
 enum { K_LIGHT, K_DARK, K_FLAT, K_BIAS };      /* what a frame is */
 #define WW 1240
-#define WH 560
+#define WH 620
 
 static int win = -1;
 static char lines[NLINES][LINE], name[64] = "Stacked", cancel_text[8] = "Cancel", stack_text[8] = "Stack";
@@ -97,17 +97,17 @@ int stackbox_create (void)
   for (k = 0, y = -20; k < NLINES; k++, y -= 48)
     icon_at (ic + 8 * (S_L1 + k), 24, y - 44, WW - 24, y, T_TEXT, lines[k], NULL, LINE);
   icon_at (ic + 8 * S_NAMEL, 24, -420, 260, -372, T_TEXT, "Save it as", NULL, 11);
-  icon_at (ic + 8 * S_NAME, 270, -420, 760, -372, T_WRITE, name, v_name, (int) sizeof name);
-  icon_at (ic + 8 * S_CLEAR, 24, -536, 330, -476, T_BUTTON, "Clear dropped", v_cancel, 14);
-  icon_at (ic + 8 * S_CANCEL, WW - 400, -536, WW - 216, -476, T_BUTTON, cancel_text, v_cancel, (int) sizeof cancel_text);
-  icon_at (ic + 8 * S_STACK, WW - 200, -536, WW - 24, -476, T_BUTTON, stack_text, v_ok, (int) sizeof stack_text);
+  icon_at (ic + 8 * S_NAME, 270, -420, WW - 24, -372, T_WRITE, name, v_name, (int) sizeof name);
+  icon_at (ic + 8 * S_CLEAR, 24, -596, 330, -536, T_BUTTON, "Clear dropped", v_cancel, 14);
+  icon_at (ic + 8 * S_CANCEL, WW - 400, -596, WW - 216, -536, T_BUTTON, cancel_text, v_cancel, (int) sizeof cancel_text);
+  icon_at (ic + 8 * S_STACK, WW - 200, -596, WW - 24, -536, T_BUTTON, stack_text, v_ok, (int) sizeof stack_text);
   {
     static const char v_radio[] = "Sradiooff,radioon";
     static char t_dark[] = "Darks", t_flat[] = "Flats", t_bias[] = "Bias";
-    icon_at (ic + 8 * S_ASL, 790, -420, 920, -372, T_TEXT, "Others are", NULL, 11);
-    icon_at (ic + 8 * S_AS_DARK, 930, -420, 1040, -372, T_RADIO | (4u << 16) | (drop_as == K_DARK ? 1u << 21 : 0), t_dark, v_radio, (int) sizeof t_dark);
-    icon_at (ic + 8 * S_AS_FLAT, 1045, -420, 1145, -372, T_RADIO | (4u << 16) | (drop_as == K_FLAT ? 1u << 21 : 0), t_flat, v_radio, (int) sizeof t_flat);
-    icon_at (ic + 8 * S_AS_BIAS, 1150, -420, WW - 24, -372, T_RADIO | (4u << 16) | (drop_as == K_BIAS ? 1u << 21 : 0), t_bias, v_radio, (int) sizeof t_bias);
+    icon_at (ic + 8 * S_ASL, 24, -484, 260, -436, T_TEXT, "Others are", NULL, 11);
+    icon_at (ic + 8 * S_AS_DARK, 270, -484, 450, -436, T_RADIO | (4u << 16) | (drop_as == K_DARK ? 1u << 21 : 0), t_dark, v_radio, (int) sizeof t_dark);
+    icon_at (ic + 8 * S_AS_FLAT, 460, -484, 640, -436, T_RADIO | (4u << 16) | (drop_as == K_FLAT ? 1u << 21 : 0), t_flat, v_radio, (int) sizeof t_flat);
+    icon_at (ic + 8 * S_AS_BIAS, 650, -484, 830, -436, T_RADIO | (4u << 16) | (drop_as == K_BIAS ? 1u << 21 : 0), t_bias, v_radio, (int) sizeof t_bias);
   }
   return _swix (Wimp_CreateWindow, _IN (1) | _OUT (0), b, &win) ? -1 : 0;
 }
@@ -290,7 +290,9 @@ static int has_word (const char *s, const char *w)
 
 /* What a dropped frame is: its FITS header's IMAGETYP ("Dark Frame",
    "Flat Field", "Bias Frame"...), else its name and its directory's
-   (dark_exp_15..., Flats.Flat_001...), else what the radio buttons say. */
+   (dark_exp_15..., Flats.Flat_001...), else what the radio buttons say.
+   A light frame (IMAGETYP, or "light" in its own name) is left out: the
+   lights are the photos chosen in the Browser. */
 static int kind_of (const char *path)
 {
   static const char *const words[3] = { "dark", "flat", "bias" };
@@ -314,6 +316,11 @@ static int kind_of (const char *path)
               fclose (f);
               return K_BIAS;
             }
+          if (has_word (h.imagetyp, "light"))
+            {
+              fclose (f);
+              return K_LIGHT;
+            }
         }
       fclose (f);
     }
@@ -323,6 +330,8 @@ static int kind_of (const char *path)
       return K_DARK + k;
   if (has_word (name, "offset"))
     return K_BIAS;
+  if (has_word (fsys_leaf (path), "light"))
+    return K_LIGHT;
   return drop_as;
 }
 
@@ -337,9 +346,15 @@ static void add_frame (int kind, const char *path)
   snprintf ((*list)[(*n)++], sizeof (*list)[0], "%s", path);
 }
 
+static int lights_left_out;   /* light frames among those dropped */
+
 static void add_dark (const char *path)
 {
-  add_frame (kind_of (path), path);
+  int kind = kind_of (path);
+  if (kind == K_LIGHT)
+    lights_left_out++;
+  else
+    add_frame (kind, path);
 }
 
 /* A file or a directory dropped in the window: darks, flats or bias. */
@@ -351,6 +366,7 @@ void stackbox_drop (const char *path)
     return;
   if (fsys_stat (path, &e) != 0)
     return;
+  lights_left_out = 0;
   if (e.is_dir)
     {
       fsys_dir *d = fsys_opendir (path);
@@ -372,7 +388,9 @@ void stackbox_drop (const char *path)
     add_dark (path);
   else
     other++;
-  if (ndarks + nflats + nbias == before)
+  if (ndarks + nflats + nbias == before && lights_left_out)
+    app_report ("Those were light frames, so they were left out. The lights are the photos you chose in the Browser; drag in only darks, flats and bias frames.");
+  else if (ndarks + nflats + nbias == before)
     app_report (other ? "Darks, flats and bias frames must be raw files or FITS frames, like the lights: there were none there."
                       : "There were no raw files or FITS frames there.");
   describe ();

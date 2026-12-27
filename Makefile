@@ -111,9 +111,14 @@ checks: $(OUT)/lumen $(OUT)/bench
 	$(CHECK_UNALIGNED) -Isrc/core -Isrc/ui -Ithird_party/sqlite -Ithird_party/lcms2/include -I$(DEPS)/riscos/include $(CORE) src/core/fsys_riscos.c $(UI)
 
 LABEL_PNGS := $(wildcard app/labels/lumlab*.png)
-$(OUT)/!Sprites,ff9: app/lumen.png app/sm-lumen.png $(LABEL_PNGS)
+# The icons, from the owner's artwork, made as Strada makes its own (Pillow):
+# 32 bits a pixel with an 8-bit alpha mask, 40/20 pixels at 90 dpi and
+# 80/40 at 180 dpi. app/lumen.png and sm-lumen.png (for the file icon and
+# the guide's pictures) come from it too: tools/mksprites.py --pngs app
+$(OUT)/!Sprites,ff9: tools/mksprites.py app/icons/artwork.png $(LABEL_PNGS)
 	@mkdir -p $(OUT)
-	$(PNG2SPRITE) $@ '!lumen=app/lumen.png' 'sm!lumen=app/sm-lumen.png' $(foreach f,$(LABEL_PNGS),'$(basename $(notdir $(f)))=$(f)')
+	python3 tools/mksprites.py $(OUT) $(LABEL_PNGS)
+$(OUT)/!Sprites11,ff9: $(OUT)/!Sprites,ff9
 
 APPFILES := app/!Run,feb app/!Boot,feb app/!Help,fff
 LICENCES := $(wildcard app/Licences/*)
@@ -125,13 +130,13 @@ $(OUT)/FileIcons,ff9: tools/mkfileicon.py tools/riscosdraw.py app/lumen.png
 	cd tools && python3 mkfileicon.py ../$(OUT)/fileicon34.png ../$(OUT)/fileicon17.png ../app/lumen.png
 	$(PNG2SPRITE) $@ 'lmnfile=$(OUT)/fileicon34.png' 'lmnsmall=$(OUT)/fileicon17.png'
 
-$(OUT)/Lumen.zip: $(OUT)/lumen $(OUT)/!Sprites,ff9 $(OUT)/FileIcons,ff9 $(APPFILES) $(LICENCES) $(GUIDE) | checks
+$(OUT)/Lumen.zip: $(OUT)/lumen $(OUT)/!Sprites,ff9 $(OUT)/!Sprites11,ff9 $(OUT)/FileIcons,ff9 $(APPFILES) $(LICENCES) $(GUIDE) | checks
 	rm -rf $(OUT)/!Lumen && mkdir -p $(OUT)/!Lumen
 	$(RO_STRIP) -o $(OUT)/lumen.stripped $(OUT)/lumen
 	$(ELF2AIF) -e $(OUT)/lumen.stripped $(OUT)/!Lumen/!RunImage,ff8 >/dev/null
 	$(RO_STRIP) -o $(OUT)/bench.stripped $(OUT)/bench
 	$(ELF2AIF) -e $(OUT)/bench.stripped $(OUT)/!Lumen/Bench,ff8 >/dev/null
-	cp $(APPFILES) $(OUT)/!Sprites,ff9 $(OUT)/FileIcons,ff9 $(OUT)/!Lumen/
+	cp $(APPFILES) $(OUT)/!Sprites,ff9 $(OUT)/!Sprites11,ff9 $(OUT)/FileIcons,ff9 $(OUT)/!Lumen/
 	mkdir -p $(OUT)/!Lumen/Licences
 	for f in $(LICENCES); do cp $$f $(OUT)/!Lumen/Licences/$$(basename $$f),fff; done
 	mkdir -p $(OUT)/!Lumen/Guide/images

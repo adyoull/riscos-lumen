@@ -5143,7 +5143,7 @@ static void draw_slider (int p, int ox, int oy)
   if (p == P_FITS_LINKED)
     snprintf (value, sizeof value, "%s", current.v[p] >= 0.5f ? "On" : "Off");
   if (p == P_FITS_GRADIENT)
-    snprintf (value, sizeof value, "%s", current.v[p] >= 0.5f ? "Removed" : "Off");
+    snprintf (value, sizeof value, "%s", current.v[p] >= 0.5f ? "On" : "Off");
   if (p == P_LAYER_OPACITY)
     snprintf (value, sizeof value, "%.0f%%", (double) current.v[p]);
   draw_text (ox + PANEL_W - PAD - draw_text_width (value), mid - 9, value, COL_TEXT, COL_PANEL);

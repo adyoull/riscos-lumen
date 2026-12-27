@@ -8,7 +8,8 @@
   sensor's offset away from the flats, and from the lights when there
   are no darks. Frames dragged in are sorted by their FITS header's
   IMAGETYP or their name ("dark", "flat", "bias", "offset"), the others
-  as the window's radio buttons say. Clear dropped clears them all.
+  as the window's radio buttons say; light frames dragged in are left
+  out. Clear dropped clears them all.
 - Stacking shares its work out across MWC's worker cores: the master
   darks, bias and flat, moving each frame onto the reference, and the
   sigma-clipped averaging. On Linux, one extra core took the stacking
@@ -21,6 +22,11 @@
   brighter than the sky (nebulae, galaxies) and those fitted worst left
   out, then taken away from every row read, the sky kept at its median
   level. The stretch is then made from the sky without it.
+
+- A new icon, from the owner's artwork: a lens with a galaxy in its
+  iris. The sprites are made as Strada makes its own: 32 bits a pixel
+  with a smooth (8-bit) mask, and a !Sprites11 for high-resolution
+  modes. `tools/mksprites.py` replaces `app/make-icons.py`.
 
 - Built with UnixLib 5.0.3.19. Its fixes since 5.0.3.16 include
   pthread_join (with mutexes left zeroed, and for a thread on another
