@@ -112,8 +112,8 @@ checks: $(OUT)/lumen $(OUT)/bench
 
 LABEL_PNGS := $(wildcard app/labels/lumlab*.png)
 # The icons, from the owner's artwork, made as Strada makes its own (Pillow):
-# 32 bits a pixel with an 8-bit alpha mask, 40/20 pixels at 90 dpi and
-# 80/40 at 180 dpi. app/lumen.png and sm-lumen.png (for the file icon and
+# 32 bits a pixel with an 8-bit alpha mask, 34/17 pixels at 90 dpi and
+# 68/34 at 180 dpi. app/lumen.png and sm-lumen.png (for the file icon and
 # the guide's pictures) come from it too: tools/mksprites.py --pngs app
 $(OUT)/!Sprites,ff9: tools/mksprites.py app/icons/artwork.png $(LABEL_PNGS)
 	@mkdir -p $(OUT)

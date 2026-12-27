@@ -11,7 +11,10 @@ package/minibrowser/icon/mksprites.py).
 !lumen (the application's icon) and sm!lumen (its small icon) are 32 bits a
 pixel (&00BBGGRR words) with an 8-bit alpha mask (bit 31 of the mode word;
 RISC OS 5.2x), so that the outline blends into whatever is behind it:
-!Sprites 40 and 20 pixels wide at 90 dpi, !Sprites11 80 and 40 at 180 dpi.
+!Sprites 34 and 17 pixels wide at 90 dpi, !Sprites11 68 and 34 at 180 dpi:
+the desktop's own sizes (68 and 34 OS units), which the Filer's icons and
+Lumen's icon bar icon are made for. Strada's 40 pixels was clipped at the
+bottom by the Filer's name under it.
 The artwork is cropped to what's in it, and scaled once, premultiplied.
 The colour label sprites (lumlab0-7, used by the menus) go into both files
 as they are, at 90 dpi, so they are the same size in every mode.
@@ -25,7 +28,11 @@ SOURCE = Image.open(os.path.join(HERE, '..', 'app', 'icons', 'artwork.png')).con
 # Faint specks left round the artwork go; then crop to what's left
 _alpha = SOURCE.getchannel('A').point(lambda v: v if v > 16 else 0)
 SOURCE.putalpha(_alpha)
-ARTWORK = SOURCE.crop(_alpha.getbbox())
+_cropped = SOURCE.crop(_alpha.getbbox())
+# Square, centred, so that no size comes out a row taller than it is wide
+_side = max(_cropped.size)
+ARTWORK = Image.new('RGBA', (_side, _side), (0, 0, 0, 0))
+ARTWORK.paste(_cropped, ((_side - _cropped.width) // 2, (_side - _cropped.height) // 2))
 
 MODE90, MODE180 = 0x301680B5, 0x302D0169
 
@@ -73,6 +80,6 @@ out = sys.argv[1] if len(sys.argv) > 1 else '.'
 labels = [sprite(os.path.splitext(os.path.basename(p))[0], Image.open(p).convert('RGBA'), MODE90)
           for p in sys.argv[2:]]
 with open(os.path.join(out, '!Sprites,ff9'), 'wb') as f:
-    f.write(area([sprite('!lumen', scaled(40), MODE90), sprite('sm!lumen', scaled(20), MODE90)] + labels))
+    f.write(area([sprite('!lumen', scaled(34), MODE90), sprite('sm!lumen', scaled(17), MODE90)] + labels))
 with open(os.path.join(out, '!Sprites11,ff9'), 'wb') as f:
-    f.write(area([sprite('!lumen', scaled(80), MODE180), sprite('sm!lumen', scaled(40), MODE180)] + labels))
+    f.write(area([sprite('!lumen', scaled(68), MODE180), sprite('sm!lumen', scaled(34), MODE180)] + labels))
