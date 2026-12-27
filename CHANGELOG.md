@@ -1,6 +1,6 @@
 # Lumen changelog
 
-## 0.0.51 (not released yet; test build 3, 26 Dec 2026)
+## 0.0.51 (27 Dec 2026)
 
 - Stack frames: flats and bias frames, as well as darks. Flats even out
   vignetting and dust shadows (a master flat, each flat brought to the
@@ -12,8 +12,9 @@
 - Stacking shares its work out across MWC's worker cores: the master
   darks, bias and flat, moving each frame onto the reference, and the
   sigma-clipped averaging. On Linux, one extra core took the stacking
-  of six 1920 x 1080 frames from 2.35 to 1.52 s. Without MWC it's as
-  before.
+  of six 1920 x 1080 frames from 2.35 to 1.52 s; on a Pi 4 with MWC
+  1.24 (three worker cores), 12 lights with 5 flats and 5 bias frames
+  took 46.4 s in place of 58.8 s. Without MWC it's as before.
 - FITS Stretch: Sky gradient, which takes away the glow of light
   pollution or the Moon: a smooth surface (a second-order polynomial in
   each colour) fitted to the sky between the stars, with cells much
