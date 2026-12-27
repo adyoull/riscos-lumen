@@ -768,7 +768,7 @@ static unsigned stk_clock (void)
   return (unsigned) (now_s () * 100);
 }
 
-static void stack_bench (const char *outdir)
+static void stack_bench (const char *outdir, int first)
 {
   const char *l[MAXF], *d[MAXF], *fl[MAXF], *b[MAXF];
   int nl = 0, nd = 0, nf = 0, nb = 0, k, pass;
@@ -781,7 +781,7 @@ static void stack_bench (const char *outdir)
       else if (!strncmp (leaf, "Bias", 4)) b[nb++] = files[k];
     }
   printf ("s: %d lights, %d darks, %d flats, %d bias\n", nl, nd, nf, nb);
-  for (pass = 0; pass < 2; pass++)
+  for (pass = first; pass < 2; pass++)
     {
       char out[1100], err[600], sum[800];
       stack_job *j;
@@ -842,7 +842,7 @@ int main (int argc, char **argv)
   if (strchr (what, 'f'))
     fits_bench (argv[2]);
   if (strchr (what, 's'))
-    stack_bench (argv[2]);
+    stack_bench (argv[2], what[1] == '1');
   if (strchr (what, 'r'))
     {
       reads (0);
